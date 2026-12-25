@@ -576,11 +576,7 @@ function advanceAI(timestamp) {
         const enemyStrength=target.enemyStrength;
         const previousRetreat=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND order_type='retreat' ORDER BY issued_at DESC LIMIT 1").get(group.id);
         const regrouping=previousRetreat&&previousRetreat.status==='arrived'&&target.distance<=10&&ownStrength<enemyStrength*0.8;
-        if(regrouping){
-          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.regrouping',?,?)")
-            .run(JSON.stringify({countryCode:ai.country_code,groupId:group.id,enemyCountry:target.enemy.country_code,ownStrength,enemyStrength}),timestamp);
-          continue;
-        }
+        if(regrouping)continue;
         if(target.distance<=8&&ownStrength<enemyStrength*0.65){
           const safeTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(ai.country_code)
             .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
