@@ -45,7 +45,10 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 - [x] Add intercity road construction with distance-based resource costs and completion timers.
 - [x] Add basic commercial income and prosperity bonuses for connected cities.
-- [ ] Add terrain-aware road routing, bridges, ports, wagons, ships, trade goods, and cross-border trade.
+- [x] Add persistent caravan shipments with server-side arrival times and cargo delivery.
+- [x] Allow shipments to other countries under an alliance or non-aggression pact.
+- [x] Let AI nations evaluate and settle incoming trade offers automatically.
+- [ ] Add terrain-aware road routing, bridges, ports, ships, sea lanes, and naval logistics.
 
 ## Phase 4 — Persistent world simulation
 - [ ] Make AI countries develop and act continuously.
