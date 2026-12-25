@@ -915,6 +915,13 @@ function issueSession(playerId) {
     .run(crypto.createHash("sha256").update(token).digest("hex"), playerId, now, now + 30 * 24 * 60 * 60 * 1000);
   return { token, expiresAt: now + 30 * 24 * 60 * 60 * 1000 };
 }
+
+function revokeRequestSession(req) {
+  const match = String(req.headers.authorization || "").match(/^Bearer ([A-Za-z0-9_-]{40,100})$/);
+  if (!match) return false;
+  const tokenHash = crypto.createHash("sha256").update(match[1]).digest("hex");
+  return db.prepare("UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL").run(Date.now(), tokenHash).changes === 1;
+}
 const authAttempts = new Map();
 function authRateLimited(req) {
   const key = req.socket.remoteAddress || "unknown";
@@ -954,10 +961,18 @@ const server = http.createServer((req, res) => {
           if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Cette adresse e-mail possède déjà un compte." });
           throw error;
         }
+        const currentToken = String(req.headers.authorization || "").match(/^Bearer ([A-Za-z0-9_-]{40,100})$/)?.[1];
+        const currentHash = currentToken ? crypto.createHash("sha256").update(currentToken).digest("hex") : "";
+        db.prepare("UPDATE auth_sessions SET revoked_at=? WHERE player_id=? AND token_hash<>? AND revoked_at IS NULL")
+          .run(Date.now(), playerId, currentHash);
         return json(res, 201, { ok: true, email, message: "Compte créé et lié à votre progression actuelle." });
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+    if (!revokeRequestSession(req)) return json(res, 401, { error: "Session invalide ou déjà fermée." });
+    return json(res, 200, { ok: true });
   }
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
     let body = "";
