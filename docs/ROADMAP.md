@@ -96,4 +96,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add autonomous AI naval patrol interception against enemy warships sailing within defensive range during an active war.
 - [x] Add autonomous AI warship patrol routes between operational ports in their own territory.
 - [x] Add automatic assignment of an available warship from the departure port to protect a merchant shipment.
-- [ ] Add strategic threat assessment and tactical naval formations.
+- [x] Score enemy warship presence near friendly ports and prioritize threatened ports for AI patrol routing.
+- [ ] Add tactical naval formations and coordinated multi-fleet defense.
