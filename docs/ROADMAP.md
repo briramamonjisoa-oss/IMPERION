@@ -53,10 +53,12 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Add verified coastal placement and navigable sea lanes.
 - [x] Add basic ship fleets (merchant ships and warships) built at a shipyard.
 - [x] Add optional warship escorts for maritime cargo shipments.
-- [x] Add a first piracy-risk resolution for maritime shipments, reduced by escorts.
+- [x] Add persistent AI pirate encounters with three server-resolved combat rounds.
+- [x] Let warship escorts fight pirates and protect convoy cargo, with possible escort losses.
 - [x] Add persistent fleet movement orders between operational ports.
 - [x] Add server-resolved naval battle rounds between warship fleets in the same port.
-- [ ] Add open-water interception, coastal navigation validation, naval AI, and deeper piracy systems.
+- [ ] Add player-to-player open-water fleet interception and visible sea-lane pathfinding.
+- [ ] Add verified coastal navigation, autonomous pirate patrol fleets, and advanced naval AI.
 - [ ] Add terrain-aware road routing, bridges, and advanced land logistics.
 
 ## Phase 4 — Persistent world simulation
