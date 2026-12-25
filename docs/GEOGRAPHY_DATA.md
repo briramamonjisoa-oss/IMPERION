@@ -126,3 +126,12 @@ Mountain passes remain an approximation in the relief layer; there is not yet a 
 `server/approximate-passes.js` adds a small set of schematic strategic pass corridors (including Alpine, Pyrenean, Central Asian, Andean and Rocky Mountain examples). When a route segment falls inside one of these corridors, it reduces the surcharge above baseline terrain cost; it does not make the pass flat or guarantee a road exists there.
 
 These coordinates and radii are gameplay placeholders, not surveyed pass geometry. The server startup now supplies the pass sampler to the land router, so the modifier is active in server-calculated movement costs. The current 2.5° routing grid is too coarse to force precise movement through narrow real-world passes. The pass sampler is deliberately marked approximate and must be replaced or calibrated against verified elevation and transport data before factual map claims or tactical chokepoint ownership are introduced.
+
+
+## Official mountain-data policy
+
+IMPERION must not present hand-authored mountain belts or approximate named-pass coordinates as official geography. The files `server/approximate-relief.js` and `server/approximate-passes.js` are explicitly illustrative prototypes only and are no longer activated by the live server router.
+
+The live server uses elevation-derived slope costs only when an explicit, validated `IMPERION_ELEVATION_GRID` is configured. Until an official Copernicus DEM-derived grid has been imported and validated, the server uses baseline provisional terrain costs rather than inventing mountain elevations or pass advantages. The Copernicus source is official; a derived game grid becomes usable only after its source metadata, coverage, coordinate reference system, vertical units, no-data handling and attribution have been checked.
+
+Likewise, the hand-authored river and bridge sketch is a prototype, not an official hydrography layer. Replace it with validated HydroSHEDS/HydroRIVERS data and verified bridge/ford infrastructure before treating those features as factual map data.
