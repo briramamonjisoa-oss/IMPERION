@@ -26,7 +26,8 @@ Open http://127.0.0.1:8787/ to serve the browser prototype.
 - `POST /api/auth/logout` — revoke the current bearer session.
 - `POST /api/claim-country` — claim a country using the `Authorization: Bearer <token>` header and JSON `{"countryCode":"FR"}`.
 - All player-changing endpoints require the bearer token; the server resolves the player identity from the session and ignores client-supplied player IDs.
-- `POST /api/construction` — start a country building after checking and deducting its resource costs. Building types: `farm`, `lumber_mill`, `quarry`, `mine`, `coal_mine`, `oil_well`, `market`.
+- `POST /api/construction` — start a country building after checking and deducting its resource costs.
+- `POST /api/worker-order` — assign a villager group to gather `food`, `wood`, or `stone` in a province controlled by its country. The group must first be moved near the province centre with `/api/unit-order`. Send `{"groupId":"...","territoryId":"...","resource":"wood"}` to start; send `{"groupId":"...","action":"stop"}` to stop. Gathering is processed by server time at 2 resource units per villager per minute. Active jobs appear in the world snapshot as `workerOrders`. Building types: `farm`, `lumber_mill`, `quarry`, `mine`, `coal_mine`, `oil_well`, `market`.
 - `GET /api/world` and `WS /ws` — include each country's resource stock, active construction, and building catalogue.
 
 ## First economic rules
