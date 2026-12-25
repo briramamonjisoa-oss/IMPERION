@@ -497,6 +497,46 @@ function advanceAI(timestamp) {
       }
     }
     const atWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
+    if(atWar){
+      const enemies=db.prepare("SELECT CASE WHEN from_country=? THEN to_country ELSE from_country END AS country_code FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?)").all(ai.country_code,ai.country_code,ai.country_code);
+      const enemyCodes=enemies.map(item=>item.country_code);
+      const enemyGroups=enemyCodes.length?db.prepare("SELECT * FROM unit_groups WHERE country_code IN ("+enemyCodes.map(()=>"?").join(",")+") AND quantity>0").all(...enemyCodes):[];
+      const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
+      for(const group of aiGroups){
+        if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
+        if(db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id))continue;
+        const spawnTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=? ORDER BY updated_at LIMIT 1").get(ai.country_code);
+        const spawn=spawnTerritory?provinceCenter(spawnTerritory.territory_id):null;
+        if(spawn&&Math.abs(group.x)<0.0001&&Math.abs(group.y)<0.0001){
+          db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(spawn.x,spawn.y,group.id);
+          group.x=spawn.x;group.y=spawn.y;
+        }
+        if(!enemyGroups.length)continue;
+        const target=enemyGroups.map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
+          .sort((a,b)=>a.distance-b.distance)[0];
+        if(!target)continue;
+        if(target.distance>3){
+          const orderId=crypto.randomUUID();
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
+            .run(orderId,group.id,ai.country_code,target.enemy.x,target.enemy.y,timestamp,timestamp);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.land_advance',?,?)")
+            .run(JSON.stringify({countryCode:ai.country_code,enemyCountry:target.enemy.country_code,groupId:group.id,targetGroupId:target.enemy.id}),timestamp);
+          continue;
+        }
+        const enemyTerritories=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(target.enemy.country_code);
+        const territory=enemyTerritories.map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
+          .filter(item=>item.center).sort((a,b)=>Math.hypot(a.center.x-target.enemy.x,a.center.y-target.enemy.y)-Math.hypot(b.center.x-target.enemy.x,b.center.y-target.enemy.y))[0];
+        if(!territory)continue;
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
+          .get(ai.country_code,target.enemy.country_code,target.enemy.country_code,ai.country_code);
+        if(relation?.relation!=="war")continue;
+        const battleId=crypto.randomUUID();
+        db.prepare("INSERT INTO battles(id,attacker_group_id,defender_group_id,attacker_country,defender_country,territory_id,x,y,started_at) VALUES(?,?,?,?,?,?,?,?,?)")
+          .run(battleId,group.id,target.enemy.id,ai.country_code,target.enemy.country_code,territory.id,(group.x+target.enemy.x)/2,(group.y+target.enemy.y)/2,timestamp);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.started',?,?)")
+          .run(JSON.stringify({battleId,attackerGroupId:group.id,defenderGroupId:target.enemy.id,aiInitiated:true}),timestamp);
+      }
+    }
     const army=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM unit_groups WHERE country_code=? GROUP BY unit_type").all(ai.country_code);
     const armyCounts=Object.fromEntries(army.map(unit=>[unit.unit_type,unit.quantity]));
     const personality=ai.personality||"balanced";
