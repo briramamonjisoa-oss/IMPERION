@@ -329,7 +329,7 @@ resize();requestAnimationFrame(loop);
   catch(e){status(e.message)}
  });
  $('fleetCity').addEventListener('change',()=>{$('buildFleet').disabled=!selectedCountry||!$('fleetCity').value});
- const refreshNavalActions=()=>{$('sailFleet').disabled=!selectedCountry||!$('moveFleet').value||!$('fleetDestination').value;$('navalAttack').disabled=!selectedCountry||!$('attackFleet').value||!$('enemyFleet').value};
+ const refreshNavalActions=()=>{$('sailFleet').disabled=!selectedCountry||!$('moveFleet').value||!$('fleetDestination').value;$('navalAttack').disabled=!selectedCountry||!$('attackFleet').value||!$('enemyFleet').value;$('interceptButton').disabled=!selectedCountry||!$('attackFleet').value||!$('interceptFleet').value};
  ['moveFleet','fleetDestination','attackFleet','enemyFleet','interceptFleet'].forEach(id=>$(id).addEventListener('change',refreshNavalActions));
  $('sailFleet').addEventListener('click',async()=>{try{const result=await api('/api/naval/move',{method:'POST',body:JSON.stringify({playerId,fleetId:$('moveFleet').value,targetCityId:$('fleetDestination').value})});renderWorld(result.snapshot);status('Flotte en route vers le port choisi.')}catch(e){status(e.message)}});
  $('interceptButton').addEventListener('click',async()=>{try{const result=await api('/api/naval/intercept',{method:'POST',body:JSON.stringify({playerId,attackerFleetId:$('attackFleet').value,defenderFleetId:$('interceptFleet').value})});renderWorld(result.snapshot);status('Interception en pleine mer ! La bataille est engagée.')}catch(e){status(e.message)}});
