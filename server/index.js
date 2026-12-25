@@ -504,6 +504,28 @@ function advanceAI(timestamp) {
       const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
       for(const group of aiGroups){
         if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
+        const threatened=enemyGroups.map(enemy=>{
+          const front=provinces.filter(province=>province.countryCode===ai.country_code)
+            .map(province=>({province,center:provinceCenter(province.id)}))
+            .filter(item=>item.center)
+            .map(item=>({ ...item, distance:Math.hypot(item.center.x-enemy.x,item.center.y-enemy.y)}))
+            .sort((a,b)=>a.distance-b.distance)[0];
+          return front?{...front,enemy}:null;
+        }).filter(item=>item&&item.distance<=8)
+          .sort((a,b)=>a.distance-b.distance)[0];
+        if(threatened&&group.quantity>=4&&!db.prepare("SELECT 1 FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?").get(threatened.province.id,ai.country_code,group.unit_type)){
+          const quantity=Math.max(1,Math.floor(group.quantity/4));
+          if(group.quantity-quantity>=2){
+            db.transaction(()=>{
+              db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
+              db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+                .run(crypto.randomUUID(),threatened.province.id,ai.country_code,group.unit_type,quantity,timestamp);
+              db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.frontline_reinforced',?,?)")
+                .run(JSON.stringify({countryCode:ai.country_code,territoryId:threatened.province.id,enemyCountry:threatened.enemy.country_code,unitType:group.unit_type,quantity}),timestamp);
+            })();
+            continue;
+          }
+        }
         const movingOrder=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
         if(movingOrder){
           if(enemyGroups.length){
