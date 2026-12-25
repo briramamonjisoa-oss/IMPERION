@@ -106,7 +106,7 @@ fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
 fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();updateTerritoryInfo()}).catch(()=>{});
 fetch('/data/strategic-resources.json').then(r=>r.json()).then(data=>{resourceNodes=data.resources||[];draw()}).catch(()=>{});
-window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},refresh(){updateTerritoryInfo();draw()}};
+window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw()}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
@@ -123,8 +123,8 @@ resize();requestAnimationFrame(loop);
   const code=$('countrySelect').value;
   const option=[...$('countrySelect').options].find(o=>o.value===code);
   const owner=(window.imperionViewPlayers||[]).find(p=>p.country_code===code);
-  const provinces=provinceFeatures.filter(p=>p.properties.iso_a2===code).length;
-  $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+provinces+' provinces/États cartographiés · '+resourceNodes.length+' gisements de jeu');
+  const stats=window.imperionView?.getTerritoryStats(code)||{provinces:0,resources:0};
+  $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+stats.provinces+' provinces/États cartographiés · '+stats.resources+' gisements de jeu';
  }
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
