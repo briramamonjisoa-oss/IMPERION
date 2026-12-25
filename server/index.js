@@ -500,7 +500,8 @@ function advanceAI(timestamp) {
     if(atWar){
       const enemies=db.prepare("SELECT CASE WHEN from_country=? THEN to_country ELSE from_country END AS country_code FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?)").all(ai.country_code,ai.country_code,ai.country_code);
       const enemyCodes=enemies.map(item=>item.country_code);
-      const enemyGroups=enemyCodes.length?db.prepare("SELECT * FROM unit_groups WHERE country_code IN ("+enemyCodes.map(()=>"?").join(",")+") AND quantity>0").all(...enemyCodes):[];
+      const enemyGroups=enemyCodes.length?db.prepare("SELECT * FROM unit_groups WHERE country_code IN ("+enemyCodes.map(()=>"?").join(",")+") AND quantity>0").all(...enemyCodes)
+        .filter(enemy=>!db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(enemy.id,enemy.id)):[];
       const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
       for(const group of aiGroups){
         if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
