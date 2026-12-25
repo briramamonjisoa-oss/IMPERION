@@ -407,7 +407,7 @@ resize();requestAnimationFrame(loop);
  async function refresh(){renderWorld(await api('/api/world'))}
  $('claimCountry').addEventListener('click',async()=>{
   const countryCode=$('countrySelect').value;if(!countryCode)return status('Choisis un pays dans la liste.');
-  try{const result=await api('/api/claim-country',{method:'POST',body:JSON.stringify({playerId,countryCode})});renderWorld(result.snapshot);await loadCountries();status('Pays attribué sur ce serveur de démonstration.')}
+  try{const result=await api('/api/claim-country',{method:'POST',body:JSON.stringify({playerId,countryCode})});renderWorld(result.snapshot);await loadCountries();status('Pays attribué à votre session.')}
   catch(e){status(e.message);await loadCountries();await refresh().catch(()=>{})}
  });
  $('recruitButton').addEventListener('click',async()=>{
