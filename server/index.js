@@ -472,6 +472,16 @@ function advanceAI(timestamp) {
       if(!aiCity&&aiProvince&&canAfford("town_center")){buildingType="town_center";buildTerritory=aiProvince.id;}
       else if(aiCity&&!hasPort&&canAfford("port")){buildingType="port";buildTerritory=aiCity.territory_id;}
       else if(aiCity&&hasPort&&!hasShipyard&&canAfford("shipyard")){buildingType="shipyard";buildTerritory=aiCity.territory_id;}
+      const defendingFromWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
+      if(aiCity&&defendingFromWar){
+        const defenses=db.prepare("SELECT building_type FROM buildings WHERE country_code=? AND territory_id=? AND durability>0").all(ai.country_code,aiCity.territory_id);
+        const hasFortress=defenses.some(item=>item.building_type==="fortress");
+        const hasTower=defenses.some(item=>item.building_type==="watchtower");
+        const hasWall=defenses.some(item=>item.building_type==="stone_wall");
+        if(!hasFortress&&canAfford("fortress")){buildingType="fortress";buildTerritory=aiCity.territory_id;}
+        else if(!hasTower&&canAfford("watchtower")){buildingType="watchtower";buildTerritory=aiCity.territory_id;}
+        else if(!hasWall&&canAfford("stone_wall")){buildingType="stone_wall";buildTerritory=aiCity.territory_id;}
+      }
       if(buildingType){
         const spec=BUILDINGS[buildingType];
         if(Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
