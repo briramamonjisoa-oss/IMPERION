@@ -274,7 +274,12 @@ function advanceWorld() {
   for(const battle of activeBattles){
     const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.attacker_group_id);
     const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.defender_group_id);
-    if(!attacker||!defender||attacker.quantity<=0||defender.quantity<=0){
+    const survivingGarrisonCount=battle.territory_id?db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id,battle.defender_country).n:0;
+    if(!attacker||attacker.quantity<=0||(!defender&&survivingGarrisonCount<=0)||(!defender&&survivingGarrisonCount>0)){
+      db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+      continue;
+    }
+    if(defender&&defender.quantity<=0&&survivingGarrisonCount<=0){
       db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
       continue;
     }
@@ -282,16 +287,16 @@ function advanceWorld() {
     if(timestamp-lastRound<10_000)continue;
     const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity;
-    const defendPower=(power[defender.unit_type]||1)*defender.quantity;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity:0;
     const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
     const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
     const totalDefendPower=defendPower+garrisonPower;
     const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2)));
-    const defenderLoss=Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
+    const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2))):0;
     let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
     db.transaction(()=>{
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(attackerLoss,attacker.id);
-      db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
+      if(defender&&defenderLoss>0)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
       for(const garrison of defendingGarrisons){
         if(garrisonCasualties<=0)break;
@@ -301,8 +306,10 @@ function advanceWorld() {
         garrisonCasualties-=losses;
       }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
-      if(attacker.quantity-attackerLoss<=0||defender.quantity-defenderLoss<=0){
-        const attackerWon=attacker.quantity-attackerLoss>0&&defender.quantity-defenderLoss<=0;
+      const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
+      const defenderRemaining=(defender?.quantity||0)-defenderLoss;
+      if(attacker.quantity-attackerLoss<=0||(defenderRemaining<=0&&garrisonRemaining<=0)){
+        const attackerWon=attacker.quantity-attackerLoss>0&&defenderRemaining<=0&&garrisonRemaining<=0;
         db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
         if(attackerWon){
           if(battle.territory_id){
