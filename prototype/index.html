@@ -118,12 +118,66 @@ function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight
 addEventListener('resize',resize);
 function screen(x,y){return{x:(x-cam.x)*zoom+W/2,y:(y-cam.y)*zoom+H/2}}
 function world(x,y){return{x:(x-W/2)/zoom+cam.x,y:(y-H/2)/zoom+cam.y}}
-function drawTile(x,y,t){let p=screen(x*tile,y*tile),s=tile*zoom;if(p.x<-s||p.y<-s||p.x>W+s||p.y>H+s)return;
-const colors={water:'#28546a',grass:'#667c4c',forest:'#385d42',hill:'#82734c',mountain:'#777d7c'};
-ctx.fillStyle=colors[t.type];ctx.fillRect(p.x,p.y,s+1,s+1);
-ctx.globalAlpha=.12;ctx.fillStyle=t.variation>.5?'#fff':'#000';ctx.fillRect(p.x,p.y,s,s);ctx.globalAlpha=1;
-if(t.type==='forest'){ctx.fillStyle='#244331';ctx.beginPath();ctx.arc(p.x+s*.5,p.y+s*.48,s*.22,0,Math.PI*2);ctx.fill();ctx.fillStyle='#527b50';ctx.beginPath();ctx.arc(p.x+s*.42,p.y+s*.39,s*.17,0,Math.PI*2);ctx.fill()}
-if(t.type==='hill'||t.type==='mountain'){let h=(t.type==='mountain'?.38:.19)*s;ctx.fillStyle=t.type==='mountain'?'#555e61':'#6d694c';ctx.beginPath();ctx.moveTo(p.x+s*.08,p.y+s*.83);ctx.lineTo(p.x+s*.52,p.y+s*.12);ctx.lineTo(p.x+s*.92,p.y+s*.83);ctx.closePath();ctx.fill();ctx.fillStyle=t.type==='mountain'?'#c5c9c5':'#aaa078';ctx.beginPath();ctx.moveTo(p.x+s*.52,p.y+s*.12);ctx.lineTo(p.x+s*.72,p.y+s*.48);ctx.lineTo(p.x+s*.55,p.y+s*.43);ctx.closePath();ctx.fill();ctx.fillStyle='#0003';ctx.fillRect(p.x,p.y+s*.83,s,h*.2)}
+function drawTile(x,y,t){
+ const p=screen(x*tile,y*tile),s=tile*zoom;
+ if(p.x<-s*1.2||p.y<-s*1.5||p.x>W+s*1.2||p.y>H+s*1.5)return;
+ const palette={
+  water:{base:'#24546b',light:'#397b91',dark:'#173a50'},
+  grass:{base:'#637d4d',light:'#8da565',dark:'#435b3d'},
+  forest:{base:'#355d43',light:'#58835a',dark:'#203f31'},
+  hill:{base:'#82734d',light:'#b3a06a',dark:'#554d38'},
+  mountain:{base:'#737d7d',light:'#c7ceca',dark:'#424e52'}
+ };
+ const c=palette[t.type]||palette.grass;
+ const height=t.type==='mountain'?.48:t.type==='hill'?.25:t.type==='forest'?.08:0;
+ const variation=t.variation||.5;
+ // Sol texturé, avec une légère pente directionnelle pour donner du volume au terrain.
+ const ground=ctx.createLinearGradient(p.x,p.y,p.x+s,p.y+s);
+ ground.addColorStop(0,c.light);ground.addColorStop(.48,c.base);ground.addColorStop(1,c.dark);
+ ctx.fillStyle=ground;ctx.fillRect(p.x,p.y,s+1,s+1);
+ ctx.globalAlpha=.09+(variation*.06);ctx.fillStyle=variation>.5?'#fff':'#07120d';ctx.fillRect(p.x,p.y,s,s);ctx.globalAlpha=1;
+ ctx.strokeStyle='#182a25';ctx.globalAlpha=.22;ctx.lineWidth=Math.max(.5,zoom*.65);ctx.strokeRect(p.x,p.y,s,s);ctx.globalAlpha=1;
+ if(t.type==='water'){
+  ctx.strokeStyle='#83c2ce';ctx.globalAlpha=.32;ctx.lineWidth=Math.max(1,zoom);
+  for(let k=0;k<3;k++){const yy=p.y+s*(.28+k*.23);ctx.beginPath();ctx.moveTo(p.x+s*.12,yy);ctx.quadraticCurveTo(p.x+s*.48,yy-s*.07,p.x+s*.86,yy);ctx.stroke()}
+  ctx.globalAlpha=1;return;
+ }
+ if(height>0){
+  const peakX=p.x+s*(.43+variation*.12),peakY=p.y+s*(.13+variation*.08);
+  const leftX=p.x+s*.08,rightX=p.x+s*.94,baseY=p.y+s*.88;
+  const depth=height*s;
+  // Face sud-est : la pente sombre simule une paroi en volume.
+  ctx.fillStyle=c.dark;ctx.beginPath();ctx.moveTo(peakX,peakY);ctx.lineTo(rightX,baseY);ctx.lineTo(rightX,baseY+depth*.22);ctx.lineTo(peakX+s*.02,peakY+depth*.22);ctx.closePath();ctx.fill();
+  // Face éclairée au nord-ouest.
+  ctx.fillStyle=t.type==='mountain'?'#87918d':'#9a895b';ctx.beginPath();ctx.moveTo(leftX,baseY);ctx.lineTo(peakX,peakY);ctx.lineTo(peakX+s*.02,peakY+depth*.22);ctx.lineTo(leftX,baseY+depth*.22);ctx.closePath();ctx.fill();
+  // Versant supérieur facetté.
+  const ridge=ctx.createLinearGradient(peakX,peakY,p.x+s*.8,baseY);
+  ridge.addColorStop(0,c.light);ridge.addColorStop(.55,c.base);ridge.addColorStop(1,c.dark);
+  ctx.fillStyle=ridge;ctx.beginPath();ctx.moveTo(leftX,baseY);ctx.lineTo(peakX,peakY);ctx.lineTo(rightX,baseY);ctx.closePath();ctx.fill();
+  // Neige et roche claire au sommet des hautes montagnes.
+  if(t.type==='mountain'){
+   ctx.fillStyle='#e1e6e1';ctx.beginPath();ctx.moveTo(peakX,peakY);ctx.lineTo(peakX-s*.13,peakY+s*.24);ctx.lineTo(peakX-s*.035,peakY+s*.20);ctx.lineTo(peakX+s*.045,peakY+s*.31);ctx.lineTo(peakX+s*.14,peakY+s*.22);ctx.closePath();ctx.fill();
+   ctx.strokeStyle='#d2d8d2';ctx.globalAlpha=.55;ctx.lineWidth=Math.max(1,zoom);
+   ctx.beginPath();ctx.moveTo(leftX+s*.1,baseY-s*.04);ctx.quadraticCurveTo(peakX-s*.15,peakY+s*.35,peakX+s*.02,peakY+s*.25);ctx.stroke();ctx.globalAlpha=1;
+  }else{
+   ctx.strokeStyle='#d3bd82';ctx.globalAlpha=.5;ctx.lineWidth=Math.max(1,zoom);
+   for(let band=0;band<2;band++){ctx.beginPath();ctx.moveTo(p.x+s*(.18+band*.12),p.y+s*(.72-band*.13));ctx.quadraticCurveTo(peakX,p.y+s*(.56-band*.13),p.x+s*(.78-band*.08),p.y+s*(.72-band*.13));ctx.stroke()}
+   ctx.globalAlpha=1;
+  }
+  // Ombre portée sous le relief.
+  ctx.fillStyle='#101a16';ctx.globalAlpha=.22;ctx.beginPath();ctx.ellipse(p.x+s*.57,p.y+s*.91,s*.39,s*.075,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+ }
+ if(t.type==='forest'){
+  const trees=[[.28,.58,.18],[.56,.43,.22],[.75,.65,.16]];
+  for(const [tx,ty,r] of trees){
+   const cx=p.x+s*tx,cy=p.y+s*ty,rad=s*r;
+   ctx.fillStyle='#152f25';ctx.beginPath();ctx.ellipse(cx+rad*.18,cy+rad*.8,rad*1.05,rad*.34,0,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#4b3928';ctx.fillRect(cx-rad*.12,cy+rad*.22,rad*.24,rad*.75);
+   ctx.fillStyle='#244a35';ctx.beginPath();ctx.arc(cx,cy,rad,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#67915c';ctx.beginPath();ctx.arc(cx-rad*.24,cy-rad*.22,rad*.68,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#9bb477';ctx.globalAlpha=.42;ctx.beginPath();ctx.arc(cx-rad*.28,cy-rad*.34,rad*.28,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+  }
+ }
 }
 function projectGeo(lon,lat){return{x:W*(lon+180)/360,y:H*(90-lat)/180}}
 function drawWorldMap(){
