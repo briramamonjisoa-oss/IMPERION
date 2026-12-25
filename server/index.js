@@ -92,6 +92,7 @@ db.exec(`
     defender_group_id TEXT NOT NULL,
     attacker_country TEXT NOT NULL,
     defender_country TEXT NOT NULL,
+    territory_id TEXT,
     x REAL NOT NULL,
     y REAL NOT NULL,
     attacker_losses INTEGER NOT NULL DEFAULT 0,
@@ -151,6 +152,8 @@ if (!orderColumns.includes("last_update_at")) {
   db.exec("UPDATE unit_orders SET last_update_at=issued_at WHERE last_update_at=0");
 }
 
+const battleColumns = db.prepare("PRAGMA table_info(battles)").all().map(column => column.name);
+if (!battleColumns.includes("territory_id")) db.exec("ALTER TABLE battles ADD COLUMN territory_id TEXT");
 const now = Date.now();
 db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_at)
   VALUES(1,250,180,120,90,?)`).run(now);
@@ -286,17 +289,25 @@ function advanceWorld() {
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(attackerLoss,attacker.id);
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
+      for(const garrison of defendingGarrisons){
+        if(garrisonCasualties<=0)break;
+        const losses=Math.min(garrison.quantity,garrisonCasualties);
+        db.prepare("UPDATE garrisons SET quantity=quantity-? WHERE id=?").run(losses,garrison.id);
+        db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
+        garrisonCasualties-=losses;
+      }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
       if(attacker.quantity-attackerLoss<=0||defender.quantity-defenderLoss<=0){
         const attackerWon=attacker.quantity-attackerLoss>0&&defender.quantity-defenderLoss<=0;
         db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
         if(attackerWon){
-          const province=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=? ORDER BY territory_id LIMIT 1").get(battle.defender_country);
-          if(province){
-            db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=?")
-              .run(battle.attacker_country,timestamp,province.territory_id);
+          if(battle.territory_id){
+            db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
+              .run(battle.attacker_country,timestamp,battle.territory_id,battle.defender_country);
+            const abandoned=db.prepare("SELECT id,unit_type,quantity FROM garrisons WHERE territory_id=? AND owner_country=?").all(battle.territory_id,battle.defender_country);
+            db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(battle.territory_id,battle.defender_country);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured',?,?)")
-              .run(JSON.stringify({territoryId:province.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id}),timestamp);
+              .run(JSON.stringify({territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,abandonedGarrisons:abandoned}),timestamp);
           }
         }
       }
@@ -481,6 +492,8 @@ const server = http.createServer((req, res) => {
         const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.targetGroupId);
         if(!owner||!attacker||attacker.country_code!==owner.country_code)return json(res,403,{error:"Armée attaquante non autorisée"});
         if(!defender||defender.country_code===owner.country_code)return json(res,400,{error:"Cible ennemie invalide"});
+        const battleTerritory=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(input.territoryId,defender.country_code);
+        if(!battleTerritory)return json(res,400,{error:"Choisissez une province appartenant au défenseur pour engager l'assaut"});
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
           .get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
         if(relation?.relation==="alliance"||relation?.relation==="non_aggression")
@@ -492,7 +505,7 @@ const server = http.createServer((req, res) => {
         const existing=db.prepare("SELECT id FROM battles WHERE status='active' AND ((attacker_group_id=? AND defender_group_id=?) OR (attacker_group_id=? AND defender_group_id=?))").get(attacker.id,defender.id,defender.id,attacker.id);
         if(existing)return json(res,409,{error:"Un combat est déjà engagé"});
         const id=crypto.randomUUID(),startedAt=Date.now();
-        db.prepare("INSERT INTO battles(id,attacker_group_id,defender_group_id,attacker_country,defender_country,x,y,started_at) VALUES(?,?,?,?,?,?,?,?)").run(id,attacker.id,defender.id,attacker.country_code,defender.country_code,(attacker.x+defender.x)/2,(attacker.y+defender.y)/2,startedAt);
+        db.prepare("INSERT INTO battles(id,attacker_group_id,defender_group_id,attacker_country,defender_country,territory_id,x,y,started_at) VALUES(?,?,?,?,?,?,?,?,?)").run(id,attacker.id,defender.id,attacker.country_code,defender.country_code,battleTerritory.territory_id,(attacker.x+defender.x)/2,(attacker.y+defender.y)/2,startedAt);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.started',?,?)").run(JSON.stringify({battleId:id,attackerGroupId:attacker.id,defenderGroupId:defender.id}),startedAt);
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,battleId:id,snapshot});
