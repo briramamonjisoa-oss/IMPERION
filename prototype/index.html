@@ -103,7 +103,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="battleZoomIn" disabled>Zoom +</button><button id="battleZoomOut" disabled>Zoom −</button>
 <button id="tacticalCommand" disabled>Commander une unité</button>
 <select id="battleGroupSelect"><option value="">Groupe engagé</option></select>
-<div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div><div class="buttonrow"><button id="battleSpecial" disabled>Capacité spéciale</button></div>
+<div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div><div class="buttonrow"><select id="battleSpecialAction" disabled><option value="charge">Charge</option><option value="volley">Salve</option><option value="brace">Se mettre en garde</option><option value="bombard">Bombardement</option><option value="ladder">Échelles d'assaut</option><option value="breach">Ouvrir une brèche</option></select><button id="battleSpecial" disabled>Exécuter</button></div>
 <div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div></div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
@@ -785,9 +785,10 @@ resize();requestAnimationFrame(loop);
   special.textContent=group?.unit_type==='cavalry'?'Charge de cavalerie':group?.unit_type==='archer'?'Tir nourri':group?.unit_type==='infantry'?'Formation de boucliers':group?.unit_type==='siege'?'Bombardement':'Capacité spéciale';
  });
  $('battleSpecial').addEventListener('click',()=>{
-  const group=worldUnits.find(g=>g.id===$('battleGroupSelect').value);
-  const action=({cavalry:'charge',archer:'volley',infantry:'brace',siege:'bombard'})[group?.unit_type];
-  if(action)sendBattleCommand(action);
+  const group=worldUnits.find(g=>g.id===$('battleGroupSelect').value),action=$('battleSpecialAction').value;
+  const compatible={charge:'cavalry',volley:'archer',brace:'infantry',bombard:'siege',ladder:'infantry',breach:'siege'};
+  if(group&&compatible[action]===group.unit_type)sendBattleCommand(action);
+  else $('tacticalStatus').textContent='Cette action ne correspond pas au type de troupe sélectionné.';
  });
  async function sendBattleCommand(action){
   const battleId=$('battleSelect').value,groupId=$('battleGroupSelect').value;
