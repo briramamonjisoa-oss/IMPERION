@@ -98,6 +98,12 @@ db.exec(`
     path_progress REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
     PRIMARY KEY(battle_id,group_id)
   );
+  CREATE TABLE IF NOT EXISTS battle_urban_districts (
+    battle_id TEXT NOT NULL, district_id TEXT NOT NULL,
+    control_country TEXT, claimant_country TEXT, progress INTEGER NOT NULL DEFAULT 0,
+    contested INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
+    PRIMARY KEY(battle_id,district_id)
+  );
   CREATE TABLE IF NOT EXISTS country_economy (
     country_code TEXT PRIMARY KEY,
     food INTEGER NOT NULL DEFAULT 250,
@@ -1160,6 +1166,41 @@ function advanceWorld() {
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_clash',?,?)")
           .run(JSON.stringify({battleId:battle.id,attackerGroupId:attacker.id,defenderGroupId:defender.id,nodeId:urbanContact.nodeId,attackerLoss,defenderLoss}),timestamp);
       }
+      if(cityEntry?.status==="inside_city"){
+        const districts=["northwest","northeast","southwest","southeast"];
+        const districtFor=nodeId=>{
+          const match=/^street-(\\d+)-(\\d+)$/.exec(String(nodeId||""));
+          if(!match)return null;
+          return (Number(match[2])<2?"north":"south")+(Number(match[1])<2?"west":"east");
+        };
+        const positions=db.prepare("SELECT group_id,country_code,current_node FROM battle_urban_positions WHERE battle_id=?").all(battle.id);
+        for(const districtId of districts){
+          const occupants=positions.filter(position=>districtFor(position.current_node)===districtId);
+          const countries=[...new Set(occupants.map(position=>position.country_code))];
+          const row=db.prepare("SELECT * FROM battle_urban_districts WHERE battle_id=? AND district_id=?").get(battle.id,districtId);
+          const controlCountry=row?.control_country||null;
+          if(countries.length>1){
+            db.prepare("INSERT INTO battle_urban_districts(battle_id,district_id,control_country,claimant_country,progress,contested,updated_at) VALUES(?,?,?,NULL,0,1,?) ON CONFLICT(battle_id,district_id) DO UPDATE SET contested=1,updated_at=excluded.updated_at").run(battle.id,districtId,controlCountry,timestamp);
+            continue;
+          }
+          const presentCountry=countries[0]||null;
+          if(!presentCountry){
+            if(row?.progress>0)db.prepare("UPDATE battle_urban_districts SET progress=MAX(0,progress-5),claimant_country=CASE WHEN progress<=5 THEN NULL ELSE claimant_country END,contested=0,updated_at=? WHERE battle_id=? AND district_id=?").run(timestamp,battle.id,districtId);
+            continue;
+          }
+          if(presentCountry===controlCountry){
+            db.prepare("INSERT INTO battle_urban_districts(battle_id,district_id,control_country,claimant_country,progress,contested,updated_at) VALUES(?,?,?,NULL,0,0,?) ON CONFLICT(battle_id,district_id) DO UPDATE SET claimant_country=NULL,progress=0,contested=0,updated_at=excluded.updated_at").run(battle.id,districtId,presentCountry,timestamp);
+            continue;
+          }
+          const claimant=row?.claimant_country===presentCountry?presentCountry:presentCountry;
+          const progress=Math.min(100,(row?.claimant_country===claimant?Number(row?.progress||0):0)+20);
+          const captured=progress>=100;
+          db.prepare("INSERT INTO battle_urban_districts(battle_id,district_id,control_country,claimant_country,progress,contested,updated_at) VALUES(?,?,?,?,?,0,?) ON CONFLICT(battle_id,district_id) DO UPDATE SET control_country=excluded.control_country,claimant_country=excluded.claimant_country,progress=excluded.progress,contested=0,updated_at=excluded.updated_at")
+            .run(battle.id,districtId,captured?presentCountry:controlCountry,captured?null:claimant,captured?0:progress,timestamp);
+          if(captured)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_district_captured',?,?)")
+            .run(JSON.stringify({battleId:battle.id,districtId,countryCode:presentCountry}),timestamp);
+        }
+      }
       const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
       const defenderRemaining=(defender?.quantity||0)-defenderLoss;
       if(attacker.quantity-attackerLoss<=0||(defenderRemaining<=0&&garrisonRemaining<=0)){
@@ -1363,6 +1404,7 @@ function getSnapshot() {
   const battleAssaultOrders=db.prepare("SELECT group_id,battle_id,country_code,method,progress,updated_at FROM battle_assault_orders").all();
   const battleCityEntries=db.prepare("SELECT battle_id,attacker_country,method,progress,status,updated_at FROM battle_city_entries").all();
   const battleUrbanPositions=db.prepare("SELECT battle_id,group_id,country_code,current_node,target_node,path_json,path_progress,updated_at FROM battle_urban_positions").all();
+  const battleUrbanDistricts=db.prepare("SELECT battle_id,district_id,control_country,claimant_country,progress,contested,updated_at FROM battle_urban_districts").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
@@ -1376,7 +1418,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
