@@ -577,8 +577,12 @@ function advanceAI(timestamp) {
           continue;
         }
         const enemyTerritories=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(target.enemy.country_code);
-        const territory=enemyTerritories.map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
-          .filter(item=>item.center).sort((a,b)=>Math.hypot(a.center.x-target.enemy.x,a.center.y-target.enemy.y)-Math.hypot(b.center.x-target.enemy.x,b.center.y-target.enemy.y))[0];
+        const enemyCapital=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(target.enemy.country_code);
+        const territory=enemyTerritories.map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id),isCapital:item.territory_id===enemyCapital?.territory_id}))
+          .filter(item=>item.center).sort((a,b)=>{
+            const score=item=>Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y)-(item.isCapital?4:0);
+            return score(a)-score(b);
+          })[0];
         if(!territory)continue;
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
           .get(ai.country_code,target.enemy.country_code,target.enemy.country_code,ai.country_code);
