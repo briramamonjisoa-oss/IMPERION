@@ -608,11 +608,20 @@ function advanceAI(timestamp) {
         }
         const enemyTerritories=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(target.enemy.country_code);
         const enemyCapital=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(target.enemy.country_code);
-        const territory=enemyTerritories.map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id),isCapital:item.territory_id===enemyCapital?.territory_id}))
-          .filter(item=>item.center).sort((a,b)=>{
-            const score=item=>Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y)-(item.isCapital?4:0);
-            return score(a)-score(b);
-          })[0];
+        const territory=enemyTerritories.map(item=>{
+          const garrison=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM garrisons WHERE territory_id=? AND owner_country=? GROUP BY unit_type")
+            .all(item.territory_id,target.enemy.country_code);
+          const garrisonPower=garrison.reduce((sum,unit)=>sum+({villager:1,infantry:5,archer:4,cavalry:7,scout:2}[unit.unit_type]||1)*unit.quantity,0);
+          const defenses=db.prepare("SELECT building_type,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0")
+            .all(item.territory_id,target.enemy.country_code);
+          const defensePower=defenses.reduce((sum,building)=>sum+({palisade:15,stone_wall:35,watchtower:20,fortress:80}[building.building_type]||0)*(building.durability/100),0);
+          return {id:item.territory_id,center:provinceCenter(item.territory_id),isCapital:item.territory_id===enemyCapital?.territory_id,
+            defenseScore:garrisonPower+defensePower};
+        }).filter(item=>item.center).sort((a,b)=>{
+          const score=item=>Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y)
+            +item.defenseScore*0.12-(item.isCapital?4:0);
+          return score(a)-score(b);
+        })[0];
         if(!territory)continue;
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
           .get(ai.country_code,target.enemy.country_code,target.enemy.country_code,ai.country_code);
