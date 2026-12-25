@@ -111,7 +111,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -214,16 +214,33 @@ function drawWorldMap(){
  for(const project of worldConstruction.filter(item=>!item.completed&&item.territory_id)){
   const feature=provinceFeatures.find(item=>item.properties?.adm1_code===project.territory_id);
   if(!feature?.geometry)continue;
-  const coords=feature.geometry.type==='Polygon'?feature.geometry.coordinates.flat():feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat(2):[];
-  if(!coords.length)continue;
+  const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
+  const coords=rings.flat();if(!coords.length)continue;
   const lon=coords.reduce((n,c)=>n+c[0],0)/coords.length,lat=coords.reduce((n,c)=>n+c[1],0)/coords.length;
-  const q=projectGeo(lon,lat),assigned=worldConstructionWorkers.filter(w=>w.construction_id===project.id);
+  const q=projectGeo(lon,lat),workers=worldConstructionWorkers.filter(w=>w.construction_id===project.id);
+  const progress=Math.max(0,Math.min(.99,Number(project.progress)||0));
+  const stage=progress<.2?0:progress<.45?1:progress<.72?2:3;
   ctx.save();ctx.translate(q.x,q.y);
-  ctx.fillStyle='#111b';ctx.beginPath();ctx.arc(0,0,10,0,Math.PI*2);ctx.fill();
-  ctx.strokeStyle='#f0c66b';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,8,0,Math.PI*2);ctx.stroke();
-  ctx.fillStyle='#f0c66b';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('⚒',0,4);
-  ctx.fillStyle='#fff';ctx.font='9px Inter,system-ui,sans-serif';ctx.fillText(assigned.length+' ouv.',0,20);
+  ctx.fillStyle='#101820dd';ctx.beginPath();ctx.roundRect(-12,-12,24,27,4);ctx.fill();
+  ctx.fillStyle='#c69a55';ctx.beginPath();ctx.ellipse(0,7,9,3,0,0,Math.PI*2);ctx.fill();
+  if(stage>=1){ctx.strokeStyle='#b88a4b';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-8,5);ctx.lineTo(-8,-5);ctx.lineTo(8,-5);ctx.lineTo(8,5);ctx.moveTo(-8,-5);ctx.lineTo(0,-10);ctx.lineTo(8,-5);ctx.stroke();}
+  if(stage>=2){ctx.fillStyle='#a88b62';ctx.fillRect(-6,-5,12,11);ctx.fillStyle='#d2b37b';ctx.fillRect(-4,-3,3,3);ctx.fillRect(2,-3,3,3);}
+  if(stage>=3){ctx.fillStyle='#79513b';ctx.beginPath();ctx.moveTo(-8,-5);ctx.lineTo(0,-12);ctx.lineTo(8,-5);ctx.closePath();ctx.fill();}
+  ctx.strokeStyle='#f1d18a';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,14,-Math.PI/2,-Math.PI/2+Math.PI*2*progress);ctx.stroke();
+  ctx.fillStyle='#fff';ctx.font='9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(progress*100)+'%',0,24);
+  if(workers.length){ctx.fillStyle='#e8c66d';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.fillText('⚒ '+workers.length,0,-16);}
   ctx.restore();
+ }
+ for(const building of worldBuildings){
+  if(!building.territory_id)continue;
+  const feature=provinceFeatures.find(item=>item.properties?.adm1_code===building.territory_id);
+  if(!feature?.geometry)continue;
+  const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
+  const coords=rings.flat();if(!coords.length)continue;
+  const q=projectGeo(coords.reduce((n,c)=>n+c[0],0)/coords.length,coords.reduce((n,c)=>n+c[1],0)/coords.length);
+  ctx.save();ctx.translate(q.x,q.y);ctx.fillStyle='#17251ddd';ctx.fillRect(-7,-6,14,12);
+  ctx.fillStyle='#bfa06b';ctx.beginPath();ctx.moveTo(-9,-6);ctx.lineTo(0,-13);ctx.lineTo(9,-6);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);ctx.restore();
  }
  const assignedGroups=new Set(worldConstructionWorkers.map(w=>w.group_id));
  for(const group of worldUnits.filter(g=>g.unit_type==='villager'&&assignedGroups.has(g.id))){
@@ -383,6 +400,7 @@ resize();requestAnimationFrame(loop);
   worldUnits=snapshot.units||[];
   worldConstruction=snapshot.construction||[];
   worldConstructionWorkers=snapshot.constructionWorkers||[];
+  worldBuildings=snapshot.structures||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
@@ -498,7 +516,7 @@ resize();requestAnimationFrame(loop);
   }
   const active=snapshot.construction.filter(c=>c.country_code===selectedCountry);
   const structures=(snapshot.structures||[]).filter(b=>b.country_code===selectedCountry);
-  $('buildStatus').textContent=(active.length?active.map(c=>c.building_type+(c.territory_id?' · '+c.territory_id:'')+' : '+(c.completed?'terminée':'en cours')).join(' · '):'Aucune construction en cours.')+(structures.length?' · Défenses : '+structures.map(b=>b.territory_id+' '+(snapshot.buildings?.[b.building_type]?.label||b.building_type)+' ('+b.durability+'%)').join(', '):'');
+  $('buildStatus').textContent=(active.length?active.map(c=>(snapshot.buildings?.[c.building_type]?.label||c.building_type)+(c.territory_id?' · '+c.territory_id:'')+' : '+(c.completed?'terminée':Math.round((c.progress||0)*100)+'% · en chantier')).join(' · '):'Aucune construction en cours.')+(structures.length?' · Bâtiments terminés : '+structures.length:'');
   const projectSelect=$('constructionProject'),oldProject=projectSelect.value;
   projectSelect.innerHTML='<option value="">Choisir un chantier actif</option>'+active.filter(c=>!c.completed).map(c=>'<option value="'+c.id+'">'+(snapshot.buildings?.[c.building_type]?.label||c.building_type)+' · '+(c.territory_id||'site urbain')+'</option>').join('');
   if(active.some(c=>c.id===oldProject&&!c.completed))projectSelect.value=oldProject;
