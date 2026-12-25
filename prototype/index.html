@@ -39,7 +39,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <div id="diplomacyIncoming" class="statusline">Aucune proposition reçue.</div>
 <div id="diplomacyActive" class="statusline">Aucune relation diplomatique active.</div>
 </div>
-<div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div></div>
+<div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
+<select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
+<select id="constructionWorkerGroup"><option value="">Groupe de villageois à affecter</option></select>
+<button id="assignConstructionWorkers" disabled>Affecter les ouvriers</button>
+<button id="stopConstructionWorkers" disabled>Arrêter le travail des ouvriers</button>
+<div class="statusline" id="constructionWorkerStatus">Les ouvriers apparaîtront sur la carte lorsqu'ils seront affectés.</div></div>
 <div class="online"><h2>ROUTES ET COMMERCE</h2>
 <select id="roadFrom"><option value="">Ville de départ</option></select>
 <select id="roadTo"><option value="">Ville d'arrivée</option></select>
@@ -106,7 +111,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -205,6 +210,32 @@ function drawWorldMap(){
   ctx.beginPath();ctx.arc(p.x,p.y,isCapital?3.5:2,0,Math.PI*2);
   ctx.fillStyle=isCapital?'#ffe08a':'#d7e1d7';ctx.fill();
   if(isCapital){ctx.strokeStyle='#27313a';ctx.lineWidth=1;ctx.stroke();ctx.font='10px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff0c8';ctx.fillText(place.properties.NAME_FR||place.properties.NAME,p.x+5,p.y-4)}
+ }
+ for(const project of worldConstruction.filter(item=>!item.completed&&item.territory_id)){
+  const feature=provinceFeatures.find(item=>item.properties?.adm1_code===project.territory_id);
+  if(!feature?.geometry)continue;
+  const coords=feature.geometry.type==='Polygon'?feature.geometry.coordinates.flat():feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat(2):[];
+  if(!coords.length)continue;
+  const lon=coords.reduce((n,c)=>n+c[0],0)/coords.length,lat=coords.reduce((n,c)=>n+c[1],0)/coords.length;
+  const q=projectGeo(lon,lat),assigned=worldConstructionWorkers.filter(w=>w.construction_id===project.id);
+  ctx.save();ctx.translate(q.x,q.y);
+  ctx.fillStyle='#111b';ctx.beginPath();ctx.arc(0,0,10,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#f0c66b';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,8,0,Math.PI*2);ctx.stroke();
+  ctx.fillStyle='#f0c66b';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('⚒',0,4);
+  ctx.fillStyle='#fff';ctx.font='9px Inter,system-ui,sans-serif';ctx.fillText(assigned.length+' ouv.',0,20);
+  ctx.restore();
+ }
+ const assignedGroups=new Set(worldConstructionWorkers.map(w=>w.group_id));
+ for(const group of worldUnits.filter(g=>g.unit_type==='villager'&&assignedGroups.has(g.id))){
+  const q=projectGeo(group.x,group.y),phase=tick*7+(group.id.charCodeAt(0)||0);
+  ctx.save();ctx.translate(q.x,q.y+Math.sin(phase)*1.5);
+  ctx.fillStyle='#0009';ctx.beginPath();ctx.ellipse(0,5,5,2,0,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#e7d8b7';ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(-2,2);ctx.lineTo(-3+Math.sin(phase)*2,6);ctx.moveTo(2,2);ctx.lineTo(3-Math.sin(phase)*2,6);ctx.stroke();
+  ctx.fillStyle='#477e9d';ctx.fillRect(-3,-4,6,7);
+  ctx.fillStyle='#e8cba2';ctx.beginPath();ctx.arc(0,-6,2.7,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#d9ad45';ctx.fillRect(-3.2,-9,6.4,2);
+  ctx.fillStyle='#f6d57b';ctx.font='9px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('⚒',5,-3);
+  ctx.restore();
  }
  ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('PROVINCES · CAPITALES · GISEMENTS DE JEU (POINTS DORÉS) · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
 }
@@ -349,6 +380,9 @@ resize();requestAnimationFrame(loop);
   if(!snapshot||!snapshot.world)return;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
   worldFleetPositions=snapshot.fleetPositions||[];
+  worldUnits=snapshot.units||[];
+  worldConstruction=snapshot.construction||[];
+  worldConstructionWorkers=snapshot.constructionWorkers||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
@@ -465,6 +499,18 @@ resize();requestAnimationFrame(loop);
   const active=snapshot.construction.filter(c=>c.country_code===selectedCountry);
   const structures=(snapshot.structures||[]).filter(b=>b.country_code===selectedCountry);
   $('buildStatus').textContent=(active.length?active.map(c=>c.building_type+(c.territory_id?' · '+c.territory_id:'')+' : '+(c.completed?'terminée':'en cours')).join(' · '):'Aucune construction en cours.')+(structures.length?' · Défenses : '+structures.map(b=>b.territory_id+' '+(snapshot.buildings?.[b.building_type]?.label||b.building_type)+' ('+b.durability+'%)').join(', '):'');
+  const projectSelect=$('constructionProject'),oldProject=projectSelect.value;
+  projectSelect.innerHTML='<option value="">Choisir un chantier actif</option>'+active.filter(c=>!c.completed).map(c=>'<option value="'+c.id+'">'+(snapshot.buildings?.[c.building_type]?.label||c.building_type)+' · '+(c.territory_id||'site urbain')+'</option>').join('');
+  if(active.some(c=>c.id===oldProject&&!c.completed))projectSelect.value=oldProject;
+  const workerSelect=$('constructionWorkerGroup'),oldWorker=workerSelect.value;
+  const assignedToBuild=new Set((snapshot.constructionWorkers||[]).map(w=>w.group_id));
+  workerSelect.innerHTML='<option value="">Groupe de villageois à affecter</option>'+army.filter(g=>g.unit_type==='villager'&&g.quantity>0&&!assignedToBuild.has(g.id)).map(g=>'<option value="'+g.id+'">'+g.quantity+' villageois · '+Math.round(g.x)+','+Math.round(g.y)+'</option>').join('');
+  if(army.some(g=>g.id===oldWorker&&!assignedToBuild.has(g.id)))workerSelect.value=oldWorker;
+  $('assignConstructionWorkers').disabled=!me||!projectSelect.value||!workerSelect.value;
+  $('stopConstructionWorkers').disabled=!(snapshot.constructionWorkers||[]).some(w=>w.country_code===selectedCountry);
+  const working=(snapshot.constructionWorkers||[]).filter(w=>w.country_code===selectedCountry);
+  $('constructionWorkerStatus').textContent=working.length?working.length+' groupe(s) au travail · '+working.reduce((n,w)=>n+(army.find(g=>g.id===w.group_id)?.quantity||0),0)+' ouvrier(s) affecté(s).':'Aucun ouvrier affecté à un chantier.');
+
  }
  window.addEventListener('imperion:refresh-territory',updateTerritoryInfo);
  $('countrySelect').addEventListener('change',()=>{updateTerritoryInfo();draw()});
@@ -505,6 +551,17 @@ resize();requestAnimationFrame(loop);
   catch(e){status(e.message)}
  });
  $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['palisade','stone_wall','watchtower','fortress','town_center'].includes($('buildingSelect').value)?'block':'none'});
+ $('constructionProject').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
+ $('constructionWorkerGroup').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
+ $('assignConstructionWorkers').addEventListener('click',async()=>{
+  try{const result=await api('/api/construction-workers',{method:'POST',body:JSON.stringify({groupId:$('constructionWorkerGroup').value,constructionId:$('constructionProject').value})});renderWorld(result.snapshot);status('Villageois affectés au chantier : ils sont maintenant visibles sur la carte du monde.')}
+  catch(e){$('constructionWorkerStatus').textContent=e.message}
+ });
+ $('stopConstructionWorkers').addEventListener('click',async()=>{
+  try{const group=worldConstructionWorkers.find(w=>w.country_code===selectedCountry);if(!group)return;const result=await api('/api/construction-workers',{method:'POST',body:JSON.stringify({groupId:group.group_id,action:'stop'})});renderWorld(result.snapshot);status('Affectation des ouvriers arrêtée.')}
+  catch(e){$('constructionWorkerStatus').textContent=e.message}
+ });
+
  $('buildFarm').addEventListener('click',async()=>{
   try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['town_center','port','shipyard'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
   catch(e){status(e.message)}
