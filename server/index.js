@@ -1,0 +1,188 @@
+const http = require("node:http");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const Database = require("better-sqlite3");
+const { WebSocketServer, WebSocket } = require("ws");
+
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || "127.0.0.1";
+const ROOT = path.resolve(__dirname, "..");
+const db = new Database(process.env.IMPERION_DB || path.join(__dirname, "imperion.sqlite"));
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS players (
+    player_id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world (
+    world_id INTEGER PRIMARY KEY CHECK (world_id = 1),
+    food INTEGER NOT NULL,
+    wood INTEGER NOT NULL,
+    stone INTEGER NOT NULL,
+    gold INTEGER NOT NULL,
+    last_tick_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS construction (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    building_type TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    completes_at INTEGER NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+`);
+
+const now = Date.now();
+db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_at)
+  VALUES(1,250,180,120,90,?)`).run(now);
+
+const countries = [
+  { code: "FR", name: "France" },
+  { code: "MG", name: "Madagascar" },
+  { code: "JP", name: "Japon" },
+  { code: "BR", name: "Brésil" },
+  { code: "CA", name: "Canada" },
+  { code: "EG", name: "Égypte" }
+];
+
+function advanceWorld() {
+  const timestamp = Date.now();
+  const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
+  const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
+  if (elapsedSeconds > 0) {
+    // Prototype rule: passive food production, processed from timestamps after downtime.
+    db.prepare("UPDATE world SET food=food+?, last_tick_at=? WHERE world_id=1")
+      .run(elapsedSeconds, world.last_tick_at + elapsedSeconds * 10_000);
+  }
+  db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?")
+    .run(timestamp);
+  return getSnapshot();
+}
+
+function getSnapshot() {
+  const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
+  const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
+  const builds = db.prepare("SELECT id,country_code,building_type,started_at,completes_at,completed FROM construction ORDER BY started_at").all();
+  return { world, players, construction: builds, serverTime: Date.now() };
+}
+
+function json(res, status, value) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  if (req.method === "GET" && url.pathname === "/api/health") {
+    return json(res, 200, { ok: true, service: "imperion-dev-server", mode: "local-development" });
+  }
+  if (req.method === "GET" && url.pathname === "/api/world") {
+    return json(res, 200, advanceWorld());
+  }
+  if (req.method === "GET" && url.pathname === "/api/countries") {
+    const claimed = new Set(db.prepare("SELECT country_code FROM players").all().map(x => x.country_code));
+    return json(res, 200, countries.map(c => ({ ...c, available: !claimed.has(c.code) })));
+  }
+  if (req.method === "POST" && url.pathname === "/api/claim-country") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const country = countries.find(c => c.code === input.countryCode);
+        if (!country || typeof input.playerId !== "string" || input.playerId.length < 8 || input.playerId.length > 80) {
+          return json(res, 400, { error: "playerId or countryCode invalid" });
+        }
+        const existing = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        if (existing) return json(res, 409, { error: "This demo player already has a country", countryCode: existing.country_code });
+        try {
+          db.prepare("INSERT INTO players(player_id,country_code,created_at) VALUES(?,?,?)")
+            .run(input.playerId, country.code, Date.now());
+        } catch (error) {
+          if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Country already claimed" });
+          throw error;
+        }
+        const snapshot = advanceWorld();
+        broadcast({ type: "world:update", snapshot });
+        return json(res, 201, { ok: true, country, snapshot });
+      } catch (error) {
+        return json(res, 400, { error: error.message || "Invalid JSON" });
+      }
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/construction") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        if (!owner || typeof input.buildingType !== "string" || !/^[a-z-]{2,30}$/.test(input.buildingType)) {
+          return json(res, 400, { error: "Unknown player or building type" });
+        }
+        const id = crypto.randomUUID();
+        const startedAt = Date.now();
+        db.prepare("INSERT INTO construction(id,country_code,building_type,started_at,completes_at) VALUES(?,?,?,?,?)")
+          .run(id, owner.country_code, input.buildingType, startedAt, startedAt + 60_000);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+          .run("construction.started", JSON.stringify({ id, countryCode: owner.country_code, buildingType: input.buildingType }), startedAt);
+        const snapshot = advanceWorld();
+        broadcast({ type: "world:update", snapshot });
+        return json(res, 201, { ok: true, constructionId: id, snapshot });
+      } catch (error) {
+        return json(res, 400, { error: error.message || "Invalid JSON" });
+      }
+    });
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/") {
+    res.writeHead(302, { location: "/prototype/index.html" });
+    return res.end();
+  }
+  const requested = path.resolve(ROOT, "." + decodeURIComponent(url.pathname));
+  if (!requested.startsWith(ROOT + path.sep) || !fs.existsSync(requested) || !fs.statSync(requested).isFile()) {
+    return json(res, 404, { error: "Not found" });
+  }
+  const ext = path.extname(requested);
+  const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8" };
+  res.writeHead(200, { "content-type": types[ext] || "application/octet-stream" });
+  fs.createReadStream(requested).pipe(res);
+});
+
+const wss = new WebSocketServer({ server, path: "/ws" });
+function broadcast(message) {
+  const data = JSON.stringify(message);
+  for (const client of wss.clients) if (client.readyState === WebSocket.OPEN) client.send(data);
+}
+wss.on("connection", socket => {
+  socket.send(JSON.stringify({ type: "world:snapshot", snapshot: advanceWorld() }));
+  socket.on("message", raw => {
+    // Read-only heartbeat for this first milestone. Mutating commands use validated HTTP routes.
+    try {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "ping") socket.send(JSON.stringify({ type: "pong", serverTime: Date.now() }));
+    } catch { socket.close(1003, "Invalid message"); }
+  });
+});
+
+setInterval(() => {
+  const snapshot = advanceWorld();
+  broadcast({ type: "world:update", snapshot });
+}, 5_000).unref();
+
+server.listen(PORT, HOST, () => {
+  console.log(`IMPERION dev server listening at http://${HOST}:${PORT}`);
+  console.log("Development only: country claims are not authenticated; do not expose this server to the public internet.");
+});
+process.on("SIGINT", () => { server.close(); wss.close(); db.close(); process.exit(0); });
