@@ -486,18 +486,26 @@ function advanceAI(timestamp) {
       }
     }
     const atWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
-    const infantryTarget=atWar?24:12;
-    if(activeRecruit===0&&infantry<infantryTarget&&population.population>100&&economy.food>=120&&economy.gold>=30){
-      const count=Math.min(3,infantryTarget-infantry,Math.floor(economy.food/60),Math.floor(economy.gold/15));
-      if(count>0){
-        const id=crypto.randomUUID();
-        db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?, 'infantry',?,?,?)")
-          .run(id,ai.country_code,count,timestampNow,timestampNow+30_000*count);
-        db.prepare("UPDATE country_economy SET food=food-?,gold=gold-? WHERE country_code=?").run(count*60,count*15,ai.country_code);
-        db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(count,ai.country_code);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.recruitment',?,?)")
-          .run(JSON.stringify({countryCode:ai.country_code,unitType:"infantry",quantity:count,atWar,forceTarget:infantryTarget}),timestampNow);
-      }
+    const army=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM unit_groups WHERE country_code=? GROUP BY unit_type").all(ai.country_code);
+    const armyCounts=Object.fromEntries(army.map(unit=>[unit.unit_type,unit.quantity]));
+    const personality=ai.personality||"balanced";
+    const preferredUnit=atWar&&personality==="military"&&economy.gold>=100?"cavalry":
+      personality==="industrial"&&economy.wood>=100?"archer":
+      personality==="balanced"&&economy.wood>=80?"archer":"infantry";
+    const unitSpec=UNITS[preferredUnit];
+    const unitTarget=atWar?24:12;
+    const preferredCount=armyCounts[preferredUnit]||0;
+    const affordableCount=Math.min(3,unitTarget-preferredCount,
+      ...Object.entries(unitSpec.cost).map(([resource,cost])=>Math.floor(economy[resource]/cost)));
+    if(activeRecruit===0&&preferredCount<unitTarget&&population.population>100&&affordableCount>0){
+      const count=affordableCount,id=crypto.randomUUID();
+      db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?,?,?,?,?)")
+        .run(id,ai.country_code,preferredUnit,count,timestampNow,timestampNow+unitSpec.duration*1000*count);
+      for(const [resource,cost] of Object.entries(unitSpec.cost))
+        db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost*count,ai.country_code);
+      db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(count*unitSpec.population,ai.country_code);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.recruitment',?,?)")
+        .run(JSON.stringify({countryCode:ai.country_code,unitType:preferredUnit,quantity:count,atWar,personality}),timestampNow);
     }
     const navalCity=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='shipyard' AND b.durability>0 WHERE c.country_code=? LIMIT 1").get(ai.country_code);
     if(navalCity){
