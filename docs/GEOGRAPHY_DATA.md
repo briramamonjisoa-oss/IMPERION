@@ -86,3 +86,16 @@ For strategic river barriers, prefer the HydroRIVERS vector product (major river
 The server now has a standalone sampler at `server/elevation-grid.js`. It validates the versioned grid format, samples pixel-centre elevations with bilinear interpolation, respects the north-to-south row order, and returns `null` outside coverage or where the interpolation footprint is mostly no-data.
 
 Automated fixture tests are in `tests/elevation-grid.test.js`. This is intentionally not wired into `server/land-routing.js` yet: the real Mont Blanc source tile must first be obtained, processed, and inspected. Until then, the current movement-cost behavior remains unchanged.
+
+
+## Optional server activation
+
+The server can now load a prepared grid when the environment variable `IMPERION_ELEVATION_GRID` points to its JSON file (absolute path or path relative to the repository root). The server validates the file at startup and supplies its sampler to land routing. For covered route segments, the router applies a provisional slope penalty derived from the elevation difference between segment endpoints. Segments without valid samples continue to use the previous procedural fallback. The A* distance heuristic remains a lower bound because all movement multipliers are at least 1.
+
+Example for a prepared pilot grid:
+
+```bash
+IMPERION_ELEVATION_GRID=data/terrain/mont-blanc-elevation-v1.json npm start
+```
+
+This switch is deliberately opt-in. No real Copernicus grid is currently committed or activated by default; the gameplay world therefore continues using the provisional terrain cost unless an operator supplies a validated grid. The slope formula is an initial strategic approximation and still needs calibration against real routes. Rivers, passes, roads, bridges and tactical movement modifiers are not implemented by this integration.
