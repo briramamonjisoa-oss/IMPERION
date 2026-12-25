@@ -1067,6 +1067,24 @@ function advanceWorld() {
         }
       }
     })();
+    for(const [group,morale,country] of [[attacker,attackerMoraleAfter,battle.attacker_country],[defender,defenderMoraleAfter,battle.defender_country]]){
+      if(!group||group.quantity<=0||morale>18)continue;
+      const safeTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(country)
+        .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
+        .filter(item=>item.center)
+        .map(item=>({...item,distance:Math.hypot(item.center.x-group.x,item.center.y-group.y)}))
+        .sort((a,b)=>a.distance-b.distance)[0];
+      if(!safeTerritory)continue;
+      const route=landRouter.buildRoute({x:group.x,y:group.y},safeTerritory.center);
+      if(!route)continue;
+      db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
+      db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'retreat',?,?,?,?,?,0)")
+        .run(crypto.randomUUID(),group.id,country,safeTerritory.center.x,safeTerritory.center.y,timestamp,timestamp,JSON.stringify(route));
+      db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=? AND status='active'").run(timestamp,battle.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.tactical_retreat',?,?)")
+        .run(JSON.stringify({battleId:battle.id,groupId:group.id,countryCode:country,territoryId:safeTerritory.id,morale}),timestamp);
+      break;
+    }
   }
   const movingOrders=db.prepare("SELECT * FROM unit_orders WHERE status='moving'").all();
   for(const order of movingOrders){
