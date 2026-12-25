@@ -58,6 +58,13 @@ db.exec(`
     level INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS country_population (
+    country_code TEXT PRIMARY KEY,
+    population INTEGER NOT NULL DEFAULT 2500,
+    happiness INTEGER NOT NULL DEFAULT 65,
+    housing_capacity INTEGER NOT NULL DEFAULT 5000,
+    last_tick_at INTEGER NOT NULL
+  );
 `);
 
 const now = Date.now();
@@ -83,10 +90,15 @@ const BUILDINGS = {
   mine: { label: "Mine de fer", cost: { wood: 40, stone: 35 }, duration: 120, production: { iron: 5 } },
   coal_mine: { label: "Mine de charbon", cost: { wood: 45, stone: 35 }, duration: 120, production: { coal: 5 } },
   oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 } },
-  market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } }
+  market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
+  house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
+  town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000 }
 };
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
+}
+function ensurePopulation(code, timestamp = Date.now()) {
+  db.prepare("INSERT OR IGNORE INTO country_population(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
 }
 function advanceWorld() {
   const timestamp = Date.now();
@@ -97,6 +109,21 @@ function advanceWorld() {
   db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?").run(timestamp);
   for (const player of db.prepare("SELECT country_code FROM players").all()) {
     ensureEconomy(player.country_code);
+    ensurePopulation(player.country_code);
+    const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(player.country_code);
+    const popSteps=Math.max(0,Math.floor((timestamp-population.last_tick_at)/3_600_000));
+    if(popSteps>0){
+      const completedHousing=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 GROUP BY building_type").all(player.country_code);
+      let capacity=5000;
+      for(const row of completedHousing){const spec=BUILDINGS[row.building_type];if(spec?.housing)capacity+=spec.housing*row.count;}
+      const economyNow=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(player.country_code);
+      const consumption=Math.ceil(population.population/1000)*3*popSteps;
+      const fed=economyNow.food>=consumption;
+      const growth=fed?Math.min(Math.floor(population.population*0.002*popSteps),Math.max(0,capacity-population.population)):0;
+      db.prepare("UPDATE country_economy SET food=MAX(0,food-?) WHERE country_code=?").run(consumption,player.country_code);
+      db.prepare("UPDATE country_population SET population=MIN(?,population+?),housing_capacity=?,happiness=MAX(10,MIN(100,happiness+?)),last_tick_at=? WHERE country_code=?")
+        .run(capacity,growth,capacity,fed?1:-3,population.last_tick_at+popSteps*3_600_000,player.country_code);
+    }
     const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(player.country_code);
     const steps=Math.max(0,Math.floor((timestamp-economy.last_tick_at)/60_000));
     if(steps>0){
@@ -115,7 +142,8 @@ function getSnapshot() {
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
   const builds = db.prepare("SELECT id,country_code,building_type,started_at,completes_at,completed FROM construction ORDER BY started_at").all();
   const economies=db.prepare("SELECT * FROM country_economy ORDER BY country_code").all();
-  return { world, players, construction: builds, economies, buildings: BUILDINGS, serverTime: Date.now() };
+  const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
+  return { world, players, construction: builds, economies, populations, buildings: BUILDINGS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -151,6 +179,7 @@ const server = http.createServer((req, res) => {
           db.prepare("INSERT INTO players(player_id,country_code,created_at) VALUES(?,?,?)")
             .run(input.playerId, country.code, Date.now());
           ensureEconomy(country.code);
+          ensurePopulation(country.code);
         } catch (error) {
           if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Country already claimed" });
           throw error;
