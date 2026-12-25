@@ -984,6 +984,7 @@ const server = http.createServer((req, res) => {
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
     req.on("end", () => {
       try {
+        if (authRateLimited(req)) return json(res, 429, { error: "Trop de tentatives. Réessayez dans 15 minutes." });
         const input = JSON.parse(body || "{}");
         const playerId = typeof input.playerId === "string" ? input.playerId : "";
         if (!/^guest-[a-f0-9-]{36}$/i.test(playerId)) return json(res, 400, { error: "Identifiant de session invalide" });
