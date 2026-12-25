@@ -496,6 +496,35 @@ function advanceAI(timestamp) {
         }
       }
     }
+    const pendingConstruction=db.prepare("SELECT COUNT(*) AS n FROM construction WHERE country_code=? AND completed=0").get(ai.country_code).n;
+    if(pendingConstruction===0){
+      const aiCities=db.prepare("SELECT * FROM cities WHERE country_code=? ORDER BY founded_at").all(ai.country_code);
+      let roadPair=null;
+      for(let i=0;i<aiCities.length&&!roadPair;i++){
+        for(let j=i+1;j<aiCities.length&&!roadPair;j++){
+          const a=aiCities[i],b=aiCities[j];
+          const exists=db.prepare("SELECT 1 FROM roads WHERE (from_city_id=? AND to_city_id=?) OR (from_city_id=? AND to_city_id=?)").get(a.id,b.id,b.id,a.id);
+          if(!exists)roadPair={a,b};
+        }
+      }
+      if(roadPair){
+        const a=provinceCenter(roadPair.a.territory_id),b=provinceCenter(roadPair.b.territory_id);
+        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        const woodCost=Math.max(20,Math.ceil(distance*1.5));
+        const stoneCost=Math.max(10,Math.ceil(distance*.7));
+        const roadEconomy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
+        if(roadEconomy.wood>=woodCost&&roadEconomy.stone>=stoneCost){
+          const roadId=crypto.randomUUID();
+          db.transaction(()=>{
+            db.prepare("UPDATE country_economy SET wood=wood-?,stone=stone-? WHERE country_code=?").run(woodCost,stoneCost,ai.country_code);
+            db.prepare("INSERT INTO roads(id,country_code,from_city_id,to_city_id,length,cost_gold,started_at,completes_at,last_income_at) VALUES(?,?,?,?,?,0,?,?,?)")
+              .run(roadId,ai.country_code,roadPair.a.id,roadPair.b.id,distance,timestamp,timestamp+Math.max(60,Math.ceil(distance*12))*1000,timestamp);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.road_started',?,?)")
+              .run(JSON.stringify({roadId,countryCode:ai.country_code,fromCity:roadPair.a.name,toCity:roadPair.b.name,distance,woodCost,stoneCost}),timestamp);
+          })();
+        }
+      }
+    }
     const atWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
     if(atWar){
       const enemies=db.prepare("SELECT CASE WHEN from_country=? THEN to_country ELSE from_country END AS country_code FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?)").all(ai.country_code,ai.country_code,ai.country_code);
