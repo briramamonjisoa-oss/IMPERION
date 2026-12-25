@@ -54,6 +54,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add server-validated battle stances for attack, defend, hold position, and retreat to the nearest controlled province; apply stance modifiers during authoritative combat rounds.
 - [x] Add unit-specific special battle commands: cavalry charge, archer volley, infantry shield brace, and siege bombardment, validated by the server and reflected in combat-round power.
 - [x] Apply persistent fortification durability damage during battles, with stronger siege-unit and bombardment damage; publish structure damage/destruction events and show cracks, wear, and ruins on the world map.
+- [x] Add additional city-defense structures (fortified gatehouse, curtain wall, bastion) with server-side defense/tower values and visible defensive perimeter markers on the world map.
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
