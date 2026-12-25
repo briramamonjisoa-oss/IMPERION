@@ -24,6 +24,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Explorez le monde et déplacez le villageois.</div>
 <div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div></div>
 <div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div></div>
+<div class="online"><h2>ROUTES ET COMMERCE</h2>
+<select id="roadFrom"><option value="">Ville de départ</option></select>
+<select id="roadTo"><option value="">Ville d'arrivée</option></select>
+<button id="buildRoad" disabled>Construire une route</button>
+<div class="statusline" id="roadStatus">Reliez vos villes pour développer le commerce.</div>
+</div>
 <div class="online"><h2>ARMÉE ET RECRUTEMENT</h2>
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
 <select id="unitQuantity"><option value="1">1 unité</option><option value="3">3 unités</option><option value="5">5 unités</option><option value="10">10 unités</option></select>
@@ -180,6 +186,16 @@ resize();requestAnimationFrame(loop);
   const conquered=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry).length;
   if(selectedCountry)$('myCountry').textContent+=' · Provinces conquises : '+conquered;
   const cities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry);
+  const roadFrom=$('roadFrom'),roadTo=$('roadTo'),oldFrom=roadFrom.value,oldTo=roadTo.value;
+  const cityOptions='<option value="">Choisir une ville</option>'+cities.map(city=>'<option value="'+city.id+'">'+city.name+' · '+city.population.toLocaleString('fr-FR')+'</option>').join('');
+  roadFrom.innerHTML=cityOptions;roadTo.innerHTML=cityOptions;
+  if(cities.some(city=>city.id===oldFrom))roadFrom.value=oldFrom;
+  if(cities.some(city=>city.id===oldTo))roadTo.value=oldTo;
+  $('buildRoad').disabled=!me||cities.length<2||!roadFrom.value||!roadTo.value||roadFrom.value===roadTo.value;
+  const roads=(snapshot.roads||[]).filter(road=>road.country_code===selectedCountry);
+  const cityById=new Map(cities.map(city=>[city.id,city]));
+  $('roadStatus').textContent=roads.length?roads.map(road=>(cityById.get(road.from_city_id)?.name||'Ville')+' ↔ '+(cityById.get(road.to_city_id)?.name||'Ville')+' · '+(road.completed?'Route commerciale active':'Construction en cours')).join(' | '):'Aucune route. Construisez au moins deux villes pour ouvrir un axe commercial.';
+
   if(cities.length){
     const citySummary=cities.map(city=>city.name+' · '+city.population.toLocaleString('fr-FR')+' hab. · '+['Hameau','Village','Bourg','Ville','Métropole'][Math.max(0,Math.min(4,city.level-1))]+' · '+city.era).join(' | ');
     $('territoryInfo').textContent+=' · Cités : '+citySummary;
@@ -209,6 +225,12 @@ resize();requestAnimationFrame(loop);
  $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['palisade','stone_wall','watchtower','fortress','town_center'].includes($('buildingSelect').value)?'block':'none'});
  $('buildFarm').addEventListener('click',async()=>{
   try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||buildingType==='town_center';const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
+  catch(e){status(e.message)}
+ });
+ const refreshRoadButton=()=>{$('buildRoad').disabled=!selectedCountry||!$('roadFrom').value||!$('roadTo').value||$('roadFrom').value===$('roadTo').value};
+ $('roadFrom').addEventListener('change',refreshRoadButton);$('roadTo').addEventListener('change',refreshRoadButton);
+ $('buildRoad').addEventListener('click',async()=>{
+  try{const result=await api('/api/road',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('roadFrom').value,toCityId:$('roadTo').value})});renderWorld(result.snapshot);status('Route commerciale en construction.')}
   catch(e){status(e.message)}
  });
  $('garrisonTerritory').addEventListener('change',()=>{$('garrisonDeploy').disabled=!selectedCountry||!$('garrisonTerritory').value||!$('garrisonGroup').value});
