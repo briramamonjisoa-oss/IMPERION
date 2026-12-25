@@ -778,7 +778,7 @@ resize();requestAnimationFrame(loop);
   catch(e){status(e.message);await loadCountries();await refresh().catch(()=>{})}
  });
  $('battleSelect').addEventListener('change',()=>{selectedBattleId=$('battleSelect').value||null;draw()});
- $('battleGroupSelect').addEventListener('change',()=>{const enabled=Boolean($('battleGroupSelect').value);['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!enabled);$('battleSpecial').disabled=!enabled||!['infantry','archer','cavalry','siege'].includes(worldUnits.find(g=>g.id===battleGroupSelect.value)?.unit_type)});
+ $('battleGroupSelect').addEventListener('change',()=>{const enabled=Boolean($('battleGroupSelect').value);['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!enabled);const type=worldUnits.find(g=>g.id===battleGroupSelect.value)?.unit_type;const capable=enabled&&['infantry','archer','cavalry','siege'].includes(type);$('battleSpecial').disabled=!capable;$('battleSpecialAction').disabled=!capable;});
  $('battleGroupSelect').addEventListener('change',()=>{
   const group=worldUnits.find(g=>g.id===$('battleGroupSelect').value),special=$('battleSpecial');
   special.disabled=!group||!['infantry','archer','cavalry','siege'].includes(group.unit_type);
