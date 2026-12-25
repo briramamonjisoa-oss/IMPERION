@@ -94,7 +94,7 @@ if(mapMode&&button!==2){
  const lon=p.x/W*360-180,lat=90-p.y/H*180;
  const inside=ring=>{let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>lat)!==(b[1]>lat))&&(lon<(b[0]-a[0])*(lat-a[1])/(b[1]-a[1])+a[0]))hit=!hit}return hit};
  const found=geoFeatures.find(f=>{const g=f.geometry;if(!g)return false;const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];return polys.some(poly=>poly.length&&inside(poly[0]))});
- if(found){const code=found.properties['ISO3166-1-Alpha-2'];const option=[...$('countrySelect').options].find(o=>o.value===code);if(option&&!option.disabled){$('countrySelect').value=code;$('status').textContent='Pays sélectionné sur la carte : '+found.properties.name+'. Validez dans MON PAYS.'}else{$('status').textContent=found.properties.name+' : pays non disponible ou déjà attribué.'}updateTerritoryInfo();draw()}
+ if(found){const code=found.properties['ISO3166-1-Alpha-2'];const option=[...$('countrySelect').options].find(o=>o.value===code);if(option&&!option.disabled){$('countrySelect').value=code;$('status').textContent='Pays sélectionné sur la carte : '+found.properties.name+'. Validez dans MON PAYS.'}else{$('status').textContent=found.properties.name+' : pays non disponible ou déjà attribué.'}window.imperionView?.refresh();draw()}
  return;
 }
 let q=world(p.x,p.y);if(button===2){unit.target={x:q.x,y:q.y};$('status').textContent='Ordre transmis : le villageois rejoint la position indiquée.';return}if(Math.hypot(q.x-unit.x,q.y-unit.y)<tile*.6){unit.selected=true;$('selection').innerHTML='<b>Villageois — bâtisseur</b><br>❤️ 100 / 100 · Vitesse : normale<br><span class="muted">Clic droit sur le terrain pour le déplacer.</span>'}else{unit.selected=false;$('selection').innerHTML='<b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span>'}draw()});
@@ -104,9 +104,9 @@ cam.x=cols*tile/2;cam.y=rows*tile/2;
 $('worldMapToggle').addEventListener('click',()=>{mapMode=!mapMode;$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays pour le sélectionner.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
 fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON indisponible');return r.json()}).then(data=>{geoFeatures=data.features||[];draw()}).catch(()=>{$('status').textContent='Carte mondiale indisponible : vérifiez le fichier géographique.'});
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
-fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();updateTerritoryInfo()}).catch(()=>{});
+fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();window.imperionView?.refresh()}).catch(()=>{});
 fetch('/data/strategic-resources.json').then(r=>r.json()).then(data=>{resourceNodes=data.resources||[];draw()}).catch(()=>{});
-window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw()}};
+window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
@@ -138,6 +138,7 @@ resize();requestAnimationFrame(loop);
   const active=snapshot.construction.filter(c=>c.country_code===selectedCountry);
   $('buildStatus').textContent=active.length?active.map(c=>c.building_type+' : '+(c.completed?'terminée':'en cours')).join(' · '):'Aucune construction en cours.';
  }
+ window.addEventListener('imperion:refresh-territory',updateTerritoryInfo);
  $('countrySelect').addEventListener('change',()=>{updateTerritoryInfo();draw()});
  async function loadCountries(){
   const countries=await api('/api/countries');
