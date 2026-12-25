@@ -120,3 +120,9 @@ Mountain-pass corridors are not yet represented as verified route choices. The c
 The approximate hydrography module now includes a very small set of schematic crossing corridors. A river crossing near one of these corridors receives a much smaller penalty than an unassisted crossing; this models the strategic benefit of a bridge corridor, but does not create an owned/buildable bridge asset and does not guarantee that a physical bridge exists at that coordinate. Replace these placeholders with verified bridge locations or player-built bridge infrastructure before representing them as factual map features.
 
 Mountain passes remain an approximation in the relief layer; there is not yet a route graph that forces armies through named passes. The global 2.5° routing grid is too coarse to model individual passes safely.
+
+## Approximate mountain-pass corridors
+
+`server/approximate-passes.js` adds a small set of schematic strategic pass corridors (including Alpine, Pyrenean, Central Asian, Andean and Rocky Mountain examples). When a route segment falls inside one of these corridors, it reduces the surcharge above baseline terrain cost; it does not make the pass flat or guarantee a road exists there.
+
+These coordinates and radii are gameplay placeholders, not surveyed pass geometry. The current 2.5° routing grid is too coarse to force precise movement through narrow real-world passes. The pass sampler is deliberately marked approximate and must be replaced or calibrated against verified elevation and transport data before factual map claims or tactical chokepoint ownership are introduced.
