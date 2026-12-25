@@ -121,7 +121,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -288,6 +288,24 @@ function drawWorldMap(){
    ctx.fillStyle='#f6d58a';ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();
   }
   for(let i=0;i<3;i++){const spark=phase+i*Math.PI*2/3;ctx.fillStyle='#ffe0a0';ctx.fillRect(mid.x+Math.cos(spark)*7-1,mid.y+Math.sin(spark)*7-1,2,2);}
+  const specialFor=group=>worldBattleSpecialOrders.find(order=>order.group_id===group?.id&&order.battle_id===battle.id)?.ability;
+  for(const [group,point,target,ability] of [[attacker,a,b,specialFor(attacker)],[defender,b,a,specialFor(defender)]]){
+   if(!group||!ability)continue;
+   const pulse=(tick*2.2+(String(group.id).charCodeAt(0)||0))%1;
+   if(ability==='charge'){
+    const x=point.x+(target.x-point.x)*pulse,y=point.y+(target.y-point.y)*pulse;
+    ctx.strokeStyle='#ffd18a';ctx.lineWidth=3;ctx.globalAlpha=.85*(1-pulse*.35);ctx.beginPath();ctx.moveTo(x-(target.x-point.x)*.12,y-(target.y-point.y)*.12);ctx.lineTo(x,y);ctx.stroke();
+    ctx.strokeStyle='#fff0c1';ctx.beginPath();ctx.arc(x,y,5+pulse*8,0,Math.PI*2);ctx.stroke();
+   }else if(ability==='volley'){
+    for(let arrow=0;arrow<5;arrow++){const t=(pulse+arrow*.19)%1,x=point.x+(target.x-point.x)*t,y=point.y+(target.y-point.y)*t-14*Math.sin(Math.PI*t)-arrow*2;ctx.strokeStyle='#ffe2a0';ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(x-3,y+2);ctx.lineTo(x+3,y-2);ctx.stroke();}
+   }else if(ability==='brace'){
+    ctx.strokeStyle='#9ed8ff';ctx.lineWidth=2.5;ctx.globalAlpha=.5+.4*Math.sin(phase);ctx.beginPath();ctx.arc(point.x,point.y,12+Math.sin(phase)*2,-Math.PI*.85,Math.PI*.85);ctx.stroke();
+    ctx.fillStyle='#b9e8ff';ctx.font='bold 8px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('BOUCLIERS',point.x,point.y-17);
+   }else if(ability==='bombard'){
+    const t=pulse,x=point.x+(target.x-point.x)*t,y=point.y+(target.y-point.y)*t-28*Math.sin(Math.PI*t);ctx.fillStyle='#ffb46b';ctx.beginPath();ctx.arc(x,y,3.2,0,Math.PI*2);ctx.fill();
+    if(t>.88){ctx.strokeStyle='#ff9b62';ctx.globalAlpha=(t-.88)*7;ctx.beginPath();ctx.arc(target.x,target.y,5+(t-.88)*80,0,Math.PI*2);ctx.stroke();}
+   }
+  }
   ctx.fillStyle='#fff';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('COMBAT',mid.x,mid.y-12);ctx.restore();
  }
  const movingIds=new Set(worldSnapshotOrders.map(order=>order.group_id));
@@ -552,6 +570,7 @@ resize();requestAnimationFrame(loop);
   worldConstructionWorkers=snapshot.constructionWorkers||[];
  worldSnapshotOrders=snapshot.orders||[];
  worldBattles=snapshot.battles||[];
+  worldBattleSpecialOrders=snapshot.battleSpecialOrders||[];
   const activeBattleList=worldBattles.filter(b=>b.status==='active');
   const battleSelect=$('battleSelect'),previousBattle=battleSelect.value;
   battleSelect.innerHTML='<option value="">Choisir un combat</option>'+activeBattleList.map(b=>'<option value="'+b.id+'">'+b.attacker_country+' contre '+b.defender_country+'</option>').join('');
