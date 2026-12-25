@@ -53,6 +53,15 @@ db.exec(`
     completes_at INTEGER NOT NULL,
     completed INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS construction_workers (
+    id TEXT PRIMARY KEY,
+    construction_id TEXT NOT NULL,
+    group_id TEXT NOT NULL UNIQUE,
+    country_code TEXT NOT NULL,
+    assigned_at INTEGER NOT NULL,
+    last_work_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'working'
+  );
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -943,6 +952,17 @@ function advanceWorld() {
     db.prepare("INSERT INTO events(type,payload,created_at) VALUES('road.completed',?,?)")
       .run(JSON.stringify({roadId:road.id,countryCode:road.country_code,fromCityId:road.from_city_id,toCityId:road.to_city_id}),timestamp);
   }
+  const activeConstructionWorkers=db.prepare("SELECT cw.*,ug.quantity FROM construction_workers cw JOIN unit_groups ug ON ug.id=cw.group_id JOIN construction c ON c.id=cw.construction_id WHERE cw.status='working' AND c.completed=0").all();
+  for(const worker of activeConstructionWorkers){
+    const elapsed=Math.max(0,timestamp-worker.last_work_at);
+    if(elapsed<=0)continue;
+    const speed=Math.min(0.8,worker.quantity*0.1);
+    const reduction=Math.floor(elapsed*speed);
+    if(reduction>0)db.prepare("UPDATE construction SET completes_at=MAX(?,completes_at-?) WHERE id=? AND completed=0").run(timestamp+1000,reduction,worker.construction_id);
+    db.prepare("UPDATE construction_workers SET last_work_at=? WHERE id=?").run(timestamp,worker.id);
+    if(reduction>0)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('construction.worked',?,?)")
+      .run(JSON.stringify({constructionId:worker.construction_id,groupId:worker.group_id,workers:worker.quantity,timeReducedMs:reduction}),timestamp);
+  }
   const completedConstructions=db.prepare("SELECT * FROM construction WHERE completed=0 AND completes_at<=?").all(timestamp);
   for(const project of completedConstructions){
     db.transaction(()=>{
@@ -1191,6 +1211,7 @@ function getSnapshot() {
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
+  const constructionWorkers=db.prepare("SELECT * FROM construction_workers WHERE status='working' ORDER BY assigned_at").all();
   const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
@@ -1205,7 +1226,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, workerOrders, battles, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2009,6 +2030,46 @@ const server = http.createServer((req, res) => {
       } catch (error) {
         return json(res, 400, { error: error.message || "Invalid JSON" });
       }
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/construction-workers") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if (!owner || !group || group.country_code !== owner.country_code || group.unit_type !== "villager")
+          return json(res, 403, { error: "Seul un groupe de villageois de votre pays peut travailler sur un chantier." });
+        if (input.action === "stop") {
+          const stopped = db.prepare("UPDATE construction_workers SET status='stopped' WHERE group_id=? AND country_code=? AND status='working'").run(group.id, owner.country_code);
+          if (!stopped.changes) return json(res, 404, { error: "Ce groupe ne travaille sur aucun chantier." });
+          const snapshot = advanceWorld(); broadcast({ type: "world:update", snapshot });
+          return json(res, 200, { ok: true, stopped: true, snapshot });
+        }
+        const project = db.prepare("SELECT * FROM construction WHERE id=? AND country_code=? AND completed=0").get(input.constructionId, owner.country_code);
+        if (!project) return json(res, 404, { error: "Chantier actif introuvable dans votre pays." });
+        if (db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(group.id))
+          return json(res, 409, { error: "Arrêtez d'abord la récolte de ce groupe avant de l'affecter au chantier." });
+        const territoryId = project.territory_id || db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(owner.country_code)?.territory_id;
+        const center = territoryId && provinceCenter(territoryId);
+        if (!center) return json(res, 409, { error: "Ce chantier n'a pas encore de lieu de travail défini." });
+        const dx = ((center.x - group.x + 540) % 360) - 180;
+        const distance = Math.hypot(dx * Math.cos((center.y + group.y) * Math.PI / 360), center.y - group.y);
+        if (distance > 8) return json(res, 409, { error: "Le groupe doit rejoindre la province du chantier avant de travailler." });
+        const now = Date.now(), id = crypto.randomUUID();
+        db.transaction(() => {
+          db.prepare("UPDATE construction_workers SET status='stopped' WHERE group_id=? AND status='working'").run(group.id);
+          db.prepare("INSERT INTO construction_workers(id,construction_id,group_id,country_code,assigned_at,last_work_at,status) VALUES(?,?,?,?,?,?,'working')")
+            .run(id, project.id, group.id, owner.country_code, now, now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('construction.worker_assigned',?,?)")
+            .run(JSON.stringify({ constructionId: project.id, groupId: group.id, countryCode: owner.country_code, workers: group.quantity }), now);
+        })();
+        const snapshot = advanceWorld(); broadcast({ type: "world:update", snapshot });
+        return json(res, 201, { ok: true, assignmentId: id, constructionId: project.id, workers: group.quantity, speedBonus: Math.min(80, group.quantity * 10), snapshot });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
   }
