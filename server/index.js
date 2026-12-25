@@ -503,6 +503,7 @@ function advanceAI(timestamp) {
       const enemyGroups=enemyCodes.length?db.prepare("SELECT * FROM unit_groups WHERE country_code IN ("+enemyCodes.map(()=>"?").join(",")+") AND quantity>0").all(...enemyCodes)
         .filter(enemy=>!db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(enemy.id,enemy.id)):[];
       const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
+      const assignedEnemyGroups=new Set();
       for(const group of aiGroups){
         if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
         const capitalProvince=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(ai.country_code);
@@ -546,8 +547,12 @@ function advanceAI(timestamp) {
         const movingOrder=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
         if(movingOrder){
           if(movingOrder.order_type!=="retreat"&&enemyGroups.length){
-            const pursuit=enemyGroups.map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
+            const pursuit=enemyGroups.filter(enemy=>!assignedEnemyGroups.has(enemy.id))
+              .map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
               .sort((a,b)=>a.distance-b.distance)[0];
+            if(pursuit){
+              assignedEnemyGroups.add(pursuit.enemy.id);
+            }
             if(pursuit&&Math.hypot(pursuit.enemy.x-movingOrder.target_x,pursuit.enemy.y-movingOrder.target_y)>1.5){
               db.prepare("UPDATE unit_orders SET target_x=?,target_y=?,last_update_at=? WHERE id=? AND status='moving'")
                 .run(pursuit.enemy.x,pursuit.enemy.y,timestamp,movingOrder.id);
@@ -566,13 +571,14 @@ function advanceAI(timestamp) {
         if(!enemyGroups.length)continue;
         const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
         const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
-        const target=enemyGroups.map(enemy=>{
+        const target=enemyGroups.filter(enemy=>!assignedEnemyGroups.has(enemy.id)).map(enemy=>{
           const distance=Math.hypot(group.x-enemy.x,group.y-enemy.y);
           const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
           const strengthPenalty=Math.max(0,enemyStrength-ownStrength)*0.08;
           return {enemy,distance,enemyStrength,score:distance+strengthPenalty};
         }).sort((a,b)=>a.score-b.score)[0];
         if(!target)continue;
+        assignedEnemyGroups.add(target.enemy.id);
         const enemyStrength=target.enemyStrength;
         const previousRetreat=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND order_type='retreat' ORDER BY issued_at DESC LIMIT 1").get(group.id);
         const regrouping=previousRetreat&&previousRetreat.status==='arrived'&&target.distance<=10&&ownStrength<enemyStrength*0.8;
