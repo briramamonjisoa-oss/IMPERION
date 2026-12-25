@@ -106,3 +106,10 @@ This switch is deliberately opt-in. No real Copernicus grid is currently committ
 Until a measured DEM is available, the server now uses a clearly identified hand-authored approximation of major mountain belts (including the Andes, Rockies, Alps, Himalaya, Atlas and others). It returns illustrative ridge-height estimates and applies the existing strategic slope-cost formula between route nodes. This is intended only to make large mountain regions influence early strategic movement; it is not a terrain dataset, does not describe local valleys or passes, and must not be presented as real measured altitude.
 
 A validated Copernicus grid supplied through `IMPERION_ELEVATION_GRID` takes precedence over this approximation. The approximation is the fallback when no real grid is configured. Keep it replaceable and do not use it for geographic claims, scientific analysis or tactical battlefield simulation.
+
+
+## Approximate strategic river crossings
+
+The server includes a schematic set of selected major river corridors (Amazon, Nile, Congo, Mississippi, Danube, Rhine, Volga, Ganges, Yangtze, Mekong and others). A route segment crossing one of these schematic lines receives a movement-cost penalty; rivers are not impassable and no bridge/ford is implied. This is a coarse gameplay approximation only: the route grid is 2.5°, the river geometry is hand-authored and simplified, and exact crossings may be misplaced. Replace it with HydroRIVERS-derived geometry before relying on it for geographic accuracy.
+
+Mountain-pass corridors are not yet represented as verified route choices. The current mountain approximation only shapes broad ridge costs; it cannot reliably identify real passes or valleys.
