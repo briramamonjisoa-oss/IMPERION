@@ -1,69 +1,59 @@
-# IMPERION — Game Design Overview
+# IMPERION — Game Design
 
-## Vision
+## 1. Vision
+Create a persistent online real-time strategy game in which players govern real-world countries, develop civilizations, manage economies, and compete or cooperate in a shared evolving world. The presentation is primarily 2D, enhanced by visible terrain relief and depth.
 
-Create a real-time strategy game centered on building a civilization, managing its resources, expanding across a living world, and commanding armies.
+## 2. World and countries
+- Use real country names and real-world geographic territories as the foundation.
+- Preserve real geography and borders as the starting map. Political control may change through diplomacy, conflict, or conquest; the underlying geography remains authentic.
+- A player chooses an available country and becomes its leader.
+- AI governs countries without a human player.
+- Multiplayer players share the same persistent world. The server prevents conflicting country claims.
+- Countries may have distinct strategic strengths and weaknesses for game balance; these need not reproduce real-world rankings.
 
-The visual identity combines the clarity of a 2D strategy game with convincing terrain depth. Mountains and elevation should feel sculpted and dimensional without making the battlefield difficult to read.
+## 3. Persistent online simulation
+- No pause control.
+- No player-facing speed multiplier or selector.
+- The authoritative server advances the world continuously.
+- Construction, production, research, movement, diplomacy, and AI activity continue while players are offline.
+- Player actions are validated by the server and saved persistently.
+- On reconnect, players receive the latest shared state and relevant events from their absence.
+- Time-based progress uses stored timestamps and server rules; it never depends on a browser tab staying open.
 
-## Core gameplay loop
+## 4. Core gameplay loop
+1. Manage the starting country and its territory.
+2. Develop settlements and infrastructure.
+3. Gather, produce, store, and trade resources.
+4. Research technologies and advance through historical eras.
+5. Train, organize, and command military units.
+6. Negotiate, form alliances, trade, defend, or wage war.
+7. Expand influence and territory.
 
-1. Explore the surrounding territory.
-2. Gather resources.
-3. Establish and expand a settlement.
-4. Build an economy and unlock technologies.
-5. Train and improve military units.
-6. Defend territory or conquer new land.
-7. Develop the civilization into a powerful empire.
+## 5. Terrain and map
+The world includes plains, grasslands, forests, deserts, coasts, rivers, rocky ground, hills, mountain ranges, cliffs, valleys, and plateaus. Elevation and terrain affect movement, visibility, defense, attack approaches, and building placement.
 
-## World and terrain
+**Visual rule:** keep the strategic presentation readable in 2D, adding dimensional relief wherever it contributes to the landscape or gameplay. Mountains and cliffs should have a strong sense of height.
 
-The world should support grasslands, forests, deserts, shorelines, rivers, rocky ground, hills, mountain ranges, cliffs, valleys, and plateaus.
+## 6. Economy, buildings, and units
+The existing foundation includes food, wood, stone, and gold; town centers, houses, farms, storage, barracks, archery ranges, stables, walls, and towers; and villagers, infantry, archers, cavalry, and scouts. These are starting examples, not an exhaustive content list. Economy, materials, buildings, units, and production chains expand across eras.
 
-Elevation should affect visibility, movement, and tactical positioning. Natural resource deposits and strategic locations should encourage exploration.
+## 7. Historical progression
+Civilization progression follows Antiquity, Middle Ages, Renaissance, Industrial Revolution, Modern Era, Contemporary Era, and Future technologies. Each era can unlock new buildings, units, technologies, infrastructure, transport, weapons, and economic possibilities. Progression is driven by the persistent simulation, not manual speed controls.
 
-**Visual rule:** the game remains primarily 2D in presentation, while terrain uses layered depth and 3D relief where it adds meaningful visual or gameplay value.
+## 8. Real-time combat
+Combat is a direct-command RTS system: select units or groups; issue movement, attack, defend, and positioning commands; use formations, flanking, and ambushes; and account for terrain, elevation, visibility, and unit characteristics. AI controls enemy tactics. The server validates combat state and resolves authoritative outcomes.
 
-## Economy
+## 9. AI and diplomacy
+AI countries develop economies, construct buildings, research, move units, negotiate, and respond to threats even while human players are offline. Diplomacy should support relations, agreements, trade, alliances, and conflict.
 
-Initial resource candidates: food, wood, stone, and gold. Workers collect resources and carry them to appropriate storage buildings. Buildings and units have costs and construction or training times.
+## 10. Design principles
+- Persistent shared world, not pause-based sessions.
+- Server-authoritative outcomes.
+- Readable controls and clear feedback.
+- Meaningful economic, diplomatic, geographic, and military decisions.
+- Real geography as the world foundation.
+- Historical progression with room for a future era.
+- Modular systems.
 
-## Buildings
-
-Initial candidates: town center, houses, farms, resource storage, barracks, archery range, stable, walls, and defensive towers.
-
-Buildings should have clear footprints, construction states, and upgrade paths.
-
-## Units
-
-- Villager: gathers resources and constructs buildings.
-- Infantry: close-range combat.
-- Archer: ranged combat.
-- Cavalry: fast movement and flanking.
-- Scout: exploration and reconnaissance.
-
-Each unit needs health, movement, attack behavior, ownership, and selection feedback.
-
-## Progression
-
-Technology research, building upgrades, military improvements, economic bonuses, and distinct civilization identities.
-
-## Potential game modes
-
-Tutorial, campaign, skirmish against AI, and eventually multiplayer.
-
-## Design principles
-
-- Easy to understand, difficult to master.
-- Responsive controls and clear feedback.
-- Readable battlefields at every zoom level.
-- Meaningful choices in economy, expansion, and warfare.
-- Modular systems that can grow without rewriting the whole game.
-
-## Decisions still to confirm
-
-- Engine and rendering approach.
-- PC-only or PC plus mobile.
-- Camera perspective and map scale.
-- Single-player scope and multiplayer priority.
-- Art direction and asset pipeline.
+## 11. Technical status
+The current HTML prototype is a visual/gameplay proof of concept only. It does not yet provide online persistence, accounts, shared multiplayer state, or authoritative simulation. The final engine, client platform, hosting provider, and database technology remain implementation decisions.
