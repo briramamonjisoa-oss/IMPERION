@@ -38,6 +38,17 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="buildRoad" disabled>Construire une route</button>
 <div class="statusline" id="roadStatus">Reliez vos villes pour développer le commerce.</div>
 </div>
+<div class="online"><h2>OFFRES COMMERCIALES ENTRE NATIONS</h2>
+<select id="tradeTarget"><option value="">Pays destinataire</option></select>
+<div class="statusline">Vous proposez :</div>
+<div style="display:flex;gap:6px"><select id="tradeOfferResource"><option value="food">Nourriture</option><option value="wood">Bois</option><option value="stone">Pierre</option><option value="gold">Or</option><option value="iron">Fer</option><option value="coal">Charbon</option><option value="oil">Pétrole</option></select><input id="tradeOfferAmount" type="number" min="1" max="100000" value="100" style="width:82px;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px"></div>
+<div class="statusline">En échange de :</div>
+<div style="display:flex;gap:6px"><select id="tradeRequestResource"><option value="gold">Or</option><option value="food">Nourriture</option><option value="wood">Bois</option><option value="stone">Pierre</option><option value="iron">Fer</option><option value="coal">Charbon</option><option value="oil">Pétrole</option></select><input id="tradeRequestAmount" type="number" min="1" max="100000" value="75" style="width:82px;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px"></div>
+<button id="tradePropose" disabled>Proposer l'échange</button>
+<div class="statusline" id="tradeStatus">Les ressources proposées sont réservées jusqu'à acceptation ou refus.</div>
+<div id="tradeIncoming" class="statusline">Aucune offre reçue.</div>
+<div id="tradeHistory" class="statusline">Aucune offre commerciale récente.</div>
+</div>
 <div class="online"><h2>CARAVANES ET ÉCHANGES INTERNATIONAUX</h2>
 <select id="shipmentFrom"><option value="">Ville de départ</option></select>
 <select id="shipmentTo"><option value="">Ville destinataire</option></select>
@@ -206,6 +217,29 @@ resize();requestAnimationFrame(loop);
   const active=(snapshot.relations||[]).filter(r=>r.status==='active'&&(r.from_country===selectedCountry||r.to_country===selectedCountry));
   $('diplomacyActive').textContent=active.length?'Relations actives : '+active.map(r=>r.from_country===selectedCountry?r.to_country+' ('+r.relation+')':r.from_country+' ('+r.relation+')').join(' · '):'Aucune relation diplomatique active.';
  }
+ function renderTrade(snapshot){
+  const target=$('tradeTarget'),previous=target.value;
+  const occupied=[...(snapshot.players||[]),...(snapshot.aiPlayers||[])].filter(p=>p.country_code!==selectedCountry);
+  target.innerHTML='<option value="">Pays destinataire</option>';
+  occupied.forEach(p=>{const option=document.createElement('option');option.value=p.country_code;option.textContent=p.country_code+(p.player_id==='IA'?' · IA':' · joueur');target.appendChild(option)});
+  if(occupied.some(p=>p.country_code===previous))target.value=previous;
+  $('tradePropose').disabled=!selectedCountry||!target.value;
+  const offers=snapshot.tradeOffers||[];
+  const incoming=offers.filter(o=>o.to_country===selectedCountry&&o.status==='pending');
+  const box=$('tradeIncoming');box.replaceChildren();
+  const heading=document.createElement('strong');heading.textContent='Offres reçues : ';box.appendChild(heading);
+  if(!incoming.length)box.appendChild(document.createTextNode('aucune'));
+  const names={food:'nourriture',wood:'bois',stone:'pierre',gold:'or',iron:'fer',coal:'charbon',oil:'pétrole'};
+  incoming.forEach(offer=>{
+   const line=document.createElement('div');line.style.marginTop='7px';
+   const label=document.createElement('span');label.textContent=offer.from_country+' propose '+offer.offer_amount+' '+names[offer.offer_resource]+' contre '+offer.request_amount+' '+names[offer.request_resource]+' ';
+   const accept=document.createElement('button');accept.type='button';accept.textContent='Accepter';accept.dataset.trade=offer.id;accept.dataset.accept='true';
+   const reject=document.createElement('button');reject.type='button';reject.textContent='Refuser';reject.dataset.trade=offer.id;reject.dataset.accept='false';
+   line.append(label,accept,reject);box.appendChild(line);
+  });
+  const history=offers.filter(o=>o.from_country===selectedCountry||o.to_country===selectedCountry).slice(0,8);
+  $('tradeHistory').textContent=history.length?'Historique : '+history.map(o=>o.from_country+' → '+o.to_country+' · '+o.status).join(' | '):'Aucune offre commerciale récente.';
+ }
  function allCitiesForNaval(cities){return cities||[]}
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
@@ -226,6 +260,7 @@ resize();requestAnimationFrame(loop);
   $('armyStatus').textContent=army.length?army.map(g=>g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+' · '+Math.round(g.x)+','+Math.round(g.y)).join(' | '):'Aucune unité recrutée.';
   if(queues.length)$('armyStatus').textContent+=' · Formation : '+queues.map(q=>q.quantity+' × '+q.unit_type).join(', ');
   renderDiplomacy(snapshot);
+  renderTrade(snapshot);
   const ai=snapshot.aiPlayers||[];
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
@@ -333,6 +368,18 @@ resize();requestAnimationFrame(loop);
   const countries=await api('/api/countries');
   $('countrySelect').innerHTML='<option value="">Sélectionner un pays…</option>'+countries.map(c=>'<option value="'+c.code+'" '+(c.available?'':'disabled')+'>'+c.name+(c.available?'':' — déjà choisi')+'</option>').join('');
  }
+ $('tradeTarget').addEventListener('change',()=>{$('tradePropose').disabled=!selectedCountry||!$('tradeTarget').value});
+ $('tradePropose').addEventListener('click',async()=>{
+  try{
+   const result=await api('/api/trade',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('tradeTarget').value,offerResource:$('tradeOfferResource').value,offerAmount:Number($('tradeOfferAmount').value),requestResource:$('tradeRequestResource').value,requestAmount:Number($('tradeRequestAmount').value)})});
+   renderWorld(result.snapshot);status('Offre commerciale envoyée. Les ressources proposées sont réservées.');
+  }catch(e){$('tradeStatus').textContent=e.message}
+ });
+ $('tradeIncoming').addEventListener('click',async event=>{
+  const button=event.target.closest('button[data-trade]');if(!button)return;
+  try{const result=await api('/api/trade/resolve',{method:'POST',body:JSON.stringify({playerId,tradeId:button.dataset.trade,accept:button.dataset.accept==='true'})});renderWorld(result.snapshot);status(button.dataset.accept==='true'?'Échange accepté et ressources transférées.':'Offre commerciale refusée, ressources restituées.')}
+  catch(e){$('tradeStatus').textContent=e.message}
+ });
  $('diplomacyTarget').addEventListener('change',()=>{$('diplomacyPropose').disabled=!selectedCountry||!$('diplomacyTarget').value});
  $('diplomacyPropose').addEventListener('click',async()=>{
   try{const result=await api('/api/diplomacy',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('diplomacyTarget').value,relation:$('diplomacyRelation').value})});renderWorld(result.snapshot);status(result.pending?'Proposition diplomatique envoyée. En attente de la réponse du pays.':'Relation diplomatique établie avec la nation IA.')}
