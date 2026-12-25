@@ -51,6 +51,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add animated world-map battle scenes with clash effects, archer projectiles, cavalry charge streaks, and a live active-battle counter.
 - [x] Add a close-up battlefield inset with animated individual soldier sprites, infantry weapons and shields, cavalry silhouettes, archer bows and flying arrows, troop counts, and morale.
 - [x] Add selectable active battles, battlefield zoom controls, and direct player-issued movement orders for selected friendly military groups from the world map.
+- [x] Add server-validated battle stances for attack, defend, hold position, and retreat to the nearest controlled province; apply stance modifiers during authoritative combat rounds.
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
