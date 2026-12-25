@@ -920,19 +920,24 @@ const server = http.createServer((req, res) => {
         const target=String(input.targetCountry||"");
         const resources=["food","wood","stone","gold","iron","coal","oil"];
         const offer=Number(input.offerAmount),request=Number(input.requestAmount);
-        if(!owner||!db.prepare("SELECT 1 FROM ai_countries WHERE country_code=?").get(target)||target===owner.country_code||
+        const targetExists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!targetExists||target===owner.country_code||
           !resources.includes(input.offerResource)||!resources.includes(input.requestResource)||
           !Number.isInteger(offer)||!Number.isInteger(request)||offer<1||request<1||offer>100000||request>100000)
           return json(res,400,{error:"Offre commerciale invalide"});
         ensureEconomy(owner.country_code);
-        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
-        if(economy[input.offerResource]<offer)return json(res,409,{error:"Stock insuffisant pour proposer cet échange"});
         const id=crypto.randomUUID(),createdAt=Date.now();
-        db.prepare("UPDATE country_economy SET "+input.offerResource+"="+input.offerResource+"-? WHERE country_code=?").run(offer,owner.country_code);
-        db.prepare("INSERT INTO trades(id,from_country,to_country,offer_resource,offer_amount,request_resource,request_amount,status,created_at) VALUES(?,?,?,?,?,?,?,'pending',?)")
-          .run(id,owner.country_code,target,input.offerResource,offer,input.requestResource,request,createdAt);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('trade.offered',?,?)")
-          .run(JSON.stringify({id,from:owner.country_code,to:target}),createdAt);
+        const createOffer=db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET "+input.offerResource+"="+input.offerResource+"-? WHERE country_code=? AND "+input.offerResource+">=?")
+            .run(offer,owner.country_code,offer);
+          if(debit.changes!==1)return false;
+          db.prepare("INSERT INTO trades(id,from_country,to_country,offer_resource,offer_amount,request_resource,request_amount,status,created_at) VALUES(?,?,?,?,?,?,?,'pending',?)")
+            .run(id,owner.country_code,target,input.offerResource,offer,input.requestResource,request,createdAt);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('trade.offered',?,?)")
+            .run(JSON.stringify({id,from:owner.country_code,to:target}),createdAt);
+          return true;
+        });
+        if(!createOffer())return json(res,409,{error:"Stock insuffisant pour proposer cet échange"});
         return json(res,201,{ok:true,tradeId:id,snapshot:advanceWorld()});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
