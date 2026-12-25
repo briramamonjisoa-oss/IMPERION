@@ -1682,6 +1682,6 @@ setInterval(() => {
 
 server.listen(PORT, HOST, () => {
   console.log(`IMPERION dev server listening at http://${HOST}:${PORT}`);
-  console.log("Development only: country claims are not authenticated; do not expose this server to the public internet.");
+  console.log("Development only: authentication is enabled, but production hardening is incomplete; do not expose this server to the public internet.");
 });
 process.on("SIGINT", () => { server.close(); wss.close(); db.close(); process.exit(0); });
