@@ -472,6 +472,22 @@ function advanceAI(timestamp) {
       if(!aiCity&&aiProvince&&canAfford("town_center")){buildingType="town_center";buildTerritory=aiProvince.id;}
       else if(aiCity&&!hasPort&&canAfford("port")){buildingType="port";buildTerritory=aiCity.territory_id;}
       else if(aiCity&&hasPort&&!hasShipyard&&canAfford("shipyard")){buildingType="shipyard";buildTerritory=aiCity.territory_id;}
+      const aiCityCount=db.prepare("SELECT COUNT(*) AS n FROM cities WHERE country_code=?").get(ai.country_code).n;
+      const cityLimit=Math.min(5,1+Math.floor(population.population/10000));
+      if(aiCityCount<cityLimit&&aiCity&&canAfford("town_center")){
+        const aiCitiesForExpansion=db.prepare("SELECT territory_id FROM cities WHERE country_code=?").all(ai.country_code);
+        const ownedProvinces=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(ai.country_code)
+          .filter(item=>!db.prepare("SELECT 1 FROM cities WHERE territory_id=?").get(item.territory_id))
+          .map(item=>({territoryId:item.territory_id,center:provinceCenter(item.territory_id)}))
+          .filter(item=>item.center)
+          .map(item=>({...item,spacing:Math.min(...aiCitiesForExpansion.map(city=>{
+            const center=provinceCenter(city.territory_id);
+            return center?Math.hypot(center.x-item.center.x,center.y-item.center.y):Infinity;
+          }))}))
+          .sort((a,b)=>b.spacing-a.spacing);
+        const expansion=ownedProvinces[0];
+        if(expansion&&expansion.spacing>2){buildingType="town_center";buildTerritory=expansion.territoryId;}
+      }
       const defendingFromWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
       if(population.population>=population.housing_capacity*0.9&&canAfford("house")){buildingType="house";buildTerritory=null;}
       if(aiCity&&defendingFromWar){
