@@ -987,6 +987,10 @@ const server = http.createServer((req, res) => {
         const input = JSON.parse(body || "{}");
         const playerId = typeof input.playerId === "string" ? input.playerId : "";
         if (!/^guest-[a-f0-9-]{36}$/i.test(playerId)) return json(res, 400, { error: "Identifiant de session invalide" });
+        if (db.prepare("SELECT 1 FROM players WHERE player_id=?").get(playerId) ||
+            db.prepare("SELECT 1 FROM auth_accounts WHERE player_id=?").get(playerId)) {
+          return json(res, 409, { error: "Cette progression nécessite une connexion au compte associé." });
+        }
         return json(res, 201, { ok: true, ...issueSession(playerId) });
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
