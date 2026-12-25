@@ -484,12 +484,27 @@ function advanceWorld() {
     if(!ports.length)continue;
     const origin=db.prepare("SELECT * FROM cities WHERE id=?").get(fleet.city_id);if(!origin)continue;
     const originPoint=provinceCenter(origin.territory_id);if(!originPoint)continue;
-    const candidates=ports.map(city=>({city,point:provinceCenter(city.territory_id)})).filter(item=>item.point).sort((a,b)=>{const dx=(item)=>((item.point.x-originPoint.x+540)%360)-180;return Math.hypot(dx(a)*Math.cos(originPoint.y*Math.PI/180),a.point.y-originPoint.y)-Math.hypot(dx(b)*Math.cos(originPoint.y*Math.PI/180),b.point.y-originPoint.y);});
+    const hostileFleets=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code<>? AND f.ship_type='warship' AND f.quantity>0 AND f.health>0").all(fleet.country_code);
+    const candidates=ports.map(city=>{
+      const point=provinceCenter(city.territory_id);if(!point)return null;
+      const dx=((point.x-originPoint.x+540)%360)-180;
+      const distance=Math.hypot(dx*Math.cos(originPoint.y*Math.PI/180),point.y-originPoint.y);
+      let threat=0;
+      for(const enemy of hostileFleets){
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(fleet.country_code,enemy.country_code,enemy.country_code,fleet.country_code);
+        if(relation?.relation!=="war")continue;
+        const enemyPosition=fleetPosition(enemy,timestamp);if(!enemyPosition)continue;
+        const ex=((enemyPosition.lon-point.x+540)%360)-180;
+        const range=Math.hypot(ex*Math.cos(point.y*Math.PI/180),enemyPosition.lat-point.y);
+        if(range<12)threat+=Math.max(1,Math.round((12-range)*enemy.quantity*(enemy.health/100)));
+      }
+      return {city,point,distance,threat};
+    }).filter(Boolean).sort((a,b)=>(b.threat-a.threat)||(a.distance-b.distance));
     for(const candidate of candidates){
       const route=buildSeaRoute(originPoint,candidate.point);if(!route)continue;
       const distance=routeDistance(route),duration=Math.max(60,Math.ceil(distance*5)),orderId=crypto.randomUUID();
       db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at,status) VALUES(?,?,?,?,?,?,?,?, 'sailing')").run(orderId,fleet.id,fleet.country_code,origin.id,candidate.city.id,JSON.stringify(route),timestamp,timestamp+duration*1000);
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_patrol_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,countryCode:fleet.country_code,fromCityId:origin.id,targetCityId:candidate.city.id,duration}),timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_patrol_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,countryCode:fleet.country_code,fromCityId:origin.id,targetCityId:candidate.city.id,duration,threatScore:candidate.threat}),timestamp);
       break;
     }
   }
