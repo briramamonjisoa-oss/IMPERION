@@ -14,14 +14,16 @@
 button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;padding:7px 11px;font-weight:650;cursor:pointer}button:hover,button.active{border-color:var(--gold);color:var(--gold);background:#30352f}
 .side{left:12px;bottom:12px;width:min(290px,calc(100vw - 24px));padding:13px;font-size:13px;line-height:1.5}
 .side h2{margin:0 0 7px;font-size:14px;color:var(--gold);letter-spacing:.08em}.muted{color:#aab5bc}.selection{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
-.hint{right:12px;bottom:12px;padding:10px 13px;font-size:12px;color:#c5cdd2;max-width:320px}
+.online{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}.online select{width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px}.online button{width:100%;margin-top:5px}.statusline{font-size:11px;color:#aab5bc;margin-top:5px}.hint{right:12px;bottom:12px;padding:10px 13px;font-size:12px;color:#c5cdd2;max-width:320px}
 @media(max-width:650px){.top{align-items:flex-start}.resources{gap:9px;font-size:12px}.hint{display:none}.side{font-size:12px}}
 </style>
 </head>
 <body>
 <canvas id="game" aria-label="Carte stratégique IMPERION"></canvas>
 <header class="hud top"><div class="brand">IMPERION</div><div class="resources"><span>🍎 Nourriture <b id="food">250</b></span><span>🪵 Bois <b id="wood">180</b></span><span>🪨 Pierre <b id="stone">120</b></span><span>🪙 Or <b id="gold">90</b></span></div><div class="controls"><span class="muted">MONDE EN LIGNE · TEMPS CONTINU</span></div></header>
-<aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Objectif du prototype : explorer, déplacer le villageois et observer l'évolution des ressources.</div></aside>
+<aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Explorez le monde et déplacez le villageois.</div>
+<div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div></div>
+<div class="online"><h2>CONSTRUCTION TEST</h2><button id="buildFarm" disabled>Construire une ferme (60 s)</button><div class="statusline" id="buildStatus">Disponible après avoir choisi un pays.</div></div></aside>
 <div class="hud hint">Clic : sélectionner · Clic droit : déplacer · Glisser : déplacer la caméra · Molette : zoom</div>
 <script>
 (()=> {
@@ -54,7 +56,6 @@ ctx.fillStyle='#d9c49b';ctx.beginPath();ctx.arc(u.x,u.y-s*.12,s*.14,0,Math.PI*2)
 if(unit.target){let t=screen(unit.target.x,unit.target.y);ctx.strokeStyle='#f3d16f';ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(u.x,u.y);ctx.lineTo(t.x,t.y);ctx.stroke();ctx.setLineDash([])}
 }
 function update(dt){tick+=dt; if(unit.target){let dx=unit.target.x-unit.x,dy=unit.target.y-unit.y,d=Math.hypot(dx,dy),step=dt*75;if(d<step){unit.x=unit.target.x;unit.y=unit.target.y;unit.target=null}else{unit.x+=dx/d*step;unit.y+=dy/d*step}}
-if(tick>3){let n=Math.floor(tick/3);tick%=3;res.food+=n;res.wood+=Math.floor(n*.35);res.stone+=Math.floor(n*.15);$('food').textContent=res.food;$('wood').textContent=res.wood;$('stone').textContent=res.stone;$('gold').textContent=res.gold}
 draw()}
 let last=performance.now();function loop(now){let dt=Math.min((now-last)/1000,.05);last=now;update(dt);requestAnimationFrame(loop)}
 function pointer(e){let r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
@@ -64,6 +65,52 @@ canvas.addEventListener('pointerup',e=>{if(!drag)return;let p=pointer(e),moved=d
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('wheel',e=>{e.preventDefault();let old=zoom;zoom=Math.max(.55,Math.min(2.2,zoom*(e.deltaY<0?1.12:.89)));draw()},{passive:false});
 cam.x=cols*tile/2;cam.y=rows*tile/2;resize();requestAnimationFrame(loop);
+})();
+</script>
+
+<script>
+(()=> {
+ const $=id=>document.getElementById(id);
+ const api=async(path,options={})=>{const r=await fetch(path,{...options,headers:{'content-type':'application/json',...(options.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||'Erreur serveur');return data};
+ let playerId=localStorage.getItem('imperion_demo_player');
+ if(!playerId){playerId='demo-'+crypto.randomUUID();localStorage.setItem('imperion_demo_player',playerId)}
+ let selectedCountry=null;
+ function status(s){$('networkStatus').textContent=s}
+ function renderWorld(snapshot){
+  if(!snapshot||!snapshot.world)return;
+  ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
+  const me=snapshot.players.find(p=>p.player_id===playerId);
+  if(me){selectedCountry=me.country_code;$('countrySelect').value=me.country_code;$('countrySelect').disabled=true;$('claimCountry').disabled=true;$('myCountry').textContent='Pays contrôlé : '+me.country_code;$('buildFarm').disabled=false}
+  else{$('myCountry').textContent='Aucun pays attribué.';$('buildFarm').disabled=true}
+  const active=snapshot.construction.filter(c=>c.country_code===selectedCountry);
+  $('buildStatus').textContent=active.length?active.map(c=>c.building_type+' : '+(c.completed?'terminée':'en cours')).join(' · '):'Aucune construction en cours.';
+ }
+ async function loadCountries(){
+  const countries=await api('/api/countries');
+  $('countrySelect').innerHTML='<option value="">Sélectionner un pays…</option>'+countries.map(c=>'<option value="'+c.code+'" '+(c.available?'':'disabled')+'>'+c.name+(c.available?'':' — déjà choisi')+'</option>').join('');
+ }
+ async function refresh(){renderWorld(await api('/api/world'))}
+ $('claimCountry').addEventListener('click',async()=>{
+  const countryCode=$('countrySelect').value;if(!countryCode)return status('Choisis un pays dans la liste.');
+  try{const result=await api('/api/claim-country',{method:'POST',body:JSON.stringify({playerId,countryCode})});renderWorld(result.snapshot);await loadCountries();status('Pays attribué sur ce serveur de démonstration.')}
+  catch(e){status(e.message);await loadCountries();await refresh().catch(()=>{})}
+ });
+ $('buildFarm').addEventListener('click',async()=>{
+  try{const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType:'farm'})});renderWorld(result.snapshot);status('Construction lancée : durée de démonstration 60 secondes.')}
+  catch(e){status(e.message)}
+ });
+ async function connect(){
+  try{
+   await loadCountries();await refresh();
+   const protocol=location.protocol==='https:'?'wss:':'ws:';
+   const ws=new WebSocket(protocol+'//'+location.host+'/ws');
+   ws.onopen=()=>status('Connecté au serveur · monde partagé');
+   ws.onmessage=e=>{try{const msg=JSON.parse(e.data);if(msg.snapshot)renderWorld(msg.snapshot)}catch{}};
+   ws.onclose=()=>{status('Connexion interrompue · reconnexion…');setTimeout(connect,2500)};
+   ws.onerror=()=>ws.close();
+  }catch(e){status('Serveur indisponible : lance npm install puis npm start.');$('countrySelect').innerHTML='<option>Serveur non connecté</option>'}
+ }
+ connect();
 })();
 </script>
 </body></html>
