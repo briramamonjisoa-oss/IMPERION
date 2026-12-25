@@ -473,6 +473,7 @@ function advanceAI(timestamp) {
       else if(aiCity&&!hasPort&&canAfford("port")){buildingType="port";buildTerritory=aiCity.territory_id;}
       else if(aiCity&&hasPort&&!hasShipyard&&canAfford("shipyard")){buildingType="shipyard";buildTerritory=aiCity.territory_id;}
       const defendingFromWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
+      if(population.population>=population.housing_capacity*0.9&&canAfford("house")){buildingType="house";buildTerritory=null;}
       if(aiCity&&defendingFromWar){
         const defenses=db.prepare("SELECT building_type FROM buildings WHERE country_code=? AND territory_id=? AND durability>0").all(ai.country_code,aiCity.territory_id);
         const hasFortress=defenses.some(item=>item.building_type==="fortress");
@@ -701,6 +702,12 @@ function advanceWorld() {
   for(const project of completedConstructions){
     db.transaction(()=>{
       db.prepare("UPDATE construction SET completed=1 WHERE id=?").run(project.id);
+      if(project.building_type==="house"){
+        db.prepare("UPDATE country_population SET housing_capacity=housing_capacity+? WHERE country_code=?")
+          .run(BUILDINGS.house.housing,project.country_code);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.housing_completed',?,?)")
+          .run(JSON.stringify({countryCode:project.country_code,capacityAdded:BUILDINGS.house.housing}),timestamp);
+      }
       if(project.building_type==="town_center"&&project.territory_id){
         const existingCity=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(project.territory_id);
         if(!existingCity){
