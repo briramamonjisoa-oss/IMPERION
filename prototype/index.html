@@ -241,22 +241,40 @@ function drawWorldMap(){
   if(workers.length){ctx.fillStyle='#e8c66d';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.fillText('⚒ '+workers.length,0,-16);}
   ctx.restore();
  }
- for(const building of worldBuildings){
-  if(!building.territory_id)continue;
-  const feature=provinceFeatures.find(item=>item.properties?.adm1_code===building.territory_id);
-  if(!feature?.geometry)continue;
+ const fortificationTypes=new Set(['palisade','stone_wall','fortress','gatehouse','curtain_wall','bastion','watchtower']);
+ const buildingsByTerritory=new Map();
+ for(const building of worldBuildings){if(!building.territory_id)continue;const list=buildingsByTerritory.get(building.territory_id)||[];list.push(building);buildingsByTerritory.set(building.territory_id,list);}
+ for(const [territoryId,buildings] of buildingsByTerritory){
+  const feature=provinceFeatures.find(item=>item.properties?.adm1_code===territoryId);if(!feature?.geometry)continue;
   const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
   const coords=rings.flat();if(!coords.length)continue;
   const q=projectGeo(coords.reduce((n,c)=>n+c[0],0)/coords.length,coords.reduce((n,c)=>n+c[1],0)/coords.length);
-  const health=Math.max(0,Math.min(100,Number(building.durability??100))),ruined=health<=0;
-  ctx.save();ctx.translate(q.x,q.y);ctx.globalAlpha=ruined?.55:1;
-  ctx.fillStyle=ruined?'#343434':'#17251ddd';ctx.fillRect(-7,-6,14,12);
-  ctx.fillStyle=health<35?'#62534a':'#bfa06b';ctx.beginPath();ctx.moveTo(-9,-6);ctx.lineTo(0,-13);ctx.lineTo(9,-6);ctx.closePath();ctx.fill();
-  ctx.strokeStyle=health<35?'#e06c55':'#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);
-  if(health<75){ctx.strokeStyle='#2a1715';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-4,-7);ctx.lineTo(-1,-2);ctx.lineTo(-3,2);ctx.moveTo(3,-5);ctx.lineTo(1,0);ctx.lineTo(4,4);ctx.stroke();}
-  if(health<40&&!ruined){ctx.fillStyle='#d9a06a';ctx.beginPath();ctx.arc(5,-9,2,0,Math.PI*2);ctx.fill();}
-  if(ruined){ctx.strokeStyle='#c56b54';ctx.beginPath();ctx.moveTo(-8,-8);ctx.lineTo(8,7);ctx.moveTo(8,-8);ctx.lineTo(-8,7);ctx.stroke();}
-  ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(health)+'%',0,17);ctx.restore();
+  const defenses=buildings.filter(building=>fortificationTypes.has(building.building_type));
+  if(defenses.length){
+   const radius=18+Math.min(3,defenses.length)*3;
+   ctx.save();ctx.strokeStyle='#c9b18a';ctx.lineWidth=3;ctx.globalAlpha=.78;ctx.setLineDash([8,3]);ctx.beginPath();ctx.arc(q.x,q.y,radius,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+   ctx.strokeStyle='#e7d4a0';ctx.lineWidth=1;ctx.beginPath();ctx.arc(q.x,q.y,radius+4,0,Math.PI*2);ctx.stroke();ctx.restore();
+  }
+  buildings.forEach((building,index)=>{
+   const health=Math.max(0,Math.min(100,Number(building.durability??100))),ruined=health<=0;
+   const fortified=fortificationTypes.has(building.building_type),angle=index/Math.max(1,buildings.length)*Math.PI*2-Math.PI/2,ring=fortified?18:0;
+   const x=q.x+Math.cos(angle)*ring,y=q.y+Math.sin(angle)*ring;
+   ctx.save();ctx.translate(x,y);ctx.globalAlpha=ruined?.5:1;
+   const type=building.building_type;
+   if(['watchtower','bastion','fortress'].includes(type)){
+    ctx.fillStyle=health<35?'#60443b':'#9b8b73';ctx.fillRect(-5,-5,10,10);ctx.fillStyle='#d8c49b';ctx.fillRect(-3,-8,6,3);
+   }else if(type==='gatehouse'){
+    ctx.fillStyle=health<35?'#69443a':'#c3a16c';ctx.fillRect(-7,-5,14,10);ctx.fillStyle='#392d25';ctx.fillRect(-2,-4,4,8);
+   }else if(['curtain_wall','stone_wall','palisade'].includes(type)){
+    ctx.fillStyle=health<35?'#69443a':'#b9a17c';ctx.fillRect(-8,-3,16,6);ctx.fillStyle='#e5d4b0';for(let k=-6;k<=6;k+=6)ctx.fillRect(k,-5,3,2);
+   }else{
+    ctx.fillStyle=ruined?'#343434':'#17251ddd';ctx.fillRect(-6,-5,12,10);ctx.fillStyle='#bfa06b';ctx.beginPath();ctx.moveTo(-8,-5);ctx.lineTo(0,-11);ctx.lineTo(8,-5);ctx.closePath();ctx.fill();
+   }
+   ctx.strokeStyle=health<35?'#e06c55':'#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);
+   if(health<75){ctx.strokeStyle='#2a1715';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-4,-6);ctx.lineTo(-1,-1);ctx.lineTo(-3,3);ctx.moveTo(3,-5);ctx.lineTo(1,0);ctx.lineTo(4,4);ctx.stroke();}
+   if(ruined){ctx.strokeStyle='#c56b54';ctx.beginPath();ctx.moveTo(-8,-8);ctx.lineTo(8,7);ctx.moveTo(8,-8);ctx.lineTo(-8,7);ctx.stroke();}
+   ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(health)+'%',0,16);ctx.restore();
+  });
  }
  const selectedCountry=$('countrySelect')?.value||'';
  const formationGroups=worldUnits.filter(g=>g.country_code===selectedCountry&&Number(g.quantity)>0&&g.unit_type!=='villager');
