@@ -8,6 +8,7 @@ const { createLandRouter } = require("./land-routing");
 const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateReliefSampler } = require("./approximate-relief");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
+const { createApproximatePassSampler } = require("./approximate-passes");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -312,7 +313,8 @@ if (!elevationSampler) {
   console.log("Using approximate strategic mountain relief; not measured elevation data.");
 }
 const riverSampler = createApproximateRiverSampler();
-const landRouter = createLandRouter(geography.features, { elevationSampler, riverSampler });
+const passSampler = createApproximatePassSampler();
+const landRouter = createLandRouter(geography.features, { elevationSampler, riverSampler, passSampler });
 const countries = geography.features
   .map(feature => ({
     code: feature.properties["ISO3166-1-Alpha-2"],
