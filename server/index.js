@@ -997,6 +997,8 @@ const server = http.createServer((req, res) => {
         if(!owner||!fleet||!target)return json(res,403,{error:"Flotte ou port de destination invalide"});
         const busy=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(fleet.id);
         if(busy)return json(res,409,{error:"Cette flotte est déjà en déplacement"});
+        const escortReservation=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS quantity FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(fleet.id);
+        if(escortReservation.quantity>0)return json(res,409,{error:"Cette flotte est engagée dans l'escorte d'un convoi et ne peut pas partir"});
         const origin=db.prepare("SELECT * FROM cities WHERE id=?").get(fleet.city_id);
         const originPort=origin&&db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(fleet.country_code,origin.territory_id);
         const targetPort=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(target.country_code,target.territory_id);
@@ -1120,8 +1122,9 @@ const server = http.createServer((req, res) => {
           if(escort)escortFleetId=escort.id;
         }
         if(escortFleetId&&!escort){
-          escort=escort||db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship' AND health>0").get(escortFleetId,owner.country_code);
-          if(!escort)return json(res,409,{error:"Flotte d'escorte militaire indisponible"});
+          escort=escort||db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND city_id=? AND ship_type='warship' AND health>0 AND quantity>0").get(escortFleetId,owner.country_code,origin.id);
+          if(!escort||escort.city_id!==origin.id)return json(res,409,{error:"La flotte d'escorte doit être présente dans le port de départ"});
+          if(db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(escort.id)||db.prepare("SELECT 1 FROM naval_battles WHERE status='active' AND (attacker_fleet_id=? OR defender_fleet_id=?)").get(escort.id,escort.id))return json(res,409,{error:"La flotte d'escorte est déjà engagée"});
           const reserved=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS n FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(escort.id).n;
           const escortQuantity=Number(input.escortQuantity||1);
           if(!Number.isInteger(escortQuantity)||escortQuantity<1||escortQuantity>escort.quantity-reserved)return json(res,409,{error:"Nombre de navires d'escorte indisponible"});
