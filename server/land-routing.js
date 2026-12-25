@@ -43,6 +43,7 @@ function terrainFactor(point){
 function createLandRouter(features,options={}){
   const elevationSampler=options.elevationSampler||null;
   const riverSampler=options.riverSampler||null;
+  const passSampler=options.passSampler||null;
   function segmentFactor(a,b){
     let baseFactor=terrainFactor(midpoint(a,b));
     if(elevationSampler){
@@ -53,6 +54,7 @@ function createLandRouter(features,options={}){
         if(km>0.01)baseFactor=1+Math.min(2,Math.abs(end-start)/km*8);
       }
     }
+    if(passSampler)baseFactor=1+(baseFactor-1)*passSampler.costFactor(a,b);
     const riverFactor=riverSampler?riverSampler.crossingFactor(a,b):1;
     return baseFactor*riverFactor;
   }
@@ -130,7 +132,7 @@ function createLandRouter(features,options={}){
     }
     return null;
   }
-  return {buildRoute,terrainFactor,segmentFactor,routeCost,positionAtCost,distance,elevationEnabled:Boolean(elevationSampler),riverApproximationEnabled:Boolean(riverSampler)};
+  return {buildRoute,terrainFactor,segmentFactor,routeCost,positionAtCost,distance,elevationEnabled:Boolean(elevationSampler),riverApproximationEnabled:Boolean(riverSampler),passApproximationEnabled:Boolean(passSampler)};
 }
 function routeCost(route,costFactor){
   let total=0;
