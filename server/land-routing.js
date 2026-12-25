@@ -49,15 +49,9 @@ function createLandRouter(features,options={}){
       const start=elevationSampler.sample(a.x,a.y);
       const end=elevationSampler.sample(b.x,b.y);
       if(Number.isFinite(start)&&Number.isFinite(end)){
-        // Approximate grade over the segment. This is a strategic movement
-        // penalty, not a physical simulation; missing coverage falls back.
         const km=distance(a,b)*111.32;
-        if(km>0.01){
-          const grade=Math.abs(end-start)/km;
-          baseFactor=1+Math.min(2,grade*8);
-        }
+        if(km>0.01)baseFactor=1+Math.min(2,Math.abs(end-start)/km*8);
       }
-    }
     }
     const riverFactor=riverSampler?riverSampler.crossingFactor(a,b):1;
     return baseFactor*riverFactor;
@@ -117,8 +111,7 @@ function createLandRouter(features,options={}){
       if(closed[current]||entry.score>f[current]+1e-9)continue;
       if(current===goal){
         const nodes=[];for(let n=current;n!==-1;n=came[n])nodes.push(nodePoint(n));nodes.reverse();
-        const route=[origin,...nodes,target].filter((p,i,a)=>i===0||distance(a[i-1],p)>.001);
-        return route;
+        return [origin,...nodes,target].filter((p,i,a)=>i===0||distance(a[i-1],p)>.001);
       }
       closed[current]=1;visited++;
       const x=current%GRID.width,y=Math.floor(current/GRID.width);
@@ -131,8 +124,7 @@ function createLandRouter(features,options={}){
           const sideA=y*GRID.width+nx,sideB=ny*GRID.width+x;
           if(!land[sideA]||!land[sideB])continue;
         }
-        const a=nodePoint(current),b=nodePoint(next),step=distance(a,b);
-        const score=g[current]+step*segmentFactor(a,b);
+        const a=nodePoint(current),b=nodePoint(next),score=g[current]+distance(a,b)*segmentFactor(a,b);
         if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);push(next,f[next]);}
       }
     }
