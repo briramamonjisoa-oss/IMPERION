@@ -283,8 +283,12 @@ function advanceWorld() {
     const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity;
     const defendPower=(power[defender.unit_type]||1)*defender.quantity;
-    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(defendPower/Math.max(1,attackPower)*Math.random()*2)));
-    const defenderLoss=Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,defendPower)*Math.random()*2)));
+    const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
+    const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
+    const totalDefendPower=defendPower+garrisonPower;
+    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2)));
+    const defenderLoss=Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
+    let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
     db.transaction(()=>{
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(attackerLoss,attacker.id);
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
