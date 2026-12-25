@@ -265,7 +265,9 @@ const BUILDINGS = {
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
-  fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true }
+  fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true },
+  port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
+  shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
 };
 const UNITS = {
   villager: { label: "Villageois", cost: { food: 50 }, population: 1, duration: 20 },
@@ -392,11 +394,11 @@ function advanceWorld() {
             .run(JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,name:cityName}),timestamp);
         }
       }
-      if(BUILDINGS[project.building_type]?.defense){
+      if(BUILDINGS[project.building_type]?.requiresTerritory){
         db.prepare("INSERT INTO buildings(id,country_code,building_type,territory_id,level,durability,created_at) VALUES(?,?,?,?,1,100,?)")
           .run(crypto.randomUUID(),project.country_code,project.building_type,project.territory_id,timestamp);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('fortification.completed',?,?)")
-          .run(JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,buildingType:project.building_type}),timestamp);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+          .run(BUILDINGS[project.building_type]?.defense?"fortification.completed":"infrastructure.completed",JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,buildingType:project.building_type}),timestamp);
       }
     })();
   }
@@ -716,6 +718,47 @@ const server = http.createServer((req, res) => {
   }
 
 
+
+  if(req.method==="POST"&&url.pathname==="/api/dispatch-sea"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const origin=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner?.country_code);
+        const destination=db.prepare("SELECT * FROM cities WHERE id=?").get(input.toCityId);
+        const resource=String(input.resource||""),amount=Number(input.amount);
+        const resources=["food","wood","stone","gold","iron","coal","oil"];
+        if(!owner||!origin||!destination||origin.id===destination.id||!resources.includes(resource)||!Number.isInteger(amount)||amount<1||amount>100000)
+          return json(res,400,{error:"Expédition maritime invalide"});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
+          .get(owner.country_code,destination.country_code,destination.country_code,owner.country_code);
+        if(destination.country_code!==owner.country_code&&(!relation||!["alliance","non_aggression"].includes(relation.relation)))
+          return json(res,409,{error:"Une alliance ou un pacte de non-agression est nécessaire"});
+        const originPort=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(owner.country_code,origin.territory_id);
+        const originYard=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='shipyard' AND durability>0").get(owner.country_code,origin.territory_id);
+        const destinationPort=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(destination.country_code,destination.territory_id);
+        if(!originPort||!originYard||!destinationPort)return json(res,409,{error:"Il faut un port et un chantier naval au départ, ainsi qu'un port à destination"});
+        const a=provinceCenter(origin.territory_id),b=provinceCenter(destination.territory_id);
+        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        const duration=Math.max(60,Math.ceil(distance*7));
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(economy[resource]<amount)return json(res,409,{error:"Stock insuffisant pour charger le navire"});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("INSERT INTO shipments(id,from_country,to_country,from_city_id,to_city_id,resource,amount,transport,distance,dispatched_at,arrives_at) VALUES(?,?,?,?,?,?,?,'ship',?,?,?)")
+            .run(id,owner.country_code,destination.country_code,origin.id,destination.id,resource,amount,distance,now,now+duration*1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.dispatched',?,?)")
+            .run(JSON.stringify({shipmentId:id,fromCountry:owner.country_code,toCountry:destination.country_code,fromCity:origin.name,toCity:destination.name,resource,amount,distance,transport:"ship"}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"ship",snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/dispatch"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
