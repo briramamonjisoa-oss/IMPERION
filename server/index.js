@@ -478,12 +478,18 @@ function advanceWorld() {
       break;
     }
   }
-  const idleAIPatrols=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id))").all();
+  const idleAIPatrols=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id)) ORDER BY f.country_code,f.city_id").all();
+  const dispatchedWings=new Set();
   for(const fleet of idleAIPatrols){
-    const ports=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='port' AND b.durability>0 WHERE c.country_code=? AND c.id<>? ORDER BY c.population DESC").all(fleet.country_code,fleet.city_id);
-    if(!ports.length)continue;
+    const wingKey=`${fleet.country_code}:${fleet.city_id}`;
+    if(dispatchedWings.has(wingKey))continue;
+    dispatchedWings.add(wingKey);
     const origin=db.prepare("SELECT * FROM cities WHERE id=?").get(fleet.city_id);if(!origin)continue;
     const originPoint=provinceCenter(origin.territory_id);if(!originPoint)continue;
+    const wing=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code=? AND f.city_id=? AND f.ship_type='warship' AND f.quantity>0 AND f.health>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id))").all(fleet.country_code,origin.id);
+    if(!wing.length)continue;
+    const ports=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='port' AND b.durability>0 WHERE c.country_code=? AND c.id<>? ORDER BY c.population DESC").all(fleet.country_code,fleet.city_id);
+    if(!ports.length)continue;
     const hostileFleets=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code<>? AND f.ship_type='warship' AND f.quantity>0 AND f.health>0").all(fleet.country_code);
     const candidates=ports.map(city=>{
       const point=provinceCenter(city.territory_id);if(!point)return null;
@@ -502,9 +508,14 @@ function advanceWorld() {
     }).filter(Boolean).sort((a,b)=>(b.threat-a.threat)||(a.distance-b.distance));
     for(const candidate of candidates){
       const route=buildSeaRoute(originPoint,candidate.point);if(!route)continue;
-      const distance=routeDistance(route),duration=Math.max(60,Math.ceil(distance*5)),orderId=crypto.randomUUID();
-      db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at,status) VALUES(?,?,?,?,?,?,?,?, 'sailing')").run(orderId,fleet.id,fleet.country_code,origin.id,candidate.city.id,JSON.stringify(route),timestamp,timestamp+duration*1000);
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_patrol_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,countryCode:fleet.country_code,fromCityId:origin.id,targetCityId:candidate.city.id,duration,threatScore:candidate.threat}),timestamp);
+      const distance=routeDistance(route),duration=Math.max(60,Math.ceil(distance*5));
+      const fleetIds=[];
+      for(const wingFleet of wing){
+        const orderId=crypto.randomUUID();
+        db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at,status) VALUES(?,?,?,?,?,?,?,?, 'sailing')").run(orderId,wingFleet.id,wingFleet.country_code,origin.id,candidate.city.id,JSON.stringify(route),timestamp,timestamp+duration*1000);
+        fleetIds.push(wingFleet.id);
+      }
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_formation_departed',?,?)").run(JSON.stringify({formationId:crypto.randomUUID(),fleetIds,countryCode:fleet.country_code,fromCityId:origin.id,targetCityId:candidate.city.id,duration,threatScore:candidate.threat}),timestamp);
       break;
     }
   }
