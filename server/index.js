@@ -581,9 +581,15 @@ function advanceWorld() {
       db.prepare("DELETE FROM naval_fleets WHERE quantity<=0 OR health<=0").run();
       db.prepare("UPDATE naval_battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
-      const a=db.prepare("SELECT id FROM naval_fleets WHERE id=?").get(battle.attacker_fleet_id);
-      const d=db.prepare("SELECT id FROM naval_fleets WHERE id=?").get(battle.defender_fleet_id);
-      if(!a||!d)db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+      const a=db.prepare("SELECT id,quantity,health FROM naval_fleets WHERE id=?").get(battle.attacker_fleet_id);
+      const d=db.prepare("SELECT id,quantity,health FROM naval_fleets WHERE id=?").get(battle.defender_fleet_id);
+      if(!a||!d){
+        db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+        const winnerCountry=a?battle.attacker_country:d?battle.defender_country:null;
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_resolved',?,?)").run(JSON.stringify({battleId:battle.id,winnerCountry,attackerFleetId:battle.attacker_fleet_id,defenderFleetId:battle.defender_fleet_id,attackerLosses:battle.attacker_losses+attackerLoss,defenderLosses:battle.defender_losses+defenderLoss}),timestamp);
+      }else{
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_status',?,?)").run(JSON.stringify({battleId:battle.id,attacker:{quantity:a.quantity,health:a.health},defender:{quantity:d.quantity,health:d.health}}),timestamp);
+      }
     })();
   }
   const activeSeaEncounters=db.prepare("SELECT * FROM sea_encounters WHERE status='active'").all();
