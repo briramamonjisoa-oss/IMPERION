@@ -242,6 +242,24 @@ function drawWorldMap(){
   ctx.fillStyle='#bfa06b';ctx.beginPath();ctx.moveTo(-9,-6);ctx.lineTo(0,-13);ctx.lineTo(9,-6);ctx.closePath();ctx.fill();
   ctx.strokeStyle='#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);ctx.restore();
  }
+ const selectedCountry=$('countrySelect')?.value||'';
+ const formationGroups=worldUnits.filter(g=>g.country_code===selectedCountry&&Number(g.quantity)>0&&g.unit_type!=='villager');
+ const formationClusters=[];
+ for(const group of formationGroups){
+  let cluster=formationClusters.find(c=>Math.hypot(c.x-group.x,c.y-group.y)<12);
+  if(!cluster){cluster={x:group.x,y:group.y,groups:[]};formationClusters.push(cluster);}
+  cluster.groups.push(group);cluster.x=cluster.groups.reduce((n,g)=>n+g.x,0)/cluster.groups.length;cluster.y=cluster.groups.reduce((n,g)=>n+g.y,0)/cluster.groups.length;
+ }
+ for(const cluster of formationClusters){
+  if(cluster.groups.length<2)continue;
+  const center=projectGeo(cluster.x,cluster.y);
+  ctx.save();ctx.strokeStyle='#e7d4a0';ctx.globalAlpha=.48;ctx.lineWidth=1.3;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(center.x-18,center.y+12);ctx.lineTo(center.x+18,center.y+12);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#f4e3bd';ctx.font='bold 8px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('FORMATION',center.x,center.y+23);ctx.restore();
+  for(const group of cluster.groups){
+   const q=projectGeo(group.x,group.y),role=group.unit_type==='cavalry'?'FLANC':group.unit_type==='infantry'?'FRONT':group.unit_type==='archer'?'ARRIÈRE':group.unit_type==='siege'?'SIÈGE':'';
+   if(!role)continue;ctx.save();ctx.font='bold 7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle='#f4e3bd';ctx.globalAlpha=.9;ctx.fillText(role,q.x,q.y+17);ctx.restore();
+  }
+ }
  const movingIds=new Set(worldSnapshotOrders.map(order=>order.group_id));
  for(const group of worldUnits.filter(g=>Number(g.quantity)>0)){
   const q=projectGeo(group.x,group.y),moving=movingIds.has(group.id),phase=tick*(moving?10:3)+(group.id.charCodeAt(0)||0),swing=moving?Math.sin(phase):Math.sin(phase)*.22;
