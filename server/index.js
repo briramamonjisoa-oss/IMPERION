@@ -100,6 +100,12 @@ db.exec(`
     started_at INTEGER NOT NULL,
     resolved_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS ai_countries (
+    country_code TEXT PRIMARY KEY,
+    personality TEXT NOT NULL DEFAULT 'balanced',
+    last_action_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
 `);
 
 
@@ -124,6 +130,15 @@ const countries = geography.features
   }))
   .filter(country => country.code && country.code !== "-99")
   .sort((a, b) => a.name.localeCompare(b.name, "fr"));
+const AI_START_COUNTRIES = ["US","CN","RU","GB","DE","JP","IN","BR","ZA","AU","CA","MX"];
+for (const code of AI_START_COUNTRIES) {
+  if (countries.some(country => country.code === code) &&
+      !db.prepare("SELECT 1 FROM players WHERE country_code=?").get(code)) {
+    db.prepare("INSERT OR IGNORE INTO ai_countries(country_code,personality,created_at) VALUES(?,?,?)")
+      .run(code, code === "RU" || code === "CN" ? "military" : code === "DE" || code === "JP" ? "industrial" : "balanced", Date.now());
+    ensureEconomy(code); ensurePopulation(code);
+  }
+}
 
 const BUILDINGS = {
   farm: { label: "Ferme", cost: { wood: 30, stone: 5 }, duration: 60, production: { food: 12 } },
@@ -149,8 +164,53 @@ function ensureEconomy(code, timestamp = Date.now()) {
 function ensurePopulation(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_population(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
 }
+function advanceAI(timestamp) {
+  const brains=db.prepare("SELECT * FROM ai_countries").all();
+  for(const ai of brains){
+    if(timestamp-ai.last_action_at<60_000)continue;
+    const owner=db.prepare("SELECT 1 FROM players WHERE country_code=?").get(ai.country_code);
+    if(owner){db.prepare("DELETE FROM ai_countries WHERE country_code=?").run(ai.country_code);continue;}
+    ensureEconomy(ai.country_code,timestamp);ensurePopulation(ai.country_code,timestamp);
+    const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
+    const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(ai.country_code);
+    const activeBuild=db.prepare("SELECT COUNT(*) AS n FROM construction WHERE country_code=? AND completed=0").get(ai.country_code).n;
+    const activeRecruit=db.prepare("SELECT COUNT(*) AS n FROM recruitment WHERE country_code=? AND completed=0").get(ai.country_code).n;
+    const units=db.prepare("SELECT unit_type,quantity FROM unit_groups WHERE country_code=?").all(ai.country_code);
+    const infantry=units.filter(unit=>unit.unit_type==="infantry").reduce((n,unit)=>n+unit.quantity,0);
+    const timestampNow=timestamp;
+    if(activeBuild===0){
+      const buildingType=economy.food<180?"farm":economy.wood<100?"lumber_mill":economy.gold<100?"market":null;
+      if(buildingType){
+        const spec=BUILDINGS[buildingType];
+        if(Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
+          const id=crypto.randomUUID();
+          db.prepare("INSERT INTO construction(id,country_code,building_type,started_at,completes_at) VALUES(?,?,?,?,?)")
+            .run(id,ai.country_code,buildingType,timestampNow,timestampNow+spec.duration*1000);
+          for(const [resource,cost] of Object.entries(spec.cost))
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,ai.country_code);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.construction',?,?)")
+            .run(JSON.stringify({countryCode:ai.country_code,buildingType}),timestampNow);
+        }
+      }
+    }
+    if(activeRecruit===0&&infantry<12&&population.population>100&&economy.food>=120&&economy.gold>=30){
+      const count=Math.min(3,Math.floor(economy.food/60),Math.floor(economy.gold/15));
+      if(count>0){
+        const id=crypto.randomUUID();
+        db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?, 'infantry',?,?,?)")
+          .run(id,ai.country_code,count,timestampNow,timestampNow+30_000*count);
+        db.prepare("UPDATE country_economy SET food=food-?,gold=gold-? WHERE country_code=?").run(count*60,count*15,ai.country_code);
+        db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(count,ai.country_code);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.recruitment',?,?)")
+          .run(JSON.stringify({countryCode:ai.country_code,unitType:"infantry",quantity:count}),timestampNow);
+      }
+    }
+    db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
+  }
+}
 function advanceWorld() {
   const timestamp = Date.now();
+  advanceAI(timestamp);
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
@@ -239,6 +299,7 @@ function advanceWorld() {
 function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
+  const aiPlayers = db.prepare("SELECT country_code,personality FROM ai_countries ORDER BY country_code").all();
   const builds = db.prepare("SELECT id,country_code,building_type,started_at,completes_at,completed FROM construction ORDER BY started_at").all();
   const economies=db.prepare("SELECT * FROM country_economy ORDER BY country_code").all();
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
@@ -246,7 +307,7 @@ function getSnapshot() {
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
-  return { world, players, construction: builds, economies, populations, units, recruitment, orders, battles, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -347,7 +408,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.method === "GET" && url.pathname === "/api/countries") {
-    const claimed = new Set(db.prepare("SELECT country_code FROM players").all().map(x => x.country_code));
+    const claimed = new Set([...db.prepare("SELECT country_code FROM players").all(),...db.prepare("SELECT country_code FROM ai_countries").all()].map(x => x.country_code));
     return json(res, 200, countries.map(c => ({ ...c, available: !claimed.has(c.code) })));
   }
   if (req.method === "POST" && url.pathname === "/api/claim-country") {
