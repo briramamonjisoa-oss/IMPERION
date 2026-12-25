@@ -23,6 +23,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <header class="hud top"><div class="brand">IMPERION</div><div class="resources"><span>🍎 Nourriture <b id="food">250</b></span><span>🪵 Bois <b id="wood">180</b></span><span>🪨 Pierre <b id="stone">120</b></span><span>🪙 Or <b id="gold">90</b></span></div><div class="controls"><div class="controls"><span class="muted">MONDE EN LIGNE · TEMPS CONTINU</span><button id="worldMapToggle" type="button">Voir la carte du monde</button></div></div></header>
 <aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Explorez le monde et déplacez le villageois.</div>
 <div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div></div>
+<div class="online"><h2>COMPTE JOUEUR</h2>
+<input id="accountEmail" type="email" autocomplete="email" placeholder="Adresse e-mail" style="width:100%;margin:4px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:8px">
+<input id="accountPassword" type="password" autocomplete="new-password" placeholder="Mot de passe (10 caractères minimum)" style="width:100%;margin:4px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:8px">
+<div style="display:flex;gap:6px"><button id="accountRegister" type="button" style="flex:1">Créer un compte</button><button id="accountLogin" type="button" style="flex:1">Connexion</button></div>
+<div class="statusline" id="accountStatus">Créez un compte pour retrouver votre progression sur un autre appareil.</div>
+</div>
 <div class="online"><h2>DIPLOMATIE INTERNATIONALE</h2>
 <select id="diplomacyTarget"><option value="">Choisir un pays</option></select>
 <select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option></select>
@@ -201,6 +207,28 @@ resize();requestAnimationFrame(loop);
   if(r.status===401){sessionToken=null;localStorage.removeItem('imperion_session_token')}
   if(!r.ok)throw new Error(data.error||'Erreur serveur');return data
  };
+
+ const accountMessage=message=>{$('accountStatus').textContent=message};
+ $('accountRegister').addEventListener('click',async()=>{
+  try{
+   const result=await api('/api/auth/register',{method:'POST',body:JSON.stringify({email:$('accountEmail').value,password:$('accountPassword').value})});
+   accountMessage(result.message+' Vous pourrez vous connecter avec cet e-mail et ce mot de passe.');
+   $('accountPassword').value='';
+  }catch(error){accountMessage(error.message)}
+ });
+ $('accountLogin').addEventListener('click',async()=>{
+  try{
+   const response=await fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('accountEmail').value,password:$('accountPassword').value})});
+   const result=await response.json();
+   if(!response.ok)throw new Error(result.error||'Connexion impossible');
+   playerId=result.playerId;sessionToken=result.token;
+   localStorage.setItem('imperion_guest_player',playerId);
+   localStorage.setItem('imperion_session_token',sessionToken);
+   $('accountPassword').value='';
+   accountMessage('Connecté avec le compte '+result.email+'. Progression synchronisée.');
+   await loadCountries();await refresh();
+  }catch(error){accountMessage(error.message)}
+ });
  let selectedCountry=null;
  function status(s){$('networkStatus').textContent=s}
  function updateTerritoryInfo(){
