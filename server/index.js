@@ -456,6 +456,9 @@ const BUILDINGS = {
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
   fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true },
+  gatehouse: { label: "Porte fortifiée", cost: { wood: 100, stone: 180, gold: 35 }, duration: 210, production: {}, defense: 45, towerDamage: 2, requiresTerritory: true },
+  curtain_wall: { label: "Rempart de ville", cost: { wood: 90, stone: 220, gold: 25 }, duration: 240, production: {}, defense: 55, requiresTerritory: true },
+  bastion: { label: "Bastion", cost: { wood: 120, stone: 240, gold: 55, iron: 25 }, duration: 300, production: {}, defense: 65, towerDamage: 4, requiresTerritory: true },
   port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
   shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
 };
