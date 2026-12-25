@@ -1405,6 +1405,7 @@ function getSnapshot() {
   const battleCityEntries=db.prepare("SELECT battle_id,attacker_country,method,progress,status,updated_at FROM battle_city_entries").all();
   const battleUrbanPositions=db.prepare("SELECT battle_id,group_id,country_code,current_node,target_node,path_json,path_progress,updated_at FROM battle_urban_positions").all();
   const battleUrbanDistricts=db.prepare("SELECT battle_id,district_id,control_country,claimant_country,progress,contested,updated_at FROM battle_urban_districts").all();
+  const battleUrbanBuildings=db.prepare("SELECT b.id AS building_id,battle.id AS battle_id,b.country_code,b.building_type,b.durability,b.level,b.territory_id FROM battles battle JOIN battle_city_entries entry ON entry.battle_id=battle.id AND entry.status IN ('crossing','inside_city') JOIN buildings b ON b.territory_id=battle.territory_id AND b.country_code IN (battle.attacker_country,battle.defender_country) WHERE battle.status='active' ORDER BY b.created_at,b.id").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
@@ -1418,7 +1419,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
