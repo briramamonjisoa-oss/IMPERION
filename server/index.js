@@ -81,6 +81,19 @@ db.exec(`
     last_growth_at INTEGER NOT NULL,
     UNIQUE(territory_id)
   );
+  CREATE TABLE IF NOT EXISTS roads (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    from_city_id TEXT NOT NULL,
+    to_city_id TEXT NOT NULL,
+    length REAL NOT NULL,
+    cost_gold INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    completes_at INTEGER NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0,
+    last_income_at INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(from_city_id,to_city_id)
+  );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
@@ -204,6 +217,16 @@ const seedTerritories = db.transaction(() => {
   }
 });
 seedTerritories();
+
+function provinceCenter(territoryId){
+  const feature=provinceGeo.features.find(item=>item.properties.adm1_code===territoryId);
+  if(!feature)return null;
+  const points=[];
+  const walk=coords=>{if(typeof coords[0]==="number")points.push(coords);else for(const item of coords)walk(item);};
+  walk(feature.geometry.coordinates);
+  if(!points.length)return null;
+  return {x:points.reduce((sum,p)=>sum+p[0],0)/points.length,y:points.reduce((sum,p)=>sum+p[1],0)/points.length};
+}
 const AI_START_COUNTRIES = ["US","CN","RU","GB","DE","JP","IN","BR","ZA","AU","CA","MX"];
 for (const code of AI_START_COUNTRIES) {
   if (countries.some(country => country.code === code) &&
@@ -293,6 +316,12 @@ function advanceWorld() {
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
+  const completedRoads=db.prepare("SELECT * FROM roads WHERE completed=0 AND completes_at<=?").all(timestamp);
+  for(const road of completedRoads){
+    db.prepare("UPDATE roads SET completed=1,last_income_at=? WHERE id=?").run(timestamp,road.id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('road.completed',?,?)")
+      .run(JSON.stringify({roadId:road.id,countryCode:road.country_code,fromCityId:road.from_city_id,toCityId:road.to_city_id}),timestamp);
+  }
   const completedConstructions=db.prepare("SELECT * FROM construction WHERE completed=0 AND completes_at<=?").all(timestamp);
   for(const project of completedConstructions){
     db.transaction(()=>{
@@ -457,6 +486,23 @@ function advanceWorld() {
     if(nextLevel>city.level)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.level_up',?,?)")
       .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
   }
+
+  const activeRoads=db.prepare("SELECT * FROM roads WHERE completed=1").all();
+  for(const road of activeRoads){
+    const hours=Math.max(0,Math.floor((timestamp-road.last_income_at)/3_600_000));
+    if(!hours)continue;
+    const fromCity=db.prepare("SELECT * FROM cities WHERE id=?").get(road.from_city_id);
+    const toCity=db.prepare("SELECT * FROM cities WHERE id=?").get(road.to_city_id);
+    if(!fromCity||!toCity||fromCity.country_code!==road.country_code||toCity.country_code!==road.country_code)continue;
+    const fromOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(fromCity.territory_id);
+    const toOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(toCity.territory_id);
+    if(fromOwner?.owner_country!==road.country_code||toOwner?.owner_country!==road.country_code)continue;
+    const income=Math.max(1,Math.floor(Math.min(fromCity.population,toCity.population)/1000))*hours;
+    ensureEconomy(road.country_code);
+    db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(income,road.country_code);
+    db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+?) WHERE id IN (?,?)").run(Math.min(2,hours),fromCity.id,toCity.id);
+    db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(road.last_income_at+hours*3_600_000,road.id);
+  }
   return getSnapshot();
 }
 
@@ -477,7 +523,8 @@ function getSnapshot() {
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, roads, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -606,6 +653,45 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
+  }
+
+  if(req.method==="POST"&&url.pathname==="/api/road"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy();});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        if(!owner)return json(res,403,{error:"Joueur non autorisé"});
+        const from=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner.country_code);
+        const to=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.toCityId,owner.country_code);
+        if(!from||!to||from.id===to.id)return json(res,400,{error:"Sélectionnez deux villes différentes de votre pays"});
+        const fromOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(from.territory_id);
+        const toOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(to.territory_id);
+        if(fromOwner?.owner_country!==owner.country_code||toOwner?.owner_country!==owner.country_code)
+          return json(res,409,{error:"Les deux villes doivent se trouver sur des provinces contrôlées"});
+        const existing=db.prepare("SELECT id FROM roads WHERE (from_city_id=? AND to_city_id=?) OR (from_city_id=? AND to_city_id=?)").get(from.id,to.id,to.id,from.id);
+        if(existing)return json(res,409,{error:"Une route relie déjà ces deux villes"});
+        const a=provinceCenter(from.territory_id),b=provinceCenter(to.territory_id);
+        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        const woodCost=Math.max(20,Math.ceil(distance*1.5));
+        const stoneCost=Math.max(10,Math.ceil(distance*.7));
+        const duration=Math.max(60,Math.ceil(distance*12));
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(economy.wood<woodCost||economy.stone<stoneCost)return json(res,409,{error:"Ressources insuffisantes pour cette route",woodRequired:woodCost,stoneRequired:stoneCost});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET wood=wood-?,stone=stone-? WHERE country_code=?").run(woodCost,stoneCost,owner.country_code);
+          db.prepare("INSERT INTO roads(id,country_code,from_city_id,to_city_id,length,cost_gold,started_at,completes_at,last_income_at) VALUES(?,?,?,?,?,0,?,?,?)")
+            .run(id,owner.country_code,from.id,to.id,distance,now,now+duration*1000,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('road.started',?,?)")
+            .run(JSON.stringify({roadId:id,countryCode:owner.country_code,fromCity:from.name,toCity:to.name,distance,woodCost,stoneCost}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,roadId:id,woodCost,stoneCost,duration,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
   }
   if (req.method === "POST" && url.pathname === "/api/garrison") {
     let body = "";
