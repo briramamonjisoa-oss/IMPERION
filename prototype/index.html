@@ -104,7 +104,8 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="tacticalCommand" disabled>Commander une unité</button><button id="urbanCommand" disabled>Commander dans les rues</button>
 <select id="battleGroupSelect"><option value="">Groupe engagé</option></select>
 <div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div><div class="buttonrow"><select id="battleSpecialAction" disabled><option value="charge">Charge</option><option value="volley">Salve</option><option value="brace">Se mettre en garde</option><option value="bombard">Bombardement</option><option value="ladder">Échelles d'assaut</option><option value="breach">Ouvrir une brèche</option></select><button id="battleSpecial" disabled>Exécuter</button></div>
-<div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div></div>
+<div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div>
+<div class="statusline" id="urbanBuildingPanel">Sélectionnez un bâtiment dans la ville pour afficher sa fiche.</div><button id="urbanBuildingAttack" disabled>Attaquer le bâtiment</button><button id="urbanBuildingDefend" disabled>Défendre le bâtiment</button></div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
 <div class="statusline" id="formationStatus">Choisissez une formation, puis donnez un ordre sur la carte mondiale.</div>
@@ -121,7 +122,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],urbanSceneRect=null,urbanCommandMode=false;
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -397,6 +398,7 @@ function drawWorldMap(){
      ctx.fillRect(px-7,py-6,14,12);ctx.strokeRect(px-7,py-6,14,12);
      ctx.fillStyle='#fff';ctx.font='6px Inter,system-ui,sans-serif';ctx.textAlign='center';
      ctx.fillText(intact?Math.round(building.durability)+'%':'RUINE',px,py+2);
+     if(building.building_id===selectedUrbanBuildingId){ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.strokeRect(px-10,py-9,20,18);}
      ctx.restore();
     });
     for(const district of districtStates){
@@ -483,6 +485,13 @@ function pointer(e){let r=canvas.getBoundingClientRect();return{x:e.clientX-r.le
 canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);let p=pointer(e);drag={x:p.x,y:p.y,cx:cam.x,cy:cam.y,moved:false,button:e.button};});
 canvas.addEventListener('pointermove',e=>{if(!drag)return;let p=pointer(e),dx=p.x-drag.x,dy=p.y-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;if(drag.moved){cam.x=drag.cx-dx/zoom;cam.y=drag.cy-dy/zoom;draw()}});
 canvas.addEventListener('pointerup',e=>{if(!drag)return;let p=pointer(e),moved=drag.moved,button=drag.button;drag=null;if(moved)return;
+if(urbanSceneRect&&selectedBattleId){
+ const buildings=(worldBattleUrbanBuildings||[]).filter(item=>item.battle_id===selectedBattleId);
+ const slots=[[.175,.18],[.825,.18],[.175,.82],[.825,.82],[.39,.18],[.61,.18],[.39,.82],[.61,.82],[.175,.39],[.825,.39],[.175,.61],[.825,.61]];
+ let hit=null,best=Infinity;
+ buildings.forEach((building,index)=>{const slot=slots[index%slots.length],bx=urbanSceneRect.x+urbanSceneRect.w*slot[0],by=urbanSceneRect.y+urbanSceneRect.h*slot[1],distance=Math.hypot(p.x-bx,p.y-by);if(distance<15&&distance<best){hit=building;best=distance}});
+ if(hit){selectedUrbanBuildingId=hit.building_id;const own=hit.country_code===($('countrySelect')?.value||'');$('urbanBuildingPanel').textContent=(hit.building_type||'Bâtiment')+' · '+(own?'Votre bâtiment':'Bâtiment adverse')+' · Durabilité '+hit.durability+'% · Niveau '+hit.level;$('urbanBuildingAttack').disabled=own||Number(hit.durability)<=0;$('urbanBuildingDefend').disabled=!own;draw();return;}
+}
 if(mapMode&&button!==2){
  if(tacticalCommandMode){
   const country=$('countrySelect')?.value||'',lon=p.x/W*360-180,lat=90-p.y/H*180;
@@ -562,6 +571,15 @@ resize();requestAnimationFrame(loop);
   if(!response.ok)throw new Error(data.error||'Impossible de créer la session');
   sessionToken=data.token;localStorage.setItem('imperion_session_token',sessionToken);return sessionToken;
  };
+ $('urbanBuildingAttack').addEventListener('click',async()=>{
+  try{const groupId=$('battleGroupSelect').value;if(!selectedUrbanBuildingId||!groupId)throw new Error('Choisissez un groupe engagé et un bâtiment ennemi.');const result=await api('/api/battle/urban-building-order',{method:'POST',body:JSON.stringify({battleId:selectedBattleId,buildingId:selectedUrbanBuildingId,groupId,action:'attack'})});renderWorld(result.snapshot);$('urbanBuildingPanel').textContent='Ordre exécuté : le bâtiment a subi des dégâts.';}
+  catch(error){$('urbanBuildingPanel').textContent=error.message}
+ });
+ $('urbanBuildingDefend').addEventListener('click',async()=>{
+  try{const groupId=$('battleGroupSelect').value;if(!selectedUrbanBuildingId||!groupId)throw new Error('Choisissez un groupe engagé et un bâtiment allié.');const result=await api('/api/battle/urban-building-order',{method:'POST',body:JSON.stringify({battleId:selectedBattleId,buildingId:selectedUrbanBuildingId,groupId,action:'defend'})});renderWorld(result.snapshot);$('urbanBuildingPanel').textContent='Ordre de défense enregistré pour ce bâtiment.';}
+  catch(error){$('urbanBuildingPanel').textContent=error.message}
+ });
+
  const api=async(path,options={})=>{
   const token=await ensureSession();
   const r=await fetch(path,{...options,headers:{'content-type':'application/json','authorization':'Bearer '+token,...(options.headers||{})}});
