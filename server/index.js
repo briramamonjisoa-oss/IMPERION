@@ -1185,7 +1185,7 @@ function advanceWorld() {
           }
           const presentCountry=countries[0]||null;
           if(!presentCountry){
-            if(row?.progress>0)db.prepare("UPDATE battle_urban_districts SET progress=MAX(0,progress-5),claimant_country=CASE WHEN progress<=5 THEN NULL ELSE claimant_country END,contested=0,updated_at=? WHERE battle_id=? AND district_id=?").run(timestamp,battle.id,districtId);
+            if(row)db.prepare("UPDATE battle_urban_districts SET progress=MAX(0,progress-5),claimant_country=CASE WHEN progress<=5 THEN NULL ELSE claimant_country END,contested=0,updated_at=? WHERE battle_id=? AND district_id=?").run(timestamp,battle.id,districtId);
             continue;
           }
           if(presentCountry===controlCountry){
