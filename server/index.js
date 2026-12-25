@@ -182,7 +182,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
-    y REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+    y REAL NOT NULL DEFAULT 0, morale REAL NOT NULL DEFAULT 100, created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS recruitment (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
@@ -285,6 +285,8 @@ if (!orderColumns.includes("last_update_at")) {
 if (!orderColumns.includes("path_json")) db.exec("ALTER TABLE unit_orders ADD COLUMN path_json TEXT NOT NULL DEFAULT '[]'");
 if (!orderColumns.includes("path_progress")) db.exec("ALTER TABLE unit_orders ADD COLUMN path_progress REAL NOT NULL DEFAULT 0");
 
+const unitGroupColumns=db.prepare("PRAGMA table_info(unit_groups)").all().map(column=>column.name);
+if(!unitGroupColumns.includes("morale"))db.exec("ALTER TABLE unit_groups ADD COLUMN morale REAL NOT NULL DEFAULT 100");
 const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
 if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
 if(!shipmentColumns.includes("escort_quantity"))db.exec("ALTER TABLE shipments ADD COLUMN escort_quantity INTEGER NOT NULL DEFAULT 0");
@@ -1008,9 +1010,15 @@ function advanceWorld() {
     }
     const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='battle.round' AND json_extract(payload,'$.battleId')=?").get(battle.id)?.t||battle.started_at;
     if(timestamp-lastRound<10_000)continue;
-    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity;
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity:0;
+    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9};
+    const attackerOrder=db.prepare("SELECT order_type FROM unit_orders WHERE group_id=? AND status='moving'").get(attacker.id);
+    const attackerMorale=Math.max(0,Math.min(100,Number(attacker.morale??100)));
+    const defenderMorale=Math.max(0,Math.min(100,Number(defender?.morale??100)));
+    const moraleFactor=value=>.55+(value/100)*.45;
+    const attackerTypeBonus=attacker.unit_type==='archer'?1.12:attacker.unit_type==='cavalry'&&attackerOrder?.order_type==='move'?1.35:1;
+    const defenderTypeBonus=defender?.unit_type==='archer'?1.08:1;
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus:0;
     const fortifications=battle.territory_id?db.prepare("SELECT * FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(battle.territory_id,battle.defender_country):[];
     const fortificationDefense=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.defense||0)*(building.durability/100),0);
     const towerDamage=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.towerDamage||0)*(building.durability/100),0);
@@ -1019,10 +1027,12 @@ function advanceWorld() {
     const totalDefendPower=defendPower+garrisonPower+fortificationDefense;
     const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2)+Math.floor(towerDamage)));
     const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2))):0;
+    const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
+    const defenderMoraleAfter=defender?Math.max(0,defenderMorale-Math.ceil(defenderLoss/Math.max(1,defender.quantity)*65)-(attackPower>totalDefendPower?4:1)):0;
     let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
     db.transaction(()=>{
-      db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(attackerLoss,attacker.id);
-      if(defender&&defenderLoss>0)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
+      db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(attackerLoss,attackerMoraleAfter,attacker.id);
+      if(defender)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(defenderLoss,defenderMoraleAfter,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
       for(const fortification of fortifications){
         const wear=Math.max(1,Math.floor(attackPower/Math.max(1,fortificationDefense)*3));
@@ -1035,7 +1045,7 @@ function advanceWorld() {
         db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
         garrisonCasualties-=losses;
       }
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus}),timestamp);
       const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
       const defenderRemaining=(defender?.quantity||0)-defenderLoss;
       if(attacker.quantity-attackerLoss<=0||(defenderRemaining<=0&&garrisonRemaining<=0)){
@@ -1573,7 +1583,9 @@ const server = http.createServer((req, res) => {
         if(relation?.relation!=="war")
           return json(res,409,{error:"Déclarez la guerre avant d'attaquer ce pays"});
         if(attacker.quantity<=0||defender.quantity<=0)return json(res,409,{error:"Groupe militaire vide"});
-        if(Math.hypot(attacker.x-defender.x,attacker.y-defender.y)>160)return json(res,409,{error:"L'ennemi est trop éloigné"});
+        const engagementDistance=Math.hypot(attacker.x-defender.x,attacker.y-defender.y);
+        const maxRange=attacker.unit_type==='archer'?120:attacker.unit_type==='siege'?150:attacker.unit_type==='cavalry'?45:35;
+        if(engagementDistance>maxRange)return json(res,409,{error:"L'ennemi est hors de portée pour ce type d'unité"});
         const existing=db.prepare("SELECT id FROM battles WHERE status='active' AND ((attacker_group_id=? AND defender_group_id=?) OR (attacker_group_id=? AND defender_group_id=?))").get(attacker.id,defender.id,defender.id,attacker.id);
         if(existing)return json(res,409,{error:"Un combat est déjà engagé"});
         const id=crypto.randomUUID(),startedAt=Date.now();
