@@ -1108,14 +1108,30 @@ const server = http.createServer((req, res) => {
           const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
           return json(res,202,{ok:true,pending:true,proposalId:id,snapshot});
         }
+        const aiProfile=db.prepare("SELECT personality FROM ai_countries WHERE country_code=?").get(target);
+        const personality=aiProfile?.personality||"balanced";
+        const atWarWithSender=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
+        const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
+          .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
+        const accepted=input.relation==="war"||(
+          input.relation==="non_aggression"&&!atWarWithSender&&personality!=="military"
+        )||(
+          input.relation==="alliance"&&!atWarWithSender&&(personality!=="military"||sharedEnemy)
+        );
+        if(!accepted){
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_rejected',?,?)")
+            .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation,personality}),createdAt);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,409,{error:"Le gouvernement de "+target+" a refusé cette proposition diplomatique.",rejected:true,snapshot});
+        }
         db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
           .run(owner.country_code,target,target,owner.country_code);
         db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'active',?)")
           .run(id,owner.country_code,target,input.relation,createdAt);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.changed',?,?)")
-          .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation}),createdAt);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_accepted',?,?)")
+          .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation,personality}),createdAt);
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
-        return json(res,201,{ok:true,relation:input.relation,snapshot});
+        return json(res,201,{ok:true,relation:input.relation,acceptedByAI:true,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
