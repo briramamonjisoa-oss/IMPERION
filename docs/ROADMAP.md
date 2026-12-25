@@ -44,7 +44,8 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
-- [ ] Replace provisional terrain-cost approximation with verified elevation data; add real river barriers, ford/bridge rules, and terrain-aware tactical modifiers.
+- [x] Select global elevation and hydrography sources and document the preprocessing/runtime architecture (Copernicus DEM GLO-90 + HydroSHEDS; see docs/GEOGRAPHY_DATA.md).
+- [ ] Import and preprocess verified elevation tiles into a compact strategic terrain grid; add real river barriers, ford/bridge rules, and terrain-aware tactical modifiers.
 - [x] Add basic persistent combat rounds, garrisons, fortifications, and province capture (tactical RTS combat remains TODO).
 - [x] Add AI country economic development, housing expansion, and personality-based army recruitment.
 - [x] Let AI evaluate player diplomacy proposals using its personality and shared-enemy context.
