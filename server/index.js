@@ -360,7 +360,8 @@ function advanceWorld() {
   const dueShipments=db.prepare("SELECT * FROM shipments WHERE status='in_transit' AND arrives_at<=?").all(timestamp);
   for(const shipment of dueShipments){
     const destination=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(shipment.to_city_id,shipment.to_country);
-    if(destination){
+    const destinationPort=destination?db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(shipment.to_country,destination.territory_id):null;
+    if(destination&&(shipment.transport!=="ship"||destinationPort)){
       ensureEconomy(shipment.to_country,timestamp);
       db.prepare("UPDATE country_economy SET "+shipment.resource+"="+shipment.resource+"+? WHERE country_code=?").run(shipment.amount,shipment.to_country);
       db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+2) WHERE id=?").run(destination.id);
