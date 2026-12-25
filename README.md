@@ -1,34 +1,25 @@
 # IMPERION
 
-**IMPERION** is a real-time civilization strategy game inspired by classic empire-building games.
+**IMPERION** is a persistent online real-time strategy game about building a civilization, developing an economy, commanding armies, and competing for territory across a world based on real countries.
 
-The visual direction is a readable **2D strategy game with dimensional terrain relief**: a broad world map, raised mountains and terrain, settlements, resource gathering, construction, armies, and rival civilizations.
+## Core vision
+- Readable **2D strategy with dimensional terrain relief**.
+- Real country names, real geography, and real territories.
+- Players choose an available country; AI governs countries without a human player.
+- Multiplayer players share one persistent world.
+- The world continues evolving while players are offline. There is no pause button and no player-facing speed selector.
+- Direct real-time RTS combat: select units, move, attack, defend, and use terrain tactically.
+- Historical progression from Antiquity toward future technologies.
 
-## Project status
+## Persistent online world
+The server owns the official world state, validates player actions, advances the simulation, and synchronizes connected players. Persistent storage preserves countries, ownership, resources, buildings, units, research, diplomacy, wars, and events. On reconnect, players load the current state and receive relevant updates from their absence.
 
-Early development foundation. The game engine has not yet been selected, so engine-specific implementation is intentionally pending.
+## Development status
+An early browser prototype exists in `prototype/index.html`. It demonstrates a procedural map, terrain relief, a village, a selectable/movable villager, basic resources, and camera controls. It is **not yet** a persistent online multiplayer game: server simulation, database persistence, accounts, AI world simulation, and real-time synchronization remain to be implemented.
 
-## Core pillars
-
-- Build and develop a civilization.
-- Explore a world with varied terrain and elevation.
-- Gather resources and manage an economy.
-- Construct settlements and defensive structures.
-- Train units and command armies.
-- Compete with or cooperate against other civilizations.
-
-## Design direction
-
-- Strategic 2D presentation.
-- Visible terrain depth, especially on mountains, cliffs, and hills.
-- Clear visual hierarchy so units, buildings, resources, and terrain remain readable.
-- Expandable architecture for future campaigns, skirmishes, and multiplayer.
+The final engine and deployment stack have not yet been selected.
 
 ## Documentation
-
-- [Game design overview](docs/GAME_DESIGN.md)
+- [Game design](docs/GAME_DESIGN.md)
 - [Development roadmap](docs/ROADMAP.md)
-
-## Repository
-
-Private repository: https://github.com/briramamonjisoa-oss/IMPERION
+- [Online architecture](docs/ONLINE_ARCHITECTURE.md)
