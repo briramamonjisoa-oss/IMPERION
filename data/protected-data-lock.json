@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "policy": "These checked-in geographic/gameplay data files are user-approved and protected. Do not edit, replace, regenerate, reformat, or delete them without explicit user authorization.",
+  "files": {
+    "data/admin1-50m.geojson": "1a362ae0bfbe1f2768071e58a2905a5561039703",
+    "data/countries-110m.geojson": "accee31c943ed887945bd8de3b03ecc594d5d63e",
+    "data/populated-places-110m.geojson": "7e6a4ef960d752f810a1365b73d4283b8eb6f0b9",
+    "data/strategic-resources.json": "942b485591aef80089718d83c236604b765d19e5"
+  }
+}
