@@ -19,6 +19,13 @@ DerivedDataCache/
 Intermediate/
 Saved/
 
+# Node.js and local server data
+node_modules/
+server/*.sqlite
+server/*.sqlite-shm
+server/*.sqlite-wal
+.env
+
 # IDEs and operating systems
 .vscode/
 .idea/
