@@ -50,7 +50,11 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Let AI nations evaluate and settle incoming trade offers automatically.
 - [x] Add port and shipyard construction as territorial infrastructure.
 - [x] Add persistent ship cargo shipments with sea travel times and destination-port validation.
-- [ ] Add verified coastal placement, navigable sea lanes, ship fleets, naval escorts, piracy, and maritime combat.
+- [ ] Add verified coastal placement and navigable sea lanes.
+- [x] Add basic ship fleets (merchant ships and warships) built at a shipyard.
+- [x] Add optional warship escorts for maritime cargo shipments.
+- [x] Add a first piracy-risk resolution for maritime shipments, reduced by escorts.
+- [ ] Add tactical naval battles, fleet movement, naval AI, and deeper piracy systems.
 - [ ] Add terrain-aware road routing, bridges, and advanced land logistics.
 
 ## Phase 4 — Persistent world simulation
