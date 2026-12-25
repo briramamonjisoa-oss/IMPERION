@@ -106,6 +106,33 @@ db.exec(`
     last_action_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS diplomacy (
+    id TEXT PRIMARY KEY,
+    from_country TEXT NOT NULL,
+    to_country TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS trades (
+    id TEXT PRIMARY KEY,
+    from_country TEXT NOT NULL,
+    to_country TEXT NOT NULL,
+    offer_resource TEXT NOT NULL,
+    offer_amount INTEGER NOT NULL,
+    request_resource TEXT NOT NULL,
+    request_amount INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS territory_control (
+    territory_id TEXT PRIMARY KEY,
+    owner_country TEXT NOT NULL,
+    previous_owner TEXT,
+    updated_at INTEGER NOT NULL
+  );
 `);
 
 
@@ -307,7 +334,10 @@ function getSnapshot() {
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const relations=db.prepare("SELECT * FROM diplomacy WHERE status='active' ORDER BY created_at DESC").all();
+  const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
+  const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -322,6 +352,88 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
+  }
+  if (req.method === "POST" && url.pathname === "/api/diplomacy") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const target=String(input.targetCountry||"");
+        const allowed=["alliance","non_aggression","war"];
+        if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
+          return json(res,400,{error:"Demande diplomatique invalide"});
+        const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
+        if(!ai)return json(res,409,{error:"Les relations avec ce pays nécessitent son accord de joueur"});
+        const id=crypto.randomUUID(),createdAt=Date.now();
+        db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
+          .run(owner.country_code,target,target,owner.country_code);
+        db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'active',?)")
+          .run(id,owner.country_code,target,input.relation,createdAt);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.changed',?,?)")
+          .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation}),createdAt);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,relation:input.relation,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/trade") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const target=String(input.targetCountry||"");
+        const resources=["food","wood","stone","gold","iron","coal","oil"];
+        const offer=Number(input.offerAmount),request=Number(input.requestAmount);
+        if(!owner||!db.prepare("SELECT 1 FROM ai_countries WHERE country_code=?").get(target)||target===owner.country_code||
+          !resources.includes(input.offerResource)||!resources.includes(input.requestResource)||
+          !Number.isInteger(offer)||!Number.isInteger(request)||offer<1||request<1||offer>100000||request>100000)
+          return json(res,400,{error:"Offre commerciale invalide"});
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(economy[input.offerResource]<offer)return json(res,409,{error:"Stock insuffisant pour proposer cet échange"});
+        const id=crypto.randomUUID(),createdAt=Date.now();
+        db.prepare("UPDATE country_economy SET "+input.offerResource+"="+input.offerResource+"-? WHERE country_code=?").run(offer,owner.country_code);
+        db.prepare("INSERT INTO trades(id,from_country,to_country,offer_resource,offer_amount,request_resource,request_amount,status,created_at) VALUES(?,?,?,?,?,?,?,'pending',?)")
+          .run(id,owner.country_code,target,input.offerResource,offer,input.requestResource,request,createdAt);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('trade.offered',?,?)")
+          .run(JSON.stringify({id,from:owner.country_code,to:target}),createdAt);
+        return json(res,201,{ok:true,tradeId:id,snapshot:advanceWorld()});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/trade/resolve") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const trade=db.prepare("SELECT * FROM trades WHERE id=? AND status='pending'").get(input.tradeId);
+        if(!owner||!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(input.accept===true&&economy[trade.request_resource]<trade.request_amount)return json(res,409,{error:"Stock insuffisant pour accepter l'offre"});
+        const resolve=db.transaction(()=>{
+          if(input.accept===true){
+            db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"-? WHERE country_code=?").run(trade.request_amount,owner.country_code);
+            ensureEconomy(trade.from_country);
+            db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?").run(trade.offer_amount,owner.country_code);
+            db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"+? WHERE country_code=?").run(trade.request_amount,trade.from_country);
+          }else{
+            ensureEconomy(trade.from_country);
+            db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?").run(trade.offer_amount,trade.from_country);
+          }
+          db.prepare("UPDATE trades SET status=?,resolved_at=? WHERE id=?").run(input.accept===true?"accepted":"rejected",Date.now(),trade.id);
+        });
+        resolve();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
   }
   if (req.method === "POST" && url.pathname === "/api/attack") {
     let body = "";
