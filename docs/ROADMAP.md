@@ -47,6 +47,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Animate visible world units with type-specific silhouettes, walking cycles, group-size indicators, movement halos, and battle markers.
 - [x] Add tactical formation overlays for nearby armies: infantry front, cavalry flanks, archers rear, and siege support, without falsifying authoritative unit coordinates.
 - [x] Add coordinated formation orders from a clicked world-map destination, with line, defensive, and wedge layouts issued through the authoritative unit-movement endpoint.
+- [x] Add server-authoritative combat morale, archer/siege engagement ranges, cavalry movement-charge bonus, morale-aware combat power, and automatic retreat orders to the nearest controlled province at critical morale.
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
