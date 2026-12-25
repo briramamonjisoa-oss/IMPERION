@@ -528,7 +528,7 @@ function advanceAI(timestamp) {
         }
         const movingOrder=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
         if(movingOrder){
-          if(enemyGroups.length){
+          if(movingOrder.order_type!=="retreat"&&enemyGroups.length){
             const pursuit=enemyGroups.map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
               .sort((a,b)=>a.distance-b.distance)[0];
             if(pursuit&&Math.hypot(pursuit.enemy.x-movingOrder.target_x,pursuit.enemy.y-movingOrder.target_y)>1.5){
@@ -561,7 +561,7 @@ function advanceAI(timestamp) {
             .sort((a,b)=>a.distance-b.distance)[0];
           if(safeTerritory&&safeTerritory.distance>1.5){
             const retreatId=crypto.randomUUID();
-            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
+            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'retreat',?,?,?,?)")
               .run(retreatId,group.id,ai.country_code,safeTerritory.center.x,safeTerritory.center.y,timestamp,timestamp);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.tactical_retreat',?,?)")
               .run(JSON.stringify({countryCode:ai.country_code,groupId:group.id,enemyCountry:target.enemy.country_code,retreatTerritory:safeTerritory.id,ownStrength,enemyStrength}),timestamp);
