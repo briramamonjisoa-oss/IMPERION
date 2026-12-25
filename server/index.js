@@ -403,13 +403,21 @@ function advanceAI(timestamp) {
     const infantry=units.filter(unit=>unit.unit_type==="infantry").reduce((n,unit)=>n+unit.quantity,0);
     const timestampNow=timestamp;
     if(activeBuild===0){
-      const buildingType=economy.food<180?"farm":economy.wood<100?"lumber_mill":economy.gold<100?"market":null;
+      const aiCity=db.prepare("SELECT * FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(ai.country_code);
+      const aiProvince=provinces.find(item=>item.countryCode===ai.country_code);
+      const hasPort=aiCity&&db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(ai.country_code,aiCity.territory_id);
+      const hasShipyard=aiCity&&db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='shipyard' AND durability>0").get(ai.country_code,aiCity.territory_id);
+      let buildingType=economy.food<180?"farm":economy.wood<100?"lumber_mill":economy.gold<100?"market":null;
+      let buildTerritory=null;
+      if(!aiCity&&aiProvince){buildingType="town_center";buildTerritory=aiProvince.id;}
+      else if(aiCity&&!hasPort){buildingType="port";buildTerritory=aiCity.territory_id;}
+      else if(aiCity&&hasPort&&!hasShipyard){buildingType="shipyard";buildTerritory=aiCity.territory_id;}
       if(buildingType){
         const spec=BUILDINGS[buildingType];
         if(Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
           const id=crypto.randomUUID();
-          db.prepare("INSERT INTO construction(id,country_code,building_type,started_at,completes_at) VALUES(?,?,?,?,?)")
-            .run(id,ai.country_code,buildingType,timestampNow,timestampNow+spec.duration*1000);
+          db.prepare("INSERT INTO construction(id,country_code,building_type,territory_id,started_at,completes_at) VALUES(?,?,?,?,?,?)")
+            .run(id,ai.country_code,buildingType,buildTerritory,timestampNow,timestampNow+spec.duration*1000);
           for(const [resource,cost] of Object.entries(spec.cost))
             db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,ai.country_code);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.construction',?,?)")
@@ -429,7 +437,17 @@ function advanceAI(timestamp) {
           .run(JSON.stringify({countryCode:ai.country_code,unitType:"infantry",quantity:count}),timestampNow);
       }
     }
-    db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
+    const navalCity=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='shipyard' AND b.durability>0 WHERE c.country_code=? LIMIT 1").get(ai.country_code);
+    if(navalCity){
+      const fleetCount=db.prepare("SELECT COUNT(*) AS n FROM naval_fleets WHERE country_code=? AND ship_type='warship'").get(ai.country_code).n;
+      if(fleetCount<2&&economy.wood>=180&&economy.iron>=60&&economy.gold>=50){
+        const id=crypto.randomUUID();
+        db.prepare("INSERT INTO naval_fleets(id,country_code,city_id,ship_type,quantity,health,created_at) VALUES(?,?,?,'warship',1,100,?)").run(id,ai.country_code,navalCity.id,timestampNow);
+        db.prepare("UPDATE country_economy SET wood=wood-180,iron=iron-60,gold=gold-50 WHERE country_code=?").run(ai.country_code);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_fleet_built',?,?)").run(JSON.stringify({countryCode:ai.country_code,cityId:navalCity.id,fleetId:id}),timestampNow);
+      }
+    }
+        db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
   }
 }
 function advanceWorld() {
