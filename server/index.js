@@ -72,7 +72,14 @@ db.exec(`
     group_id TEXT PRIMARY KEY,
     battle_id TEXT NOT NULL,
     country_code TEXT NOT NULL,
-    order_type TEXT NOT NULL CHECK(order_type IN ('attack','defend','hold','charge','volley','brace','bombard')),
+    order_type TEXT NOT NULL CHECK(order_type IN ('attack','defend','hold')),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS battle_special_orders (
+    group_id TEXT PRIMARY KEY,
+    battle_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    ability TEXT NOT NULL CHECK(ability IN ('charge','volley','brace','bombard')),
     updated_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS country_economy (
@@ -1026,9 +1033,12 @@ function advanceWorld() {
     const defenderTypeBonus=defender?.unit_type==='archer'?1.08:1;
     const attackerTactic=db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(attacker.id,battle.id)?.order_type||"attack";
     const defenderTactic=defender?db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.order_type||"defend":"defend";
-    const tacticFactors={attack:1.12,defend:.9,hold:.96,charge:1.5,volley:1.4,brace:.82,bombard:1.65};
-    const attackerTacticFactor=tacticFactors[attackerTactic]||1;
-    const defenderTacticFactor=defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:defenderTactic==="brace"?.88:1;
+    const attackerSpecial=db.prepare("SELECT ability FROM battle_special_orders WHERE group_id=? AND battle_id=?").get(attacker.id,battle.id)?.ability;
+    const defenderSpecial=defender?db.prepare("SELECT ability FROM battle_special_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.ability:null;
+    const tacticFactors={attack:1.12,defend:.9,hold:.96};
+    const specialAttackFactors={charge:1.5,volley:1.4,bombard:1.65};
+    const attackerTacticFactor=(tacticFactors[attackerTactic]||1)*(specialAttackFactors[attackerSpecial]||1);
+    const defenderTacticFactor=(defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1)*(defenderSpecial==="brace"?.88:1);
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor;
     const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor:0;
     const fortifications=battle.territory_id?db.prepare("SELECT * FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(battle.territory_id,battle.defender_country):[];
@@ -1624,13 +1634,21 @@ const server = http.createServer((req, res) => {
             db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'retreat',?,?,?,?,?,0)")
               .run(crypto.randomUUID(),group.id,owner.country_code,safe.center.x,safe.center.y,timestamp,timestamp,JSON.stringify(route));
             db.prepare("DELETE FROM battle_group_orders WHERE group_id=?").run(group.id);
+            db.prepare("DELETE FROM battle_special_orders WHERE group_id=?").run(group.id);
             db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=? AND status='active'").run(timestamp,battle.id);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.player_retreat',?,?)")
               .run(JSON.stringify({battleId:battle.id,groupId:group.id,countryCode:owner.country_code,territoryId:safe.id}),timestamp);
           })();
         }else{
-          db.prepare("INSERT INTO battle_group_orders(group_id,battle_id,country_code,order_type,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,order_type=excluded.order_type,updated_at=excluded.updated_at")
-            .run(group.id,battle.id,owner.country_code,action,timestamp);
+          const special=["charge","volley","brace","bombard"].includes(action);
+          if(special){
+            db.prepare("INSERT INTO battle_special_orders(group_id,battle_id,country_code,ability,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,ability=excluded.ability,updated_at=excluded.updated_at")
+              .run(group.id,battle.id,owner.country_code,action,timestamp);
+          }else{
+            db.prepare("INSERT INTO battle_group_orders(group_id,battle_id,country_code,order_type,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,order_type=excluded.order_type,updated_at=excluded.updated_at")
+              .run(group.id,battle.id,owner.country_code,action,timestamp);
+            db.prepare("DELETE FROM battle_special_orders WHERE group_id=?").run(group.id);
+          }
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.player_order',?,?)")
             .run(JSON.stringify({battleId:battle.id,groupId:group.id,countryCode:owner.country_code,order:action}),timestamp);
         }
