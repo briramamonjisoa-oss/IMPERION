@@ -6,9 +6,7 @@ const Database = require("better-sqlite3");
 const { WebSocketServer, WebSocket } = require("ws");
 const { createLandRouter } = require("./land-routing");
 const { createElevationSampler } = require("./elevation-grid");
-const { createApproximateReliefSampler } = require("./approximate-relief");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
-const { createApproximatePassSampler } = require("./approximate-passes");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -309,12 +307,10 @@ if (elevationGridPath) {
   }
 }
 if (!elevationSampler) {
-  elevationSampler = createApproximateReliefSampler();
-  console.log("Using approximate strategic mountain relief; not measured elevation data.");
+  console.log("No verified elevation grid configured; using baseline routing costs without invented mountain elevations.");
 }
 const riverSampler = createApproximateRiverSampler();
-const passSampler = createApproximatePassSampler();
-const landRouter = createLandRouter(geography.features, { elevationSampler, riverSampler, passSampler });
+const landRouter = createLandRouter(geography.features, { elevationSampler, riverSampler });
 const countries = geography.features
   .map(feature => ({
     code: feature.properties["ISO3166-1-Alpha-2"],
