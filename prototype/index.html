@@ -27,6 +27,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <input id="accountEmail" type="email" autocomplete="email" placeholder="Adresse e-mail" style="width:100%;margin:4px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:8px">
 <input id="accountPassword" type="password" autocomplete="new-password" placeholder="Mot de passe (10 caractères minimum)" style="width:100%;margin:4px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:8px">
 <div style="display:flex;gap:6px"><button id="accountRegister" type="button" style="flex:1">Créer un compte</button><button id="accountLogin" type="button" style="flex:1">Connexion</button></div>
+<button id="accountLogout" type="button" style="width:100%;margin-top:5px">Déconnexion</button>
 <div class="statusline" id="accountStatus">Créez un compte pour retrouver votre progression sur un autre appareil.</div>
 </div>
 <div class="online"><h2>DIPLOMATIE INTERNATIONALE</h2>
@@ -228,6 +229,12 @@ resize();requestAnimationFrame(loop);
    accountMessage('Connecté avec le compte '+result.email+'. Progression synchronisée.');
    await loadCountries();await refresh();
   }catch(error){accountMessage(error.message)}
+ });
+ $('accountLogout').addEventListener('click',async()=>{
+  try{if(sessionToken)await fetch('/api/auth/logout',{method:'POST',headers:{authorization:'Bearer '+sessionToken}})}catch{}
+  localStorage.removeItem('imperion_session_token');
+  localStorage.removeItem('imperion_guest_player');
+  location.reload();
  });
  let selectedCountry=null;
  function status(s){$('networkStatus').textContent=s}
