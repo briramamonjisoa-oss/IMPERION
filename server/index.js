@@ -499,12 +499,18 @@ function advanceAI(timestamp) {
     const pendingConstruction=db.prepare("SELECT COUNT(*) AS n FROM construction WHERE country_code=? AND completed=0").get(ai.country_code).n;
     if(pendingConstruction===0){
       const aiCities=db.prepare("SELECT * FROM cities WHERE country_code=? ORDER BY founded_at").all(ai.country_code);
-      let roadPair=null;
-      for(let i=0;i<aiCities.length&&!roadPair;i++){
-        for(let j=i+1;j<aiCities.length&&!roadPair;j++){
+      let roadPair=null,roadPairScore=-Infinity;
+      for(let i=0;i<aiCities.length;i++){
+        for(let j=i+1;j<aiCities.length;j++){
           const a=aiCities[i],b=aiCities[j];
           const exists=db.prepare("SELECT 1 FROM roads WHERE (from_city_id=? AND to_city_id=?) OR (from_city_id=? AND to_city_id=?)").get(a.id,b.id,b.id,a.id);
-          if(!exists)roadPair={a,b};
+          if(exists)continue;
+          const pointA=provinceCenter(a.territory_id),pointB=provinceCenter(b.territory_id);
+          if(!pointA||!pointB)continue;
+          const distance=Math.max(1,Math.hypot((pointA.x-pointB.x)*Math.cos((pointA.y+pointB.y)*Math.PI/360),pointA.y-pointB.y)*111);
+          const traffic=Math.min(a.population,b.population);
+          const score=traffic/distance;
+          if(score>roadPairScore){roadPairScore=score;roadPair={a,b};}
         }
       }
       if(roadPair){
