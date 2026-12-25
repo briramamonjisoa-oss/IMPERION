@@ -120,6 +120,27 @@ db.exec(`
     health INTEGER NOT NULL DEFAULT 100,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS naval_orders (
+    id TEXT PRIMARY KEY,
+    fleet_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    target_city_id TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    arrives_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'sailing'
+  );
+  CREATE TABLE IF NOT EXISTS naval_battles (
+    id TEXT PRIMARY KEY,
+    attacker_fleet_id TEXT NOT NULL,
+    defender_fleet_id TEXT NOT NULL,
+    attacker_country TEXT NOT NULL,
+    defender_country TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    status TEXT NOT NULL DEFAULT 'active',
+    attacker_losses INTEGER NOT NULL DEFAULT 0,
+    defender_losses INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
@@ -371,6 +392,42 @@ function advanceWorld() {
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
+  const dueFleetOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' AND arrives_at<=?").all(timestamp);
+  for(const order of dueFleetOrders){
+    const target=db.prepare("SELECT id,country_code FROM cities WHERE id=?").get(order.target_city_id);
+    const fleet=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=?").get(order.fleet_id,order.country_code);
+    if(target&&fleet){
+      db.prepare("UPDATE naval_fleets SET city_id=? WHERE id=?").run(target.id,fleet.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.fleet_arrived',?,?)")
+        .run(JSON.stringify({fleetId:fleet.id,countryCode:fleet.country_code,cityId:target.id}),timestamp);
+    }
+    db.prepare("UPDATE naval_orders SET status=?,arrives_at=? WHERE id=?").run(target&&fleet?"arrived":"cancelled",timestamp,order.id);
+  }
+  const activeNavalBattles=db.prepare("SELECT * FROM naval_battles WHERE status='active'").all();
+  for(const battle of activeNavalBattles){
+    const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(battle.attacker_fleet_id);
+    const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(battle.defender_fleet_id);
+    if(!attacker||!defender||attacker.quantity<=0||defender.quantity<=0||attacker.health<=0||defender.health<=0){
+      db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+      continue;
+    }
+    const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='naval.battle_round' AND json_extract(payload,'$.battleId')=?").get(battle.id)?.t||battle.started_at;
+    if(timestamp-lastRound<15000)continue;
+    const attackerPower=attacker.quantity*(attacker.ship_type==='warship'?8:2)*(attacker.health/100);
+    const defenderPower=defender.quantity*(defender.ship_type==='warship'?8:2)*(defender.health/100);
+    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(defenderPower/Math.max(1,attackerPower)*Math.random()*2)));
+    const defenderLoss=Math.min(defender.quantity,Math.max(0,Math.floor(attackerPower/Math.max(1,defenderPower)*Math.random()*2)));
+    db.transaction(()=>{
+      db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(attackerLoss,attackerLoss*8,battle.attacker_fleet_id);
+      db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(defenderLoss,defenderLoss*8,battle.defender_fleet_id);
+      db.prepare("DELETE FROM naval_fleets WHERE quantity<=0 OR health<=0").run();
+      db.prepare("UPDATE naval_battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
+      const a=db.prepare("SELECT id FROM naval_fleets WHERE id=?").get(battle.attacker_fleet_id);
+      const d=db.prepare("SELECT id FROM naval_fleets WHERE id=?").get(battle.defender_fleet_id);
+      if(!a||!d)db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+    })();
+  }
   const dueShipments=db.prepare("SELECT * FROM shipments WHERE status='in_transit' AND arrives_at<=?").all(timestamp);
   for(const shipment of dueShipments){
     const destination=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(shipment.to_city_id,shipment.to_country);
@@ -619,7 +676,9 @@ function getSnapshot() {
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
+  const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, navalOrders, navalBattles, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -752,6 +811,60 @@ const server = http.createServer((req, res) => {
 
 
 
+  if(req.method==="POST"&&url.pathname==="/api/naval/move"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const fleet=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=?").get(input.fleetId,owner?.country_code);
+        const target=db.prepare("SELECT * FROM cities WHERE id=?").get(input.targetCityId);
+        if(!owner||!fleet||!target)return json(res,403,{error:"Flotte ou port de destination invalide"});
+        const busy=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(fleet.id);
+        if(busy)return json(res,409,{error:"Cette flotte est déjà en déplacement"});
+        const origin=db.prepare("SELECT * FROM cities WHERE id=?").get(fleet.city_id);
+        const originPort=origin&&db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(fleet.country_code,origin.territory_id);
+        const targetPort=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(target.country_code,target.territory_id);
+        if(!originPort||!targetPort)return json(res,409,{error:"Un port opérationnel est requis au départ et à destination"});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,target.country_code,target.country_code,owner.country_code);
+        if(target.country_code!==owner.country_code&&(!relation||!["alliance","non_aggression","war"].includes(relation.relation)))return json(res,409,{error:"Aucun accès maritime diplomatique avec ce pays"});
+        const a=provinceCenter(origin.territory_id),b=provinceCenter(target.territory_id);
+        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        const now=Date.now(),duration=Math.max(60,Math.ceil(distance*(fleet.ship_type==="warship"?5:7)));
+        const id=crypto.randomUUID();
+        db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,target_city_id,started_at,arrives_at) VALUES(?,?,?,?,?,?)").run(id,fleet.id,owner.country_code,target.id,now,now+duration*1000);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.fleet_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,targetCityId:target.id,duration}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,orderId:id,duration,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/naval/attack"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship'").get(input.attackerFleetId,owner?.country_code);
+        const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(input.defenderFleetId);
+        if(!owner||!attacker||!defender||defender.country_code===owner.country_code||defender.ship_type!=="warship")return json(res,400,{error:"Cibles navales invalides : seuls les navires de guerre peuvent engager un combat"});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
+        if(relation?.relation!=="war")return json(res,409,{error:"Déclarez la guerre avant d'engager une bataille navale"});
+        const a=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(attacker.id);
+        const d=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(defender.id);
+        if(a||d||attacker.city_id!==defender.city_id)return json(res,409,{error:"Les flottes doivent se trouver dans le même port pour engager le combat dans cette première version"});
+        const existing=db.prepare("SELECT id FROM naval_battles WHERE status='active' AND ((attacker_fleet_id=? AND defender_fleet_id=?) OR (attacker_fleet_id=? AND defender_fleet_id=?))").get(attacker.id,defender.id,defender.id,attacker.id);
+        if(existing)return json(res,409,{error:"Une bataille navale est déjà engagée"});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.prepare("INSERT INTO naval_battles(id,attacker_fleet_id,defender_fleet_id,attacker_country,defender_country,started_at) VALUES(?,?,?,?,?,?)").run(id,attacker.id,defender.id,owner.country_code,defender.country_code,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_started',?,?)").run(JSON.stringify({battleId:id,attackerFleetId:attacker.id,defenderFleetId:defender.id}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,battleId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/naval/build"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
