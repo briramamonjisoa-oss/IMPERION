@@ -121,7 +121,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -358,9 +358,11 @@ function drawWorldMap(){
   const battle=selectedBattle,attacker=worldUnits.find(g=>g.id===battle.attacker_group_id),defender=worldUnits.find(g=>g.id===battle.defender_group_id);
   const bw=Math.min(320+((battleZoom-1)*110),W-28),bh=Math.min(190+((battleZoom-1)*100),H-28),bx=W-bw-18,by=H-bh-18,phase=tick;
   ctx.save();ctx.fillStyle='#101820ed';ctx.strokeStyle='#d2b16d';ctx.lineWidth=1.5;ctx.beginPath();ctx.roundRect(bx,by,bw,bh,10);ctx.fill();ctx.stroke();
-  ctx.fillStyle='#f3dfb5';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('CHAMP DE BATAILLE · TEMPS RÉEL',bx+12,by+18);
+  const cityEntry=worldBattleCityEntries.find(item=>item.battle_id===battle.id);
+  ctx.fillStyle='#f3dfb5';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText(cityEntry?.status==='inside_city'?'COMBAT DANS LA VILLE':cityEntry?.status==='crossing'?'FRANCHISSEMENT DES DÉFENSES':'CHAMP DE BATAILLE · TEMPS RÉEL',bx+12,by+18);
   ctx.fillStyle='#bdc9c1';ctx.font='9px Inter,system-ui,sans-serif';ctx.fillText((battle.attacker_country||'ATTAQUANT')+'  VS  '+(battle.defender_country||'DÉFENSEUR'),bx+12,by+32);
-  const groundY=by+bh-27;ctx.fillStyle='#435d42';ctx.fillRect(bx+8,by+42,bw-16,bh-78);
+  const groundY=by+bh-27;ctx.fillStyle=cityEntry?'#55504a':'#435d42';ctx.fillRect(bx+8,by+42,bw-16,bh-78);
+  if(cityEntry){ctx.fillStyle='#766b5b';ctx.fillRect(bx+14,by+52,bw-28,15);ctx.fillStyle='#b8a98d';for(let k=0;k<5;k++)ctx.fillRect(bx+22+k*24,by+54,13,11);ctx.fillStyle='#35312d';ctx.fillRect(bx+bw/2-13,by+48,26,20);ctx.fillStyle='#d9b879';ctx.font='8px Inter,system-ui,sans-serif';ctx.fillText('PROGRESSION '+Math.round(cityEntry.progress)+'%',bx+14,by+81);}
   ctx.fillStyle='#65764a';ctx.beginPath();ctx.moveTo(bx+8,by+115);ctx.quadraticCurveTo(bx+bw/2,by+82,bx+bw-8,by+115);ctx.lineTo(bx+bw-8,groundY);ctx.lineTo(bx+8,groundY);ctx.fill();
   ctx.strokeStyle='#8c9a69';ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(bx+14,groundY-13);ctx.lineTo(bx+bw-14,groundY-13);ctx.stroke();ctx.globalAlpha=1;
   const drawSoldier=(x,y,color,side,index,type)=>{
@@ -595,6 +597,7 @@ resize();requestAnimationFrame(loop);
  worldSnapshotOrders=snapshot.orders||[];
  worldBattles=snapshot.battles||[];
   worldBattleSpecialOrders=snapshot.battleSpecialOrders||[];
+  worldBattleCityEntries=snapshot.battleCityEntries||[];
   const activeBattleList=worldBattles.filter(b=>b.status==='active');
   const battleSelect=$('battleSelect'),previousBattle=battleSelect.value;
   battleSelect.innerHTML='<option value="">Choisir un combat</option>'+activeBattleList.map(b=>'<option value="'+b.id+'">'+b.attacker_country+' contre '+b.defender_country+'</option>').join('');
