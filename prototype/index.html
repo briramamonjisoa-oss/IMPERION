@@ -45,7 +45,8 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <input id="seaAmount" type="number" min="1" max="100000" value="100" style="width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px">
 <button id="dispatchShip" disabled>Expédier par navire</button>
 <div class="statusline" id="seaStatus">Port et chantier naval requis au départ, port requis à l'arrivée.</div>
-<select id="seaEscort"><option value="">Sans escorte militaire</option></select>
+<select id="seaEscort"><option value="">Choisir une escorte manuelle</option></select>
+<label style="display:flex;align-items:center;gap:8px;margin:6px 0;color:#d8e0e7"><input id="seaAutoEscort" type="checkbox" checked> Escorte automatique depuis le port de départ</label>
 <div class="statusline" id="fleetStatus">Aucune flotte militaire construite.</div>
 <select id="fleetCity"><option value="">Ville avec chantier naval</option></select>
 <select id="fleetType"><option value="merchant_ship">Navire marchand</option><option value="warship">Navire de guerre</option></select>
@@ -336,7 +337,7 @@ resize();requestAnimationFrame(loop);
  $('navalAttack').addEventListener('click',async()=>{try{const result=await api('/api/naval/attack',{method:'POST',body:JSON.stringify({playerId,attackerFleetId:$('attackFleet').value,defenderFleetId:$('enemyFleet').value})});renderWorld(result.snapshot);status('Bataille navale engagée. Les rounds sont résolus par le serveur.')}catch(e){status(e.message)}});
  ['seaFrom','seaTo','seaAmount','seaEscort'].forEach(id=>$(id).addEventListener('change',refreshShipButton));
  $('dispatchShip').addEventListener('click',async()=>{
-  try{const result=await api('/api/dispatch-sea',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('seaFrom').value,toCityId:$('seaTo').value,resource:$('seaResource').value,amount:Number($('seaAmount').value),escortFleetId:$('seaEscort').value||null,escortQuantity:1})});renderWorld(result.snapshot);status('Navire marchand expédié. Livraison prévue à son arrivée.')}
+  try{const result=await api('/api/dispatch-sea',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('seaFrom').value,toCityId:$('seaTo').value,resource:$('seaResource').value,amount:Number($('seaAmount').value),escortFleetId:$('seaEscort').value||null,autoEscort:$('seaAutoEscort').checked,escortQuantity:1})});renderWorld(result.snapshot);status(result.escortFleetId?'Navire marchand expédié avec escorte militaire.':'Navire marchand expédié. Livraison prévue à son arrivée.')}
   catch(e){status(e.message)}
  });
  const refreshRoadButton=()=>{$('buildRoad').disabled=!selectedCountry||!$('roadFrom').value||!$('roadTo').value||$('roadFrom').value===$('roadTo').value};
