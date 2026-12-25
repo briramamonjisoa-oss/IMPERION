@@ -14,7 +14,8 @@
 button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;padding:7px 11px;font-weight:650;cursor:pointer}button:hover,button.active{border-color:var(--gold);color:var(--gold);background:#30352f}
 .side{left:12px;bottom:12px;width:min(290px,calc(100vw - 24px));padding:13px;font-size:13px;line-height:1.5}
 .side h2{margin:0 0 7px;font-size:14px;color:var(--gold);letter-spacing:.08em}.muted{color:#aab5bc}.selection{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
-.online{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}.online select{width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px}.online button{width:100%;margin-top:5px}.statusline{font-size:11px;color:#aab5bc;margin-top:5px}.hint{right:12px;bottom:12px;padding:10px 13px;font-size:12px;color:#c5cdd2;max-width:320px}
+.online{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}.online select{width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px}.online button{width:100%;margin-top:5px}.event-feed{max-height:112px;overflow:auto;line-height:1.45;white-space:normal;color:#d9c99f;font-size:11px}
+.statusline{font-size:11px;color:#aab5bc;margin-top:5px}.hint{right:12px;bottom:12px;padding:10px 13px;font-size:12px;color:#c5cdd2;max-width:320px}
 @media(max-width:650px){.top{align-items:flex-start}.resources{gap:9px;font-size:12px}.hint{display:none}.side{font-size:12px}}
 </style>
 </head>
@@ -22,7 +23,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <canvas id="game" aria-label="Carte stratégique IMPERION"></canvas>
 <header class="hud top"><div class="brand">IMPERION</div><div class="resources"><span>🍎 Nourriture <b id="food">250</b></span><span>🪵 Bois <b id="wood">180</b></span><span>🪨 Pierre <b id="stone">120</b></span><span>🪙 Or <b id="gold">90</b></span></div><div class="controls"><div class="controls"><span class="muted">MONDE EN LIGNE · TEMPS CONTINU</span><button id="worldMapToggle" type="button">Voir la carte du monde</button></div></div></header>
 <aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Explorez le monde et déplacez le villageois.</div>
-<div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div></div>
+<div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div><div class="statusline" id="worldEventFeed" aria-live="polite">Aucun événement récent.</div></div>
 <div class="online"><h2>COMPTE JOUEUR</h2>
 <input id="accountEmail" type="email" autocomplete="email" placeholder="Adresse e-mail" style="width:100%;margin:4px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:8px">
 <input id="accountPassword" type="password" autocomplete="new-password" placeholder="Mot de passe (10 caractères minimum)" style="width:100%;margin:4px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:8px">
@@ -493,8 +494,40 @@ resize();requestAnimationFrame(loop);
    await loadCountries();await refresh();
    const protocol=location.protocol==='https:'?'wss:':'ws:';
    const ws=new WebSocket(protocol+'//'+location.host+'/ws');
-   ws.onopen=()=>status('Connecté au serveur · monde partagé');
-   ws.onmessage=e=>{try{const msg=JSON.parse(e.data);if(msg.snapshot)renderWorld(msg.snapshot)}catch{}};
+   const eventCursorKey='imperion_world_event_cursor';
+   let eventCursor=Math.max(0,Number(localStorage.getItem(eventCursorKey))||0);
+   let recentWorldEvents=[];
+   const eventLabel=event=>{
+    const p=event.payload||{};
+    const labels={
+     'country.claimed':()=>p.countryCode+' a rejoint le monde',
+     'territory.captured':()=>p.to+' a conquis une province de '+p.from,
+     'city.founded':()=> 'Nouvelle ville fondée : '+(p.name||p.territoryId),
+     'battle.started':()=> 'Une bataille vient de commencer',
+     'battle.round':()=> 'Une bataille est en cours',
+     'battle.resolved':()=> 'Une bataille est terminée',
+     'diplomacy.proposed':()=> 'Proposition diplomatique : '+p.from+' → '+p.to,
+     'diplomacy.accepted':()=> 'Accord diplomatique conclu entre '+p.from+' et '+p.to,
+     'trade.offered':()=> 'Nouvelle offre commerciale : '+p.from+' → '+p.to,
+     'shipment.delivered':()=> 'Une livraison commerciale est arrivée'
+    };
+    return (labels[event.type]?.()||event.type.replaceAll('.',' · '))+' · '+new Date(event.created_at).toLocaleTimeString();
+   };
+   async function catchUpWorldEvents(){
+    let pages=0;
+    while(pages<5){
+     const response=await fetch('/api/events?afterId='+eventCursor+'&limit=100');
+     if(!response.ok)throw new Error('Historique indisponible');
+     const page=await response.json();
+     for(const event of page.events||[])recentWorldEvents.push(eventLabel(event));
+     if(page.nextAfterId>eventCursor){eventCursor=page.nextAfterId;localStorage.setItem(eventCursorKey,String(eventCursor))}
+     pages++;
+     if(!page.hasMore||!(page.events||[]).length)break;
+    }
+    $('worldEventFeed').textContent=recentWorldEvents.slice(-6).reverse().join('  •  ')||'Aucun événement récent.';
+   }
+   ws.onopen=()=>{status('Connecté au serveur · monde partagé');catchUpWorldEvents().catch(()=>{})};
+   ws.onmessage=e=>{try{const msg=JSON.parse(e.data);if(msg.snapshot)renderWorld(msg.snapshot);if(msg.type==='world:update')catchUpWorldEvents().catch(()=>{})}catch{}};
    ws.onclose=()=>{status('Connexion interrompue · reconnexion…');setTimeout(connect,2500)};
    ws.onerror=()=>ws.close();
   }catch(e){status('Serveur indisponible : lance npm install puis npm start.');$('countrySelect').innerHTML='<option>Serveur non connecté</option>'}
