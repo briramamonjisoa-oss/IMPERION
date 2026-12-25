@@ -915,10 +915,6 @@ const server = http.createServer((req, res) => {
         const input = JSON.parse(body || "{}");
         const playerId = typeof input.playerId === "string" ? input.playerId : "";
         if (!/^guest-[a-f0-9-]{36}$/i.test(playerId)) return json(res, 400, { error: "Identifiant de session invalide" });
-        const existing = db.prepare("SELECT player_id FROM players WHERE player_id=?").get(playerId);
-        if (!existing && db.prepare("SELECT 1 FROM auth_sessions WHERE player_id=? AND expires_at>? AND revoked_at IS NULL").get(playerId, Date.now())) {
-          return json(res, 409, { error: "Session déjà initialisée sur un autre appareil" });
-        }
         const token = crypto.randomBytes(32).toString("base64url");
         const now = Date.now();
         db.prepare("INSERT INTO auth_sessions(token_hash,player_id,created_at,expires_at) VALUES(?,?,?,?)")
