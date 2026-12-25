@@ -97,7 +97,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <div class="online"><h2>ARMÉE ET RECRUTEMENT</h2>
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
 <select id="unitQuantity"><option value="1">1 unité</option><option value="3">3 unités</option><option value="5">5 unités</option><option value="10">10 unités</option></select>
-<button id="recruitButton" disabled>Recruter</button><div class="statusline" id="armyStatus">Aucune armée disponible.</div>
+<button id="recruitButton" disabled>Recruter</button><div class="statusline" id="armyStatus">Aucune armée disponible.</div><div class="statusline" id="battleStatus">Aucun combat en cours.</div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
 <div class="statusline" id="formationStatus">Choisissez une formation, puis donnez un ordre sur la carte mondiale.</div>
@@ -262,6 +262,26 @@ function drawWorldMap(){
    const q=projectGeo(group.x,group.y),role=group.unit_type==='cavalry'?'FLANC':group.unit_type==='infantry'?'FRONT':group.unit_type==='archer'?'ARRIÈRE':group.unit_type==='siege'?'SIÈGE':'';
    if(!role)continue;ctx.save();ctx.font='bold 7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle='#f4e3bd';ctx.globalAlpha=.9;ctx.fillText(role,q.x,q.y+17);ctx.restore();
   }
+ }
+ for(const battle of worldBattles.filter(item=>item.status==='active')){
+  const attacker=worldUnits.find(g=>g.id===battle.attacker_group_id),defender=worldUnits.find(g=>g.id===battle.defender_group_id);
+  const a=attacker?projectGeo(attacker.x,attacker.y):projectGeo(battle.x,battle.y),b=defender?projectGeo(defender.x,defender.y):projectGeo(battle.x,battle.y);
+  const phase=(tick*2.8+(String(battle.id).charCodeAt(0)||0))%(Math.PI*2),mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  ctx.save();ctx.strokeStyle='#ff746b';ctx.globalAlpha=.72;ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#ff5148';ctx.beginPath();ctx.arc(mid.x,mid.y,5+Math.sin(phase)*1.5,0,Math.PI*2);ctx.fill();
+  if(attacker?.unit_type==='archer'||defender?.unit_type==='archer'){
+   const from=attacker?.unit_type==='archer'?a:b,to=attacker?.unit_type==='archer'?b:a,t=(tick*1.35+(String(battle.id).charCodeAt(1)||0))%1;
+   const px=from.x+(to.x-from.x)*t,py=from.y+(to.y-from.y)*t-9*Math.sin(Math.PI*t)-5;
+   ctx.strokeStyle='#f6d58a';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px-4,py+2);ctx.lineTo(px+4,py-2);ctx.stroke();
+   ctx.fillStyle='#fff0c1';ctx.beginPath();ctx.arc(px,py,1.8,0,Math.PI*2);ctx.fill();
+  }
+  if(attacker?.unit_type==='cavalry'||defender?.unit_type==='cavalry'){
+   const from=attacker?.unit_type==='cavalry'?a:b,to=attacker?.unit_type==='cavalry'?b:a,t=(tick*1.7)%1,px=from.x+(to.x-from.x)*t,py=from.y+(to.y-from.y)*t;
+   ctx.strokeStyle='#e7c17b';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(px-7,py+5);ctx.lineTo(px+5,py-3);ctx.stroke();
+   ctx.fillStyle='#f6d58a';ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();
+  }
+  for(let i=0;i<3;i++){const spark=phase+i*Math.PI*2/3;ctx.fillStyle='#ffe0a0';ctx.fillRect(mid.x+Math.cos(spark)*7-1,mid.y+Math.sin(spark)*7-1,2,2);}
+  ctx.fillStyle='#fff';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('COMBAT',mid.x,mid.y-12);ctx.restore();
  }
  const movingIds=new Set(worldSnapshotOrders.map(order=>order.group_id));
  for(const group of worldUnits.filter(g=>Number(g.quantity)>0)){
@@ -472,6 +492,8 @@ resize();requestAnimationFrame(loop);
   worldConstructionWorkers=snapshot.constructionWorkers||[];
  worldSnapshotOrders=snapshot.orders||[];
  worldBattles=snapshot.battles||[];
+  const activeBattleList=worldBattles.filter(b=>b.status==='active');
+  $('battleStatus').textContent=activeBattleList.length?'Combats en cours : '+activeBattleList.length+' · '+activeBattleList.map(b=>b.attacker_country+' contre '+b.defender_country).join(' | '):'Aucun combat en cours.';
   worldBuildings=snapshot.structures||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
