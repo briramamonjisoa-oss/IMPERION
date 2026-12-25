@@ -1,0 +1,90 @@
+{
+  "source": "IMPERION gameplay placement (not a verified geological inventory)",
+  "note": "These nodes are strategic gameplay deposits, not precise real-world geological claims.",
+  "resources": [
+    {
+      "id": "iron-north-america",
+      "name": "Fer",
+      "lon": -90,
+      "lat": 48,
+      "amount": 900
+    },
+    {
+      "id": "coal-europe",
+      "name": "Charbon",
+      "lon": 8,
+      "lat": 51,
+      "amount": 1100
+    },
+    {
+      "id": "oil-middle-east",
+      "name": "Pétrole",
+      "lon": 51,
+      "lat": 25,
+      "amount": 1400
+    },
+    {
+      "id": "gold-west-africa",
+      "name": "Or",
+      "lon": -4,
+      "lat": 10,
+      "amount": 500
+    },
+    {
+      "id": "uranium-central-asia",
+      "name": "Uranium",
+      "lon": 66,
+      "lat": 42,
+      "amount": 350
+    },
+    {
+      "id": "bauxite-australia",
+      "name": "Bauxite",
+      "lon": 134,
+      "lat": -23,
+      "amount": 800
+    },
+    {
+      "id": "copper-south-america",
+      "name": "Cuivre",
+      "lon": -70,
+      "lat": -25,
+      "amount": 1000
+    },
+    {
+      "id": "gas-siberia",
+      "name": "Gaz",
+      "lon": 88,
+      "lat": 62,
+      "amount": 1200
+    },
+    {
+      "id": "timber-amazon",
+      "name": "Bois",
+      "lon": -60,
+      "lat": -5,
+      "amount": 1600
+    },
+    {
+      "id": "stone-india",
+      "name": "Pierre",
+      "lon": 78,
+      "lat": 22,
+      "amount": 1300
+    },
+    {
+      "id": "rare-earth-east-asia",
+      "name": "Terres rares",
+      "lon": 109,
+      "lat": 39,
+      "amount": 450
+    },
+    {
+      "id": "fish-north-atlantic",
+      "name": "Pêcheries",
+      "lon": -25,
+      "lat": 55,
+      "amount": 1000
+    }
+  ]
+}
