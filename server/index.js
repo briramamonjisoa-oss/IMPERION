@@ -933,25 +933,36 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
+        if(typeof input.tradeId!=="string"||typeof input.accept!=="boolean")return json(res,400,{error:"Décision commerciale invalide"});
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        if(!owner)return json(res,403,{error:"Joueur introuvable"});
         const trade=db.prepare("SELECT * FROM trades WHERE id=? AND status='pending'").get(input.tradeId);
-        if(!owner||!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
+        if(!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
+        const resources=["food","wood","stone","gold","iron","coal","oil"];
+        if(!resources.includes(trade.offer_resource)||!resources.includes(trade.request_resource)||
+          !Number.isInteger(trade.offer_amount)||!Number.isInteger(trade.request_amount)||
+          trade.offer_amount<1||trade.request_amount<1)return json(res,409,{error:"Données de l'offre invalides"});
         ensureEconomy(owner.country_code);
-        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
-        if(input.accept===true&&economy[trade.request_resource]<trade.request_amount)return json(res,409,{error:"Stock insuffisant pour accepter l'offre"});
+        ensureEconomy(trade.from_country);
         const resolve=db.transaction(()=>{
+          const pending=db.prepare("SELECT id FROM trades WHERE id=? AND status='pending'").get(trade.id);
+          if(!pending)return {error:"Cette offre a déjà été traitée"};
           if(input.accept===true){
-            db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"-? WHERE country_code=?").run(trade.request_amount,owner.country_code);
-            ensureEconomy(trade.from_country);
+            const debit=db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"-? WHERE country_code=? AND "+trade.request_resource+">=?")
+              .run(trade.request_amount,owner.country_code,trade.request_amount);
+            if(debit.changes!==1)return {error:"Stock insuffisant pour accepter l'offre"};
             db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?").run(trade.offer_amount,owner.country_code);
             db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"+? WHERE country_code=?").run(trade.request_amount,trade.from_country);
           }else{
-            ensureEconomy(trade.from_country);
             db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?").run(trade.offer_amount,trade.from_country);
           }
-          db.prepare("UPDATE trades SET status=?,resolved_at=? WHERE id=?").run(input.accept===true?"accepted":"rejected",Date.now(),trade.id);
+          db.prepare("UPDATE trades SET status=?,resolved_at=? WHERE id=? AND status='pending'").run(input.accept===true?"accepted":"rejected",Date.now(),trade.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run("trade."+ (input.accept===true?"accepted":"rejected"),JSON.stringify({id:trade.id,from:trade.from_country,to:trade.to_country}),Date.now());
+          return {ok:true};
         });
-        resolve();
+        const result=resolve();
+        if(result.error)return json(res,409,{error:result.error});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
