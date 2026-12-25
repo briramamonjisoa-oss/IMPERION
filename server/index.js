@@ -493,10 +493,14 @@ function advanceWorld() {
     if(!hours)continue;
     const fromCity=db.prepare("SELECT * FROM cities WHERE id=?").get(road.from_city_id);
     const toCity=db.prepare("SELECT * FROM cities WHERE id=?").get(road.to_city_id);
-    if(!fromCity||!toCity||fromCity.country_code!==road.country_code||toCity.country_code!==road.country_code)continue;
+    if(!fromCity||!toCity||fromCity.country_code!==road.country_code||toCity.country_code!==road.country_code){
+      db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(timestamp,road.id);continue;
+    }
     const fromOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(fromCity.territory_id);
     const toOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(toCity.territory_id);
-    if(fromOwner?.owner_country!==road.country_code||toOwner?.owner_country!==road.country_code)continue;
+    if(fromOwner?.owner_country!==road.country_code||toOwner?.owner_country!==road.country_code){
+      db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(timestamp,road.id);continue;
+    }
     const income=Math.max(1,Math.floor(Math.min(fromCity.population,toCity.population)/1000))*hours;
     ensureEconomy(road.country_code);
     db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(income,road.country_code);
