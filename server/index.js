@@ -30,6 +30,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
     building_type TEXT NOT NULL,
+    territory_id TEXT,
     started_at INTEGER NOT NULL,
     completes_at INTEGER NOT NULL,
     completed INTEGER NOT NULL DEFAULT 0
@@ -55,7 +56,9 @@ db.exec(`
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
     building_type TEXT NOT NULL,
+    territory_id TEXT,
     level INTEGER NOT NULL DEFAULT 1,
+    durability INTEGER NOT NULL DEFAULT 100,
     created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS country_population (
@@ -152,6 +155,11 @@ if (!orderColumns.includes("last_update_at")) {
   db.exec("UPDATE unit_orders SET last_update_at=issued_at WHERE last_update_at=0");
 }
 
+const constructionColumns=db.prepare("PRAGMA table_info(construction)").all().map(column=>column.name);
+if(!constructionColumns.includes("territory_id"))db.exec("ALTER TABLE construction ADD COLUMN territory_id TEXT");
+const buildingColumns=db.prepare("PRAGMA table_info(buildings)").all().map(column=>column.name);
+if(!buildingColumns.includes("territory_id"))db.exec("ALTER TABLE buildings ADD COLUMN territory_id TEXT");
+if(!buildingColumns.includes("durability"))db.exec("ALTER TABLE buildings ADD COLUMN durability INTEGER NOT NULL DEFAULT 100");
 const battleColumns = db.prepare("PRAGMA table_info(battles)").all().map(column => column.name);
 if (!battleColumns.includes("territory_id")) db.exec("ALTER TABLE battles ADD COLUMN territory_id TEXT");
 const now = Date.now();
@@ -202,7 +210,11 @@ const BUILDINGS = {
   oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 } },
   market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
-  town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000 }
+  town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000 },
+  palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
+  stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
+  watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
+  fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true }
 };
 const UNITS = {
   villager: { label: "Villageois", cost: { food: 50 }, population: 1, duration: 20 },
@@ -268,7 +280,18 @@ function advanceWorld() {
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
-  db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?").run(timestamp);
+  const completedConstructions=db.prepare("SELECT * FROM construction WHERE completed=0 AND completes_at<=?").all(timestamp);
+  for(const project of completedConstructions){
+    db.transaction(()=>{
+      db.prepare("UPDATE construction SET completed=1 WHERE id=?").run(project.id);
+      if(BUILDINGS[project.building_type]?.defense){
+        db.prepare("INSERT INTO buildings(id,country_code,building_type,territory_id,level,durability,created_at) VALUES(?,?,?,?,1,100,?)")
+          .run(crypto.randomUUID(),project.country_code,project.building_type,project.territory_id,timestamp);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('fortification.completed',?,?)")
+          .run(JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,buildingType:project.building_type}),timestamp);
+      }
+    })();
+  }
   // Resolve persistent battles in discrete server-side rounds.
   const activeBattles=db.prepare("SELECT * FROM battles WHERE status='active'").all();
   for(const battle of activeBattles){
@@ -288,16 +311,23 @@ function advanceWorld() {
     const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity;
     const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity:0;
+    const fortifications=battle.territory_id?db.prepare("SELECT * FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(battle.territory_id,battle.defender_country):[];
+    const fortificationDefense=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.defense||0)*(building.durability/100),0);
+    const towerDamage=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.towerDamage||0)*(building.durability/100),0);
     const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
     const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
-    const totalDefendPower=defendPower+garrisonPower;
-    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2)));
+    const totalDefendPower=defendPower+garrisonPower+fortificationDefense;
+    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2)+Math.floor(towerDamage)));
     const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2))):0;
     let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
     db.transaction(()=>{
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(attackerLoss,attacker.id);
       if(defender&&defenderLoss>0)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
+      for(const fortification of fortifications){
+        const wear=Math.max(1,Math.floor(attackPower/Math.max(1,fortificationDefense)*3));
+        db.prepare("UPDATE buildings SET durability=MAX(0,durability-?) WHERE id=?").run(wear,fortification.id);
+      }
       for(const garrison of defendingGarrisons){
         if(garrisonCasualties<=0)break;
         const losses=Math.min(garrison.quantity,garrisonCasualties);
@@ -394,7 +424,8 @@ function getSnapshot() {
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -685,6 +716,12 @@ const server = http.createServer((req, res) => {
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
         const spec = BUILDINGS[input.buildingType];
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou bâtiment inconnu" });
+        let territoryId=null;
+        if(spec.requiresTerritory){
+          const territory=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(input.territoryId,owner.country_code);
+          if(!territory)return json(res,403,{error:"Choisissez une province que vous contrôlez pour construire cette défense"});
+          territoryId=territory.territory_id;
+        }
         ensureEconomy(owner.country_code);
         const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
         for (const [resource, cost] of Object.entries(spec.cost)) {
@@ -694,8 +731,8 @@ const server = http.createServer((req, res) => {
         const create = db.transaction(() => {
           for (const [resource, cost] of Object.entries(spec.cost))
             db.prepare("UPDATE country_economy SET " + resource + "=" + resource + "-? WHERE country_code=?").run(cost, owner.country_code);
-          db.prepare("INSERT INTO construction(id,country_code,building_type,started_at,completes_at) VALUES(?,?,?,?,?)")
-            .run(id, owner.country_code, input.buildingType, startedAt, startedAt + spec.duration * 1000);
+          db.prepare("INSERT INTO construction(id,country_code,building_type,territory_id,started_at,completes_at) VALUES(?,?,?,?,?,?)")
+            .run(id, owner.country_code, input.buildingType, territoryId, startedAt, startedAt + spec.duration * 1000);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
             .run("construction.started", JSON.stringify({ id, countryCode: owner.country_code, buildingType: input.buildingType }), startedAt);
         });
