@@ -248,9 +248,15 @@ function drawWorldMap(){
   const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
   const coords=rings.flat();if(!coords.length)continue;
   const q=projectGeo(coords.reduce((n,c)=>n+c[0],0)/coords.length,coords.reduce((n,c)=>n+c[1],0)/coords.length);
-  ctx.save();ctx.translate(q.x,q.y);ctx.fillStyle='#17251ddd';ctx.fillRect(-7,-6,14,12);
-  ctx.fillStyle='#bfa06b';ctx.beginPath();ctx.moveTo(-9,-6);ctx.lineTo(0,-13);ctx.lineTo(9,-6);ctx.closePath();ctx.fill();
-  ctx.strokeStyle='#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);ctx.restore();
+  const health=Math.max(0,Math.min(100,Number(building.durability??100))),ruined=health<=0;
+  ctx.save();ctx.translate(q.x,q.y);ctx.globalAlpha=ruined?.55:1;
+  ctx.fillStyle=ruined?'#343434':'#17251ddd';ctx.fillRect(-7,-6,14,12);
+  ctx.fillStyle=health<35?'#62534a':'#bfa06b';ctx.beginPath();ctx.moveTo(-9,-6);ctx.lineTo(0,-13);ctx.lineTo(9,-6);ctx.closePath();ctx.fill();
+  ctx.strokeStyle=health<35?'#e06c55':'#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);
+  if(health<75){ctx.strokeStyle='#2a1715';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-4,-7);ctx.lineTo(-1,-2);ctx.lineTo(-3,2);ctx.moveTo(3,-5);ctx.lineTo(1,0);ctx.lineTo(4,4);ctx.stroke();}
+  if(health<40&&!ruined){ctx.fillStyle='#d9a06a';ctx.beginPath();ctx.arc(5,-9,2,0,Math.PI*2);ctx.fill();}
+  if(ruined){ctx.strokeStyle='#c56b54';ctx.beginPath();ctx.moveTo(-8,-8);ctx.lineTo(8,7);ctx.moveTo(8,-8);ctx.lineTo(-8,7);ctx.stroke();}
+  ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(health)+'%',0,17);ctx.restore();
  }
  const selectedCountry=$('countrySelect')?.value||'';
  const formationGroups=worldUnits.filter(g=>g.country_code===selectedCountry&&Number(g.quantity)>0&&g.unit_type!=='villager');
