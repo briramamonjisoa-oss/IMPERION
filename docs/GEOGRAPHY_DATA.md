@@ -99,3 +99,10 @@ IMPERION_ELEVATION_GRID=data/terrain/mont-blanc-elevation-v1.json npm start
 ```
 
 This switch is deliberately opt-in. No real Copernicus grid is currently committed or activated by default; the gameplay world therefore continues using the provisional terrain cost unless an operator supplies a validated grid. The slope formula is an initial strategic approximation and still needs calibration against real routes. Rivers, passes, roads, bridges and tactical movement modifiers are not implemented by this integration.
+
+
+## Global strategic relief approximation
+
+Until a measured DEM is available, the server now uses a clearly identified hand-authored approximation of major mountain belts (including the Andes, Rockies, Alps, Himalaya, Atlas and others). It returns illustrative ridge-height estimates and applies the existing strategic slope-cost formula between route nodes. This is intended only to make large mountain regions influence early strategic movement; it is not a terrain dataset, does not describe local valleys or passes, and must not be presented as real measured altitude.
+
+A validated Copernicus grid supplied through `IMPERION_ELEVATION_GRID` takes precedence over this approximation. The approximation is the fallback when no real grid is configured. Keep it replaceable and do not use it for geographic claims, scientific analysis or tactical battlefield simulation.
