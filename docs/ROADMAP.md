@@ -43,6 +43,9 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add basic persistent combat rounds, garrisons, fortifications, and province capture (tactical RTS combat remains TODO).
 - [x] Add basic AI country economic development and recruitment (strategic AI remains TODO).
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
+- [x] Add intercity road construction with distance-based resource costs and completion timers.
+- [x] Add basic commercial income and prosperity bonuses for connected cities.
+- [ ] Add terrain-aware road routing, bridges, ports, wagons, ships, trade goods, and cross-border trade.
 
 ## Phase 4 — Persistent world simulation
 - [ ] Make AI countries develop and act continuously.
