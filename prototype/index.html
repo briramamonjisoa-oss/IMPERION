@@ -43,7 +43,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
 <select id="constructionWorkerGroup"><option value="">Groupe de villageois à affecter</option></select>
 <button id="assignConstructionWorkers" disabled>Affecter les ouvriers</button>
-<button id="stopConstructionWorkers" disabled>Arrêter le travail des ouvriers</button>
+<button id="stopConstructionWorkers" disabled>Arrêter tous les ouvriers</button>
 <div class="statusline" id="constructionWorkerStatus">Les ouvriers apparaîtront sur la carte lorsqu'ils seront affectés.</div></div>
 <div class="online"><h2>ROUTES ET COMMERCE</h2>
 <select id="roadFrom"><option value="">Ville de départ</option></select>
@@ -558,8 +558,17 @@ resize();requestAnimationFrame(loop);
   catch(e){$('constructionWorkerStatus').textContent=e.message}
  });
  $('stopConstructionWorkers').addEventListener('click',async()=>{
-  try{const group=worldConstructionWorkers.find(w=>w.country_code===selectedCountry);if(!group)return;const result=await api('/api/construction-workers',{method:'POST',body:JSON.stringify({groupId:group.group_id,action:'stop'})});renderWorld(result.snapshot);status('Affectation des ouvriers arrêtée.')}
-  catch(e){$('constructionWorkerStatus').textContent=e.message}
+  try{
+   const groups=worldConstructionWorkers.filter(w=>w.country_code===selectedCountry);
+   if(!groups.length)return;
+   let snapshot=null;
+   for(const worker of groups){
+    const result=await api('/api/construction-workers',{method:'POST',body:JSON.stringify({groupId:worker.group_id,action:'stop'})});
+    snapshot=result.snapshot;
+   }
+   if(snapshot)renderWorld(snapshot);
+   status('Tous les groupes d’ouvriers ont quitté les chantiers.');
+  }catch(e){$('constructionWorkerStatus').textContent=e.message}
  });
 
  $('buildFarm').addEventListener('click',async()=>{
