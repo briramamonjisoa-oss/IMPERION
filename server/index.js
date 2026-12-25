@@ -193,6 +193,16 @@ db.exec(`
     path_progress REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'moving'
   );
+  CREATE TABLE IF NOT EXISTS worker_orders (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL UNIQUE,
+    country_code TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    resource TEXT NOT NULL CHECK(resource IN ('food','wood','stone')),
+    assigned_at INTEGER NOT NULL,
+    last_gather_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'gathering'
+  );
   CREATE TABLE IF NOT EXISTS battles (
     id TEXT PRIMARY KEY,
     attacker_group_id TEXT NOT NULL,
@@ -1067,6 +1077,28 @@ function advanceWorld() {
       }
     }
   }
+  // Villagers gather resources over server time while stationed in a province they own.
+  const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering'").all();
+  for(const order of workerOrders){
+    const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type='villager'").get(order.group_id,order.country_code);
+    const territory=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(order.territory_id);
+    if(!group||territory?.owner_country!==order.country_code){
+      db.prepare("UPDATE worker_orders SET status='stopped' WHERE id=?").run(order.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('worker.gathering_stopped',?,?)")
+        .run(JSON.stringify({orderId:order.id,groupId:order.group_id,reason:!group?"worker_missing":"territory_lost"}),timestamp);
+      continue;
+    }
+    const minutes=Math.max(0,Math.floor((timestamp-order.last_gather_at)/60_000));
+    if(minutes<1)continue;
+    const gathered=Math.min(1000,minutes*group.quantity*2);
+    ensureEconomy(order.country_code,timestamp);
+    db.prepare("UPDATE country_economy SET "+order.resource+"="+order.resource+"+? WHERE country_code=?")
+      .run(gathered,order.country_code);
+    db.prepare("UPDATE worker_orders SET last_gather_at=? WHERE id=?")
+      .run(order.last_gather_at+minutes*60_000,order.id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('worker.resources_gathered',?,?)")
+      .run(JSON.stringify({orderId:order.id,groupId:order.group_id,countryCode:order.country_code,territoryId:order.territory_id,resource:order.resource,amount:gathered}),timestamp);
+  }
   const ready=db.prepare("SELECT * FROM recruitment WHERE completed=0 AND completes_at<=?").all(timestamp);
   for(const order of ready){
     const group=db.prepare("SELECT id FROM unit_groups WHERE country_code=? AND unit_type=? ORDER BY created_at LIMIT 1").get(order.country_code,order.unit_type);
@@ -1158,6 +1190,7 @@ function getSnapshot() {
   const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
+  const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
   const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
@@ -1172,7 +1205,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, workerOrders, battles, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -1861,6 +1894,52 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld(); broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,orderId:id,snapshot});
       } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/worker-order") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if (!owner || !group || group.country_code !== owner.country_code || group.unit_type !== "villager")
+          return json(res, 403, { error: "Seul un groupe de villageois de votre pays peut recevoir un ordre de travail." });
+        if (input.action === "stop") {
+          const stopped = db.prepare("UPDATE worker_orders SET status='stopped' WHERE group_id=? AND country_code=? AND status='gathering'")
+            .run(group.id, owner.country_code);
+          if (!stopped.changes) return json(res, 404, { error: "Ce groupe n'a aucun travail en cours." });
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('worker.order_stopped',?,?)")
+            .run(JSON.stringify({ groupId: group.id, countryCode: owner.country_code }), Date.now());
+          const snapshot = advanceWorld(); broadcast({ type: "world:update", snapshot });
+          return json(res, 200, { ok: true, stopped: true, snapshot });
+        }
+        const resource = String(input.resource || "");
+        const territoryId = String(input.territoryId || "");
+        if (!["food", "wood", "stone"].includes(resource))
+          return json(res, 400, { error: "Ressource invalide. Choisissez food, wood ou stone." });
+        const territory = db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?")
+          .get(territoryId, owner.country_code);
+        const center = territory && provinceCenter(territoryId);
+        if (!territory || !center)
+          return json(res, 403, { error: "Les villageois doivent travailler dans une province contrôlée par votre pays." });
+        const dx = ((center.x - group.x + 540) % 360) - 180;
+        const distance = Math.hypot(dx * Math.cos((center.y + group.y) * Math.PI / 360), center.y - group.y);
+        if (distance > 8)
+          return json(res, 409, { error: "Le groupe doit d'abord rejoindre la province choisie avant de commencer à récolter." });
+        const now = Date.now(), id = crypto.randomUUID();
+        db.transaction(() => {
+          db.prepare("UPDATE worker_orders SET status='stopped' WHERE group_id=? AND status='gathering'").run(group.id);
+          db.prepare("INSERT INTO worker_orders(id,group_id,country_code,territory_id,resource,assigned_at,last_gather_at,status) VALUES(?,?,?,?,?,?,?,'gathering')")
+            .run(id, group.id, owner.country_code, territoryId, resource, now, now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('worker.order_started',?,?)")
+            .run(JSON.stringify({ orderId: id, groupId: group.id, countryCode: owner.country_code, territoryId, resource, workers: group.quantity }), now);
+        })();
+        const snapshot = advanceWorld(); broadcast({ type: "world:update", snapshot });
+        return json(res, 201, { ok: true, orderId: id, resource, workers: group.quantity, gatherRatePerMinute: group.quantity * 2, snapshot });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
   }
