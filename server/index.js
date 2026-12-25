@@ -407,11 +407,12 @@ function advanceAI(timestamp) {
       const aiProvince=provinces.find(item=>item.countryCode===ai.country_code);
       const hasPort=aiCity&&db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(ai.country_code,aiCity.territory_id);
       const hasShipyard=aiCity&&db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='shipyard' AND durability>0").get(ai.country_code,aiCity.territory_id);
-      let buildingType=economy.food<180?"farm":economy.wood<100?"lumber_mill":economy.gold<100?"market":null;
+      let buildingType=economy.food<180?"farm":economy.wood<100?"lumber_mill":economy.stone<100?"quarry":economy.gold<100?"market":economy.iron<60?"mine":null;
       let buildTerritory=null;
-      if(!aiCity&&aiProvince){buildingType="town_center";buildTerritory=aiProvince.id;}
-      else if(aiCity&&!hasPort){buildingType="port";buildTerritory=aiCity.territory_id;}
-      else if(aiCity&&hasPort&&!hasShipyard){buildingType="shipyard";buildTerritory=aiCity.territory_id;}
+      const canAfford=type=>Object.entries(BUILDINGS[type].cost).every(([resource,cost])=>economy[resource]>=cost);
+      if(!aiCity&&aiProvince&&canAfford("town_center")){buildingType="town_center";buildTerritory=aiProvince.id;}
+      else if(aiCity&&!hasPort&&canAfford("port")){buildingType="port";buildTerritory=aiCity.territory_id;}
+      else if(aiCity&&hasPort&&!hasShipyard&&canAfford("shipyard")){buildingType="shipyard";buildTerritory=aiCity.territory_id;}
       if(buildingType){
         const spec=BUILDINGS[buildingType];
         if(Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
