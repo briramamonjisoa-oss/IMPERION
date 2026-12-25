@@ -133,6 +133,15 @@ db.exec(`
     previous_owner TEXT,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS garrisons (
+    id TEXT PRIMARY KEY,
+    territory_id TEXT NOT NULL,
+    owner_country TEXT NOT NULL,
+    unit_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    created_at INTEGER NOT NULL,
+    UNIQUE(territory_id, unit_type)
+  );
 `);
 
 
@@ -362,7 +371,8 @@ function getSnapshot() {
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status='active' ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -487,6 +497,64 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,battleId:id,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/garrison") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        const territory = db.prepare("SELECT * FROM territory_control WHERE territory_id=?").get(input.territoryId);
+        const quantity = Math.floor(Number(input.quantity));
+        if (!owner || !group || group.country_code !== owner.country_code)
+          return json(res,403,{error:"Groupe militaire non autorisé"});
+        if (!territory || territory.owner_country !== owner.country_code)
+          return json(res,403,{error:"Cette province n'est pas sous votre contrôle"});
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > group.quantity)
+          return json(res,400,{error:"Effectif de garnison invalide"});
+        const existing = db.prepare("SELECT id FROM garrisons WHERE territory_id=? AND unit_type=?").get(territory.territory_id,group.unit_type);
+        db.transaction(() => {
+          db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
+          if(existing) db.prepare("UPDATE garrisons SET quantity=quantity+? WHERE id=?").run(quantity,existing.id);
+          else db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+            .run(crypto.randomUUID(),territory.territory_id,owner.country_code,group.unit_type,quantity,Date.now());
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('garrison.deployed',?,?)")
+            .run(JSON.stringify({territoryId:territory.territory_id,countryCode:owner.country_code,unitType:group.unit_type,quantity}),Date.now());
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/garrison/release") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const garrison = db.prepare("SELECT * FROM garrisons WHERE id=?").get(input.garrisonId);
+        const quantity = Math.floor(Number(input.quantity));
+        if (!owner || !garrison || garrison.owner_country !== owner.country_code)
+          return json(res,403,{error:"Garnison non autorisée"});
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > garrison.quantity)
+          return json(res,400,{error:"Effectif invalide"});
+        db.transaction(() => {
+          db.prepare("UPDATE garrisons SET quantity=quantity-? WHERE id=?").run(quantity,garrison.id);
+          db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
+          db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,created_at) VALUES(?,?,?,?,?)")
+            .run(crypto.randomUUID(),owner.country_code,garrison.unit_type,quantity,Date.now());
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('garrison.released',?,?)")
+            .run(JSON.stringify({territoryId:garrison.territory_id,countryCode:owner.country_code,unitType:garrison.unit_type,quantity}),Date.now());
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
     });
     return;
   }
