@@ -72,7 +72,7 @@ db.exec(`
     group_id TEXT PRIMARY KEY,
     battle_id TEXT NOT NULL,
     country_code TEXT NOT NULL,
-    order_type TEXT NOT NULL CHECK(order_type IN ('attack','defend','hold')),
+    order_type TEXT NOT NULL CHECK(order_type IN ('attack','defend','hold','charge','volley','brace','bombard')),
     updated_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS country_economy (
@@ -1026,10 +1026,11 @@ function advanceWorld() {
     const defenderTypeBonus=defender?.unit_type==='archer'?1.08:1;
     const attackerTactic=db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(attacker.id,battle.id)?.order_type||"attack";
     const defenderTactic=defender?db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.order_type||"defend":"defend";
-    const attackerTacticFactor=attackerTactic==="attack"?1.12:attackerTactic==="defend"?.9:attackerTactic==="hold"?.96:1;
-    const defenderTacticFactor=defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1;
+    const tacticFactors={attack:1.12,defend:.9,hold:.96,charge:1.5,volley:1.4,brace:.82,bombard:1.65};
+    const attackerTacticFactor=tacticFactors[attackerTactic]||1;
+    const defenderTacticFactor=defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:defenderTactic==="brace"?.88:1;
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor;
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor:0;
     const fortifications=battle.territory_id?db.prepare("SELECT * FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(battle.territory_id,battle.defender_country):[];
     const fortificationDefense=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.defense||0)*(building.durability/100),0);
     const towerDamage=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.towerDamage||0)*(building.durability/100),0);
@@ -1605,8 +1606,9 @@ const server = http.createServer((req, res) => {
         if(!owner||!battle||!group||group.country_code!==owner.country_code||
           ![battle.attacker_group_id,battle.defender_group_id].includes(group.id))
           return json(res,403,{error:"Groupe ou bataille non autorisé"});
-        if(!["attack","defend","hold","retreat"].includes(action))
-          return json(res,400,{error:"Ordre tactique invalide"});
+        const allowedActions={infantry:["attack","defend","hold","brace","retreat"],archer:["attack","defend","hold","volley","retreat"],cavalry:["attack","defend","hold","charge","retreat"],siege:["attack","defend","hold","bombard","retreat"],scout:["attack","defend","hold","retreat"]};
+        if(!(allowedActions[group.unit_type]||[]).includes(action))
+          return json(res,400,{error:"Cette unité ne peut pas utiliser cette capacité spéciale"});
         const timestamp=Date.now();
         if(action==="retreat"){
           const safe=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(owner.country_code)
