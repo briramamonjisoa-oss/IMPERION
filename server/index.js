@@ -148,6 +148,13 @@ db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_
 
 // Country list is derived from the bundled Natural Earth GeoJSON so the
 // country picker and the clickable world map use the same ISO-3166-1 codes.
+const provincePath = path.join(ROOT, "data", "admin1-50m.geojson");
+const provinceGeo = JSON.parse(fs.readFileSync(provincePath, "utf8"));
+const provinces = provinceGeo.features.map(feature => ({
+  id: feature.properties.adm1_code,
+  countryCode: feature.properties.iso_a2,
+  name: feature.properties.name_fr || feature.properties.name
+})).filter(province => province.id && province.countryCode && province.countryCode !== "-99");
 const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
 const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
 const countries = geography.features
@@ -157,6 +164,13 @@ const countries = geography.features
   }))
   .filter(country => country.code && country.code !== "-99")
   .sort((a, b) => a.name.localeCompare(b.name, "fr"));
+const seedTerritories = db.transaction(() => {
+  for (const province of provinces) {
+    db.prepare("INSERT OR IGNORE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+      .run(province.id, province.countryCode, Date.now());
+  }
+});
+seedTerritories();
 const AI_START_COUNTRIES = ["US","CN","RU","GB","DE","JP","IN","BR","ZA","AU","CA","MX"];
 for (const code of AI_START_COUNTRIES) {
   if (countries.some(country => country.code === code) &&
@@ -264,8 +278,19 @@ function advanceWorld() {
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
-      if(attacker.quantity-attackerLoss<=0||defender.quantity-defenderLoss<=0)
+      if(attacker.quantity-attackerLoss<=0||defender.quantity-defenderLoss<=0){
+        const attackerWon=attacker.quantity-attackerLoss>0&&defender.quantity-defenderLoss<=0;
         db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+        if(attackerWon){
+          const province=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=? ORDER BY territory_id LIMIT 1").get(battle.defender_country);
+          if(province){
+            db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=?")
+              .run(battle.attacker_country,timestamp,province.territory_id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured',?,?)")
+              .run(JSON.stringify({territoryId:province.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id}),timestamp);
+          }
+        }
+      }
     })();
   }
   const movingOrders=db.prepare("SELECT * FROM unit_orders WHERE status='moving'").all();
@@ -446,6 +471,12 @@ const server = http.createServer((req, res) => {
         const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.targetGroupId);
         if(!owner||!attacker||attacker.country_code!==owner.country_code)return json(res,403,{error:"Armée attaquante non autorisée"});
         if(!defender||defender.country_code===owner.country_code)return json(res,400,{error:"Cible ennemie invalide"});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
+          .get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
+        if(relation?.relation==="alliance"||relation?.relation==="non_aggression")
+          return json(res,409,{error:"Un accord diplomatique interdit cette attaque"});
+        if(relation?.relation!=="war")
+          return json(res,409,{error:"Déclarez la guerre avant d'attaquer ce pays"});
         if(attacker.quantity<=0||defender.quantity<=0)return json(res,409,{error:"Groupe militaire vide"});
         if(Math.hypot(attacker.x-defender.x,attacker.y-defender.y)>160)return json(res,409,{error:"L'ennemi est trop éloigné"});
         const existing=db.prepare("SELECT id FROM battles WHERE status='active' AND ((attacker_group_id=? AND defender_group_id=?) OR (attacker_group_id=? AND defender_group_id=?))").get(attacker.id,defender.id,defender.id,attacker.id);
