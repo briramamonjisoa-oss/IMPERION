@@ -29,7 +29,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],worldPlayers=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -55,6 +55,7 @@ function drawWorldMap(){
  for(let lon=-150;lon<=180;lon+=30){let x=projectGeo(lon,0).x;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
  for(let lat=-60;lat<=60;lat+=30){let y=projectGeo(0,lat).y;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
  const selected=$('countrySelect')?.value||'';
+ const provinceCounts=new Map();for(const province of provinceFeatures){const code=province.properties.iso_a2;if(code&&code!=='-99')provinceCounts.set(code,(provinceCounts.get(code)||0)+1)}
  const ownerByCountry=new Map(worldPlayers.map(p=>[p.country_code,p.player_id]));
  for(const feature of geoFeatures){
   const code=feature.properties['ISO3166-1-Alpha-2'],geom=feature.geometry;if(!geom)continue;
@@ -63,6 +64,9 @@ function drawWorldMap(){
   for(const polygon of polygons)for(const ring of polygon){ring.forEach((coord,i)=>{const p=projectGeo(coord[0],coord[1]);if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y)});ctx.closePath()}
   ctx.fillStyle=code===selected?'#c79d4b':ownerByCountry.has(code)?'#8b594d':'#536b68';ctx.strokeStyle=code===selected?'#ffe09a':ownerByCountry.has(code)?'#e0a18d':'#a6b8ad';ctx.lineWidth=code===selected?2.2:ownerByCountry.has(code)?1.25:0.75;ctx.fill();ctx.stroke();
  }
+ // Internal administrative boundaries: provinces/states from Natural Earth 1:50m.
+ for(const province of provinceFeatures){const p=province.properties;if(p.iso_a2!==selected&&selected)continue;const g=province.geometry;if(!g)continue;const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];ctx.beginPath();for(const poly of polys)for(const ring of poly){ring.forEach((coord,i)=>{const q=projectGeo(coord[0],coord[1]);if(i===0)ctx.moveTo(q.x,q.y);else ctx.lineTo(q.x,q.y)});ctx.closePath()}ctx.strokeStyle=p.iso_a2===selected?'#fff0c8':'#8fa19b';ctx.lineWidth=p.iso_a2===selected?1.3:0.45;ctx.stroke()}
+ for(const node of resourceNodes){const p=projectGeo(node.lon,node.lat);ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fillStyle='#f0c45b';ctx.fill();ctx.strokeStyle='#342817';ctx.lineWidth=1;ctx.stroke()}
  for(const place of geoPlaces){
   const p=projectGeo(place.properties.LONGITUDE,place.properties.LATITUDE);
   const isCapital=place.properties.ADM0CAP===1;
@@ -70,7 +74,7 @@ function drawWorldMap(){
   ctx.fillStyle=isCapital?'#ffe08a':'#d7e1d7';ctx.fill();
   if(isCapital){ctx.strokeStyle='#27313a';ctx.lineWidth=1;ctx.stroke();ctx.font='10px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff0c8';ctx.fillText(place.properties.NAME_FR||place.properties.NAME,p.x+5,p.y-4)}
  }
- ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('CARTE POLITIQUE · CAPITALES ET GRANDES VILLES · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
+ ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('PROVINCES · CAPITALES · GISEMENTS DE JEU (POINTS DORÉS) · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
 }
 function draw(){ctx.clearRect(0,0,W,H);if(mapMode){drawWorldMap();return}let a=world(0,0),b=world(W,H);for(let y=Math.max(0,Math.floor(a.y/tile)-1);y<Math.min(rows,Math.ceil(b.y/tile)+1);y++)for(let x=Math.max(0,Math.floor(a.x/tile)-1);x<Math.min(cols,Math.ceil(b.x/tile)+1);x++)drawTile(x,y,map[y][x]);
 let v=screen(village.x,village.y),u=screen(unit.x,unit.y),s=tile*zoom;
@@ -100,6 +104,8 @@ cam.x=cols*tile/2;cam.y=rows*tile/2;
 $('worldMapToggle').addEventListener('click',()=>{mapMode=!mapMode;$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays pour le sélectionner.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
 fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON indisponible');return r.json()}).then(data=>{geoFeatures=data.features||[];draw()}).catch(()=>{$('status').textContent='Carte mondiale indisponible : vérifiez le fichier géographique.'});
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
+fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();updateTerritoryInfo()}).catch(()=>{});
+fetch('/data/strategic-resources.json').then(r=>r.json()).then(data=>{resourceNodes=data.resources||[];draw()}).catch(()=>{});
 window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},refresh(){updateTerritoryInfo();draw()}};
 resize();requestAnimationFrame(loop);
 })();
@@ -117,7 +123,8 @@ resize();requestAnimationFrame(loop);
   const code=$('countrySelect').value;
   const option=[...$('countrySelect').options].find(o=>o.value===code);
   const owner=(window.imperionViewPlayers||[]).find(p=>p.country_code===code);
-  $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · Code '+code;
+  const provinces=provinceFeatures.filter(p=>p.properties.iso_a2===code).length;
+  $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+provinces+' provinces/États cartographiés · '+resourceNodes.length+' gisements de jeu');
  }
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
