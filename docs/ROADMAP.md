@@ -45,7 +45,8 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
 - [x] Select global elevation and hydrography sources and document the preprocessing/runtime architecture (Copernicus DEM GLO-90 + HydroSHEDS; see docs/GEOGRAPHY_DATA.md).
-- [x] Add an offline Copernicus GLO-90 pilot-grid preprocessing tool and document the Alps test workflow (source tiles still need to be obtained and processed).
+- [x] Add an offline Copernicus GLO-90 pilot-grid preprocessing tool and document the Mont Blanc test workflow (source tile still needs to be obtained and processed).
+- [x] Add a standalone Node.js elevation-grid validator and bilinear sampler with synthetic fixture tests (not yet connected to live routing).
 - [ ] Import and validate the first real elevation grid; connect it to server routing, then add real river barriers, ford/bridge rules, and terrain-aware tactical modifiers.
 - [x] Add basic persistent combat rounds, garrisons, fortifications, and province capture (tactical RTS combat remains TODO).
 - [x] Add AI country economic development, housing expansion, and personality-based army recruitment.
