@@ -134,7 +134,7 @@ resize();requestAnimationFrame(loop);
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
-  window.imperionView.setPlayers(snapshot.players||[]);updateTerritoryInfo();
+  window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
   if(me){selectedCountry=me.country_code;$('countrySelect').value=me.country_code;$('countrySelect').disabled=true;$('claimCountry').disabled=true;$('myCountry').textContent='Pays contrôlé : '+me.country_code;$('buildFarm').disabled=false}
   else{$('myCountry').textContent='Aucun pays attribué.';$('buildFarm').disabled=true}
@@ -147,6 +147,8 @@ resize();requestAnimationFrame(loop);
   const queues=(snapshot.recruitment||[]).filter(q=>q.country_code===selectedCountry&&!q.completed);
   $('armyStatus').textContent=army.length?army.map(g=>g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+' · '+Math.round(g.x)+','+Math.round(g.y)).join(' | '):'Aucune unité recrutée.';
   if(queues.length)$('armyStatus').textContent+=' · Formation : '+queues.map(q=>q.quantity+' × '+q.unit_type).join(', ');
+  const ai=snapshot.aiPlayers||[];
+  if(ai.some(country=>country.country_code===selectedCountry))$('myCountry').textContent='Pays contrôlé par l’intelligence artificielle.';
   const active=snapshot.construction.filter(c=>c.country_code===selectedCountry);
   $('buildStatus').textContent=active.length?active.map(c=>c.building_type+' : '+(c.completed?'terminée':'en cours')).join(' · '):'Aucune construction en cours.';
  }
