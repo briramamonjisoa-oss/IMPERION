@@ -521,22 +521,23 @@ function advanceWorld() {
     if(!wing.length)continue;
     const ports=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='port' AND b.durability>0 WHERE c.country_code=? AND c.id<>? ORDER BY c.population DESC").all(fleet.country_code,fleet.city_id);
     if(!ports.length)continue;
+    const previousPatrol=db.prepare("SELECT from_city_id FROM naval_orders WHERE country_code=? AND target_city_id=? AND status='arrived' ORDER BY arrives_at DESC LIMIT 1").get(fleet.country_code,origin.id);
+    const previousPortId=previousPatrol?.from_city_id||null;
     const hostileFleets=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code<>? AND f.ship_type='warship' AND f.quantity>0 AND f.health>0").all(fleet.country_code);
+    const hostileRelations=new Set(db.prepare("SELECT CASE WHEN from_country=? THEN to_country ELSE from_country END AS enemy_country FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?)").all(fleet.country_code,fleet.country_code,fleet.country_code).map(row=>row.enemy_country));
+    const hostilePositions=hostileFleets.filter(enemy=>hostileRelations.has(enemy.country_code)).map(enemy=>({enemy,position:fleetPosition(enemy,timestamp)})).filter(item=>item.position);
     const candidates=ports.map(city=>{
       const point=provinceCenter(city.territory_id);if(!point)return null;
       const dx=((point.x-originPoint.x+540)%360)-180;
       const distance=Math.hypot(dx*Math.cos(originPoint.y*Math.PI/180),point.y-originPoint.y);
       let threat=0;
-      for(const enemy of hostileFleets){
-        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(fleet.country_code,enemy.country_code,enemy.country_code,fleet.country_code);
-        if(relation?.relation!=="war")continue;
-        const enemyPosition=fleetPosition(enemy,timestamp);if(!enemyPosition)continue;
+      for(const {enemy,position:enemyPosition} of hostilePositions){
         const ex=((enemyPosition.lon-point.x+540)%360)-180;
         const range=Math.hypot(ex*Math.cos(point.y*Math.PI/180),enemyPosition.lat-point.y);
         if(range<12)threat+=Math.max(1,Math.round((12-range)*enemy.quantity*(enemy.health/100)));
       }
-      return {city,point,distance,threat};
-    }).filter(Boolean).sort((a,b)=>(b.threat-a.threat)||(a.distance-b.distance));
+      return {city,point,distance,threat,returningToPreviousPort:city.id===previousPortId};
+    }).filter(Boolean).sort((a,b)=>(b.threat-a.threat)||(Number(a.returningToPreviousPort)-Number(b.returningToPreviousPort))||(a.distance-b.distance));
     for(const candidate of candidates){
       const route=buildSeaRoute(originPoint,candidate.point);if(!route)continue;
       const distance=routeDistance(route),duration=Math.max(60,Math.ceil(distance*5));
