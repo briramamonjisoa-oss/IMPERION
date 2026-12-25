@@ -142,3 +142,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Coordinate AI armies so separate groups distribute pressure across distinct enemy targets.
 
 - [x] Add persistent city-assault orders: infantry can prepare ladder assaults and siege groups can work to breach the weakest available gate or wall; progress is server-authoritative, saved in SQLite, and emits siege events.
+
+- [x] Add a persistent urban-entry phase after completed ladder or breach assaults. The server advances crossing progress during battle rounds, records city-entry events, exposes the phase in snapshots, and applies a modest attacker combat modifier once inside the city; the battle inset switches to an urban visual scene. This is a strategic phase representation, not yet individual pathfinding or street-by-street soldier movement.
