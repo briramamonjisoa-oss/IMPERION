@@ -35,19 +35,20 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Validate all important player actions on the server.
 
 ## Phase 3 — First complete gameplay loop
-- [ ] Implement country and territory state.
-- [ ] Implement initial resource economy and storage.
-- [ ] Implement worker orders, gathering, and construction.
-- [ ] Implement buildings and training queues.
-- [ ] Implement unit movement and pathfinding.
-- [ ] Implement direct-command combat.
-- [ ] Implement a first AI country for development and defense.
+- [x] Add country and province control records (prototype scope; full ownership rules remain).
+- [x] Add initial resource economy and storage (basic rates only).
+- [ ] Implement worker orders, gathering, and terrain-aware construction.
+- [x] Add building queues, basic buildings, and unit recruitment queues.
+- [x] Add server-side unit movement orders (pathfinding remains TODO).
+- [x] Add basic persistent combat rounds, garrisons, fortifications, and province capture (tactical RTS combat remains TODO).
+- [x] Add basic AI country economic development and recruitment (strategic AI remains TODO).
+- [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 
 ## Phase 4 — Persistent world simulation
 - [ ] Make AI countries develop and act continuously.
 - [ ] Add production, construction, and research progression.
 - [ ] Add diplomacy, trade, alliances, and war.
-- [ ] Add territory control and conquest rules.
+- [x] Add initial territory control and province conquest rules (needs balancing and broader tests).
 - [ ] Add visibility, reconnaissance, and terrain advantages.
 - [ ] Make offline progress bounded and safe after long absences.
 - [ ] Add monitoring, backups, and recovery procedures.
