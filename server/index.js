@@ -86,6 +86,10 @@ db.exec(`
     group_id TEXT PRIMARY KEY,battle_id TEXT NOT NULL,country_code TEXT NOT NULL,
     method TEXT NOT NULL CHECK(method IN ('ladder','breach')),progress REAL NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS battle_city_entries (
+    battle_id TEXT PRIMARY KEY, attacker_country TEXT NOT NULL, method TEXT NOT NULL CHECK(method IN ('ladder','breach')),
+    progress REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'crossing', updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS country_economy (
     country_code TEXT PRIMARY KEY,
     food INTEGER NOT NULL DEFAULT 250,
@@ -1046,7 +1050,14 @@ function advanceWorld() {
     const specialAttackFactors={charge:1.5,volley:1.4,bombard:1.65};
     const attackerTacticFactor=(tacticFactors[attackerTactic]||1)*(specialAttackFactors[attackerSpecial]||1);
     const defenderTacticFactor=(defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1)*(defenderSpecial==="brace"?.88:1);
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor;
+    const cityEntry=db.prepare("SELECT * FROM battle_city_entries WHERE battle_id=?").get(battle.id);
+    if(cityEntry?.status==="crossing"){
+      const progress=Math.min(100,Number(cityEntry.progress||0)+20);
+      db.prepare("UPDATE battle_city_entries SET progress=?,status=?,updated_at=? WHERE battle_id=?").run(progress,progress>=100?"inside_city":"crossing",timestamp,battle.id);
+      if(progress>=100)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.city_entered',?,?)").run(JSON.stringify({battleId:battle.id,attackerCountry:battle.attacker_country,method:cityEntry.method}),timestamp);
+    }
+    const cityEntryBonus=cityEntry?.status==="inside_city"?1.2:cityEntry?.status==="crossing"?1.08:1;
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus;
     const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor:0;
     const assaultOrders=db.prepare("SELECT * FROM battle_assault_orders WHERE battle_id=?").all(battle.id);
     for(const assault of assaultOrders){
@@ -1062,6 +1073,7 @@ function advanceWorld() {
           if(target){const after=Math.max(0,target.durability-35);db.prepare("UPDATE buildings SET durability=? WHERE id=?").run(after,target.id);db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.breach_damage',?,?)").run(JSON.stringify({battleId:battle.id,groupId:assault.group_id,buildingId:target.id,buildingType:target.building_type,damage:target.durability-after,durability:after,breached:after===0}),timestamp);}
         }
         db.prepare("DELETE FROM battle_assault_orders WHERE group_id=?").run(assault.group_id);
+        db.prepare("INSERT INTO battle_city_entries(battle_id,attacker_country,method,progress,status,updated_at) VALUES(?,?,?,0,'crossing',?) ON CONFLICT(battle_id) DO UPDATE SET method=excluded.method,progress=0,status='crossing',updated_at=excluded.updated_at").run(battle.id,battle.attacker_country,assault.method,timestamp);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.assault_completed',?,?)").run(JSON.stringify({battleId:battle.id,groupId:assault.group_id,method:assault.method}),timestamp);
       }
     }
@@ -1300,6 +1312,7 @@ function getSnapshot() {
   const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
   const battleSpecialOrders=db.prepare("SELECT group_id,battle_id,country_code,ability,updated_at FROM battle_special_orders").all();
   const battleAssaultOrders=db.prepare("SELECT group_id,battle_id,country_code,method,progress,updated_at FROM battle_assault_orders").all();
+  const battleCityEntries=db.prepare("SELECT battle_id,attacker_country,method,progress,status,updated_at FROM battle_city_entries").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
@@ -1313,7 +1326,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
