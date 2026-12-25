@@ -21,6 +21,8 @@ Open http://127.0.0.1:8787/ to serve the browser prototype.
 - `GET /api/countries` — demo country list and availability.
 - `GET /api/world` — advance timestamp-based processes and return the shared world snapshot.
 - `POST /api/auth/guest` — create a guest session with a browser-generated `guest-<UUID>` player ID; returns a random bearer token (30-day expiry).
+- `POST /api/auth/register` — attach an email/password account to the authenticated guest player. Passwords are hashed with Node.js `scrypt` and a random salt.
+- `POST /api/auth/login` — authenticate an existing account and issue a new bearer session.
 - `POST /api/claim-country` — claim a country using the `Authorization: Bearer <token>` header and JSON `{"countryCode":"FR"}`.
 - All player-changing endpoints require the bearer token; the server resolves the player identity from the session and ignores client-supplied player IDs.
 - `POST /api/construction` — start a country building after checking and deducting its resource costs. Building types: `farm`, `lumber_mill`, `quarry`, `mine`, `coal_mine`, `oil_well`, `market`.
@@ -36,4 +38,4 @@ Open http://127.0.0.1:8787/ to serve the browser prototype.
 The SQLite database is created at `server/imperion.sqlite` by default. Set `IMPERION_DB` to change its location.
 
 ## Important security boundary
-This is a **local development prototype**, not a public game server. Player actions now require a server-issued guest bearer token. Only a SHA-256 hash of each token is stored in SQLite; tokens expire after 30 days. The browser keeps the guest identity and token in local storage. This is a device-bound guest session, **not a recoverable account**: there is no email/password login, account recovery, or multi-device identity yet. The public deployment boundary remains unchanged: add real accounts and recovery, HTTPS, strict origin/CSRF policy, rate limiting, stronger authorization checks, database migration/versioning, backups, monitoring, and production hosting configuration before exposing the server to the internet.
+This is a **local development prototype**, not a public game server. Player actions require a server-issued bearer token. Only a SHA-256 hash of each token is stored in SQLite; tokens expire after 30 days. Players can register an email/password account to bind their current guest progress, then log in from another browser or device. Passwords use Node.js `scrypt` with a per-account random salt; login and registration attempts are throttled per IP in process memory. This is an initial account milestone, not yet production-ready: add email verification, password reset/recovery, stronger distributed rate limiting, HTTPS, strict origin/CSRF policy, broader authorization tests, database migration/versioning, backups, monitoring, and production hosting configuration before exposing the server to the internet.
