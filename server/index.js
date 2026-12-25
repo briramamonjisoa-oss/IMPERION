@@ -998,6 +998,8 @@ const server = http.createServer((req, res) => {
         if(!owner||!fleet||!target)return json(res,403,{error:"Flotte ou port de destination invalide"});
         const busy=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(fleet.id);
         if(busy)return json(res,409,{error:"Cette flotte est déjà en déplacement"});
+        const activeBattle=db.prepare("SELECT 1 FROM naval_battles WHERE status='active' AND (attacker_fleet_id=? OR defender_fleet_id=?)").get(fleet.id,fleet.id);
+        if(activeBattle)return json(res,409,{error:"Cette flotte est engagée dans une bataille navale"});
         const escortReservation=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS quantity FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(fleet.id);
         if(escortReservation.quantity>0)return json(res,409,{error:"Cette flotte est engagée dans l'escorte d'un convoi et ne peut pas partir"});
         const origin=db.prepare("SELECT * FROM cities WHERE id=?").get(fleet.city_id);
