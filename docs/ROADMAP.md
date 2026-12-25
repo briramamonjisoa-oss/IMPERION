@@ -47,7 +47,8 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add AI country economic development, housing expansion, and personality-based army recruitment.
 - [x] Let AI evaluate player diplomacy proposals using its personality and shared-enemy context.
 - [x] Let AI prioritize city fortifications during war.
-- [ ] Add autonomous AI land offensives, tactical battlefield decisions, and strategic war goals.
+- [x] Add autonomous AI land offensives, target selection, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment.
+- [ ] Expand tactical battlefield decisions and strategic war goals.
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 - [x] Add intercity road construction with distance-based resource costs and completion timers.
 - [x] Add basic commercial income and prosperity bonuses for connected cities.
@@ -75,7 +76,8 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 ## Phase 4 — Persistent world simulation
 - [x] Make AI countries develop their economies, recruit armies, expand housing, and build naval infrastructure.
 - [x] Add AI wartime recruitment, city fortification, diplomatic decisions, and naval patrol behavior.
-- [ ] Add autonomous AI land offensives, strategic war goals, and tactical combat decisions.
+- [x] Add autonomous AI land offensives, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment.
+- [ ] Expand strategic war goals and tactical combat decisions.
 - [ ] Add production, construction, and research progression.
 - [x] Add player-to-player diplomacy proposals and acceptance/rejection.
 - [x] Add AI diplomatic acceptance/rejection rules.
@@ -116,3 +118,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Build city fortifications during wartime and expand housing near population capacity.
 - [x] Evaluate diplomatic proposals to AI-controlled countries and record their decisions in the world event history.
 - [x] Add authenticated account sessions and persistent event catch-up to the prototype server.
+
+- [x] Coordinate AI armies so separate groups distribute pressure across distinct enemy targets.
