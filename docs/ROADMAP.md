@@ -40,7 +40,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Include port coordinates as the first and last waypoint in sea routes so fleet markers travel from and to the port instead of jumping between port and ocean-grid nodes.
 - [x] Add country and province control records (prototype scope; full ownership rules remain).
 - [x] Add initial resource economy and storage (basic rates only).
-- [ ] Implement worker orders, gathering, and terrain-aware construction.
+- [x] Add persistent villager gathering orders for food, wood, and stone in controlled provinces (server-side timed production; terrain-aware construction remains TODO).
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
