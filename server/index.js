@@ -86,6 +86,20 @@ db.exec(`
     last_update_at INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'moving'
   );
+  CREATE TABLE IF NOT EXISTS battles (
+    id TEXT PRIMARY KEY,
+    attacker_group_id TEXT NOT NULL,
+    defender_group_id TEXT NOT NULL,
+    attacker_country TEXT NOT NULL,
+    defender_country TEXT NOT NULL,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    attacker_losses INTEGER NOT NULL DEFAULT 0,
+    defender_losses INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    started_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
 `);
 
 
@@ -142,6 +156,31 @@ function advanceWorld() {
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
   db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?").run(timestamp);
+  // Resolve persistent battles in discrete server-side rounds.
+  const activeBattles=db.prepare("SELECT * FROM battles WHERE status='active'").all();
+  for(const battle of activeBattles){
+    const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.attacker_group_id);
+    const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.defender_group_id);
+    if(!attacker||!defender||attacker.quantity<=0||defender.quantity<=0){
+      db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+      continue;
+    }
+    const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='battle.round' AND json_extract(payload,'$.battleId')=?").get(battle.id)?.t||battle.started_at;
+    if(timestamp-lastRound<10_000)continue;
+    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity;
+    const defendPower=(power[defender.unit_type]||1)*defender.quantity;
+    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(defendPower/Math.max(1,attackPower)*Math.random()*2)));
+    const defenderLoss=Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,defendPower)*Math.random()*2)));
+    db.transaction(()=>{
+      db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(attackerLoss,attacker.id);
+      db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(defenderLoss,defender.id);
+      db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss}),timestamp);
+      if(attacker.quantity-attackerLoss<=0||defender.quantity-defenderLoss<=0)
+        db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+    })();
+  }
   const movingOrders=db.prepare("SELECT * FROM unit_orders WHERE status='moving'").all();
   for(const order of movingOrders){
     const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(order.group_id);
@@ -206,7 +245,8 @@ function getSnapshot() {
   const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
-  return { world, players, construction: builds, economies, populations, units, recruitment, orders, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
+  return { world, players, construction: builds, economies, populations, units, recruitment, orders, battles, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -221,6 +261,30 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
+  }
+  if (req.method === "POST" && url.pathname === "/api/attack") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.targetGroupId);
+        if(!owner||!attacker||attacker.country_code!==owner.country_code)return json(res,403,{error:"Armée attaquante non autorisée"});
+        if(!defender||defender.country_code===owner.country_code)return json(res,400,{error:"Cible ennemie invalide"});
+        if(attacker.quantity<=0||defender.quantity<=0)return json(res,409,{error:"Groupe militaire vide"});
+        if(Math.hypot(attacker.x-defender.x,attacker.y-defender.y)>160)return json(res,409,{error:"L'ennemi est trop éloigné"});
+        const existing=db.prepare("SELECT id FROM battles WHERE status='active' AND ((attacker_group_id=? AND defender_group_id=?) OR (attacker_group_id=? AND defender_group_id=?))").get(attacker.id,defender.id,defender.id,attacker.id);
+        if(existing)return json(res,409,{error:"Un combat est déjà engagé"});
+        const id=crypto.randomUUID(),startedAt=Date.now();
+        db.prepare("INSERT INTO battles(id,attacker_group_id,defender_group_id,attacker_country,defender_country,x,y,started_at) VALUES(?,?,?,?,?,?,?,?)").run(id,attacker.id,defender.id,attacker.country_code,defender.country_code,(attacker.x+defender.x)/2,(attacker.y+defender.y)/2,startedAt);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.started',?,?)").run(JSON.stringify({battleId:id,attackerGroupId:attacker.id,defenderGroupId:defender.id}),startedAt);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,battleId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
   }
   if (req.method === "POST" && url.pathname === "/api/unit-order") {
     let body = "";
