@@ -557,12 +557,16 @@ function advanceAI(timestamp) {
           group.x=spawn.x;group.y=spawn.y;
         }
         if(!enemyGroups.length)continue;
-        const target=enemyGroups.map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
-          .sort((a,b)=>a.distance-b.distance)[0];
-        if(!target)continue;
         const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
         const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
-        const enemyStrength=(unitPower[target.enemy.unit_type]||1)*target.enemy.quantity;
+        const target=enemyGroups.map(enemy=>{
+          const distance=Math.hypot(group.x-enemy.x,group.y-enemy.y);
+          const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
+          const strengthPenalty=Math.max(0,enemyStrength-ownStrength)*0.08;
+          return {enemy,distance,enemyStrength,score:distance+strengthPenalty};
+        }).sort((a,b)=>a.score-b.score)[0];
+        if(!target)continue;
+        const enemyStrength=target.enemyStrength;
         if(target.distance<=8&&ownStrength<enemyStrength*0.65){
           const safeTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(ai.country_code)
             .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
