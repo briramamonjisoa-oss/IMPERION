@@ -25,15 +25,16 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Prototype terrain-aware pathfinding.
 
 ## Phase 2 — Online foundation
-- [ ] Create the authoritative game server.
-- [ ] Add secure player accounts and authentication.
-- [ ] Define country selection, ownership, and claim-conflict rules.
-- [ ] Create persistent storage for world state.
-- [ ] Implement server-side world time and simulation ticks.
-- [ ] Implement timestamp-based offline progression.
-- [ ] Add real-time synchronization for connected clients.
-- [ ] Add reconnect handling and event history.
-- [ ] Validate all important player actions on the server.
+- [x] Create the authoritative Node.js game server (local prototype; production hosting remains TODO).
+- [x] Add guest sessions, email/password registration, login, logout, hashed passwords, and expiring bearer sessions (production hardening remains TODO).
+- [x] Define country ownership and prevent duplicate country claims.
+- [x] Persist world state in SQLite (production database operations remain TODO).
+- [x] Implement server-side timestamp-based world simulation.
+- [x] Add real-time WebSocket world snapshots (read-only client channel).
+- [x] Add reconnect handling and persistent world event catch-up.
+- [x] Validate ownership for core player actions on the server.
+- [ ] Harden authentication for production, including email verification, password recovery, distributed rate limiting, and origin/CSRF controls.
+- [ ] Validate long offline periods and bounded catch-up performance.
 
 ## Phase 3 — First complete gameplay loop
 - [x] Include port coordinates as the first and last waypoint in sea routes so fleet markers travel from and to the port instead of jumping between port and ocean-grid nodes.
@@ -43,7 +44,10 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders (pathfinding remains TODO).
 - [x] Add basic persistent combat rounds, garrisons, fortifications, and province capture (tactical RTS combat remains TODO).
-- [x] Add basic AI country economic development and recruitment (strategic AI remains TODO).
+- [x] Add AI country economic development, housing expansion, and personality-based army recruitment.
+- [x] Let AI evaluate player diplomacy proposals using its personality and shared-enemy context.
+- [x] Let AI prioritize city fortifications during war.
+- [ ] Add autonomous AI land offensives, tactical battlefield decisions, and strategic war goals.
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 - [x] Add intercity road construction with distance-based resource costs and completion timers.
 - [x] Add basic commercial income and prosperity bonuses for connected cities.
@@ -69,9 +73,14 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Add terrain-aware road routing, bridges, and advanced land logistics.
 
 ## Phase 4 — Persistent world simulation
-- [ ] Make AI countries develop and act continuously.
+- [x] Make AI countries develop their economies, recruit armies, expand housing, and build naval infrastructure.
+- [x] Add AI wartime recruitment, city fortification, diplomatic decisions, and naval patrol behavior.
+- [ ] Add autonomous AI land offensives, strategic war goals, and tactical combat decisions.
 - [ ] Add production, construction, and research progression.
-- [ ] Add diplomacy, trade, alliances, and war.
+- [x] Add player-to-player diplomacy proposals and acceptance/rejection.
+- [x] Add AI diplomatic acceptance/rejection rules.
+- [x] Add trade offers, escrow, acceptance/rejection, and AI trade decisions.
+- [x] Add alliances, non-aggression pacts, and war declarations (AI behavior remains basic).
 - [x] Add initial territory control and province conquest rules (needs balancing and broader tests).
 - [ ] Add visibility, reconnaissance, and terrain advantages.
 - [ ] Make offline progress bounded and safe after long absences.
@@ -100,3 +109,10 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add automatic assignment of an available warship from the departure port to protect a merchant shipment.
 - [x] Score enemy warship presence near friendly ports and prioritize threatened ports for AI patrol routing.
 - [x] Add coordinated AI naval patrol formations from the same port (shared target and synchronized departure).
+
+
+## Recent AI and online milestones
+- [x] Increase AI army targets during active wars and select unit types according to country personality.
+- [x] Build city fortifications during wartime and expand housing near population capacity.
+- [x] Evaluate diplomatic proposals to AI-controlled countries and record their decisions in the world event history.
+- [x] Add authenticated account sessions and persistent event catch-up to the prototype server.
