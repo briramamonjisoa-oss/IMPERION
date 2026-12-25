@@ -1090,7 +1090,7 @@ const server = http.createServer((req, res) => {
             .run(JSON.stringify({shipmentId:id,fromCountry:owner.country_code,toCountry:destination.country_code,fromCity:origin.name,toCity:destination.name,resource,amount,distance,transport:"ship"}),now);
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
-        return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"ship",snapshot});
+        return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"ship",escortFleetId:escort?.id||null,escortQuantity:escort?input.escortQuantity:0,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
