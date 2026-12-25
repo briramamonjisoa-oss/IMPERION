@@ -1,7 +1,7 @@
 "use strict";
 
 function parseStreetNode(value) {
-  const match = /^street-(\\d+)-(\\d+)$/.exec(String(value || ""));
+  const match = /^street-(\d+)-(\d+)$/.exec(String(value || ""));
   return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
 }
 
