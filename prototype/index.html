@@ -184,9 +184,23 @@ resize();requestAnimationFrame(loop);
 <script>
 (()=> {
  const $=id=>document.getElementById(id);
- const api=async(path,options={})=>{const r=await fetch(path,{...options,headers:{'content-type':'application/json',...(options.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||'Erreur serveur');return data};
- let playerId=localStorage.getItem('imperion_demo_player');
- if(!playerId){playerId='demo-'+crypto.randomUUID();localStorage.setItem('imperion_demo_player',playerId)}
+ let playerId=localStorage.getItem('imperion_guest_player');
+ if(!playerId||!/^guest-[a-f0-9-]{36}$/i.test(playerId)){playerId='guest-'+crypto.randomUUID();localStorage.setItem('imperion_guest_player',playerId)}
+ let sessionToken=localStorage.getItem('imperion_session_token');
+ const ensureSession=async()=>{
+  if(sessionToken)return sessionToken;
+  const response=await fetch('/api/auth/guest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerId})});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'Impossible de créer la session');
+  sessionToken=data.token;localStorage.setItem('imperion_session_token',sessionToken);return sessionToken;
+ };
+ const api=async(path,options={})=>{
+  const token=await ensureSession();
+  const r=await fetch(path,{...options,headers:{'content-type':'application/json','authorization':'Bearer '+token,...(options.headers||{})}});
+  const data=await r.json();
+  if(r.status===401){sessionToken=null;localStorage.removeItem('imperion_session_token')}
+  if(!r.ok)throw new Error(data.error||'Erreur serveur');return data
+ };
  let selectedCountry=null;
  function status(s){$('networkStatus').textContent=s}
  function updateTerritoryInfo(){
