@@ -1,6 +1,6 @@
 "use strict";
-// Schematic major-river corridors for early strategic gameplay only.
-// These lines are approximations, not surveyed river geometry or navigation data.
+// Schematic river corridors and crossing points for strategic gameplay only.
+// Neither the rivers nor crossing locations are surveyed geographic data.
 const RIVERS=[
 {name:"Amazon",line:[[-74,-4],[-68,-3],[-62,-3],[-56,-2],[-50,-1]]},
 {name:"Nile",line:[[30,-3],[31,5],[32,15],[31,24]]},
@@ -22,6 +22,15 @@ const RIVERS=[
 {name:"Murray-Darling",line:[[145,-34],[142,-35],[139,-35],[138,-35]]},
 {name:"Parana",line:[[-54,-15],[-56,-22],[-58,-27],[-59,-34]]}
 ];
+// Illustrative fixed crossing corridors; no claim that these are exact bridge locations.
+const BRIDGES=[
+{name:"Lower Rhine corridor",x:4.9,y:51.9,radiusKm:35},
+{name:"Danube central corridor",x:19.0,y:45.8,radiusKm:35},
+{name:"Mississippi central corridor",x:-90.2,y:35.0,radiusKm:40},
+{name:"Nile delta corridor",x:31.2,y:30.0,radiusKm:35},
+{name:"Yangtze central corridor",x:112.0,y:30.8,radiusKm:40},
+{name:"Ganges central corridor",x:85.5,y:25.5,radiusKm:35}
+];
 function local(p,o){const lat=(p.y+o.y)*Math.PI/360;return{x:(((p.x-o.x+540)%360)-180)*111.32*Math.cos(lat),y:(p.y-o.y)*111.32};}
 function intersects(a,b,c,d){
  const p={x:0,y:0},q=local(b,a),r=local(c,a),s=local(d,a);
@@ -29,18 +38,21 @@ function intersects(a,b,c,d){
  const o1=cross(p,q,r),o2=cross(p,q,s),o3=cross(r,s,p),o4=cross(r,s,q);
  return ((o1<=0&&o2>=0)||(o1>=0&&o2<=0))&&((o3<=0&&o4>=0)||(o3>=0&&o4<=0));
 }
+function distanceKm(a,b){const lat=(a.y+b.y)*Math.PI/360;return Math.hypot((((a.x-b.x+540)%360)-180)*111.32*Math.cos(lat),(a.y-b.y)*111.32);}
 function createApproximateRiverSampler(){
  function crossingFactor(a,b){
-  let count=0;
+  let count=0,bridgeNear=false;
   for(const river of RIVERS){
-   let hit=false;
    for(let i=1;i<river.line.length;i++){
-    if(intersects(a,b,{x:river.line[i-1][0],y:river.line[i-1][1]},{x:river.line[i][0],y:river.line[i][1]})){hit=true;break;}
+    if(intersects(a,b,{x:river.line[i-1][0],y:river.line[i-1][1]},{x:river.line[i][0],y:river.line[i][1]})){count++;break;}
    }
-   if(hit)count++;
   }
-  return count?1+Math.min(1.2,count*.45):1;
+  if(!count)return 1;
+  const mid={x:(a.x+(((b.x-a.x+540)%360)-180)/2+540)%360-180,y:(a.y+b.y)/2};
+  for(const bridge of BRIDGES)if(distanceKm(mid,{x:bridge.x,y:bridge.y})<=bridge.radiusKm){bridgeNear=true;break;}
+  if(bridgeNear)return 1.08;
+  return 1+Math.min(1.2,count*.45);
  }
- return {crossingFactor,source:"schematic-major-river-approximation",approximate:true};
+ return {crossingFactor,source:"schematic-major-river-and-crossing-approximation",approximate:true,bridges:BRIDGES};
 }
-module.exports={createApproximateRiverSampler,RIVERS};
+module.exports={createApproximateRiverSampler,RIVERS,BRIDGES};
