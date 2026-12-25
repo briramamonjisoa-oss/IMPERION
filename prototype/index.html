@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IMPERION — Prototype jouable</title>
+<style>
+:root{color-scheme:dark;--gold:#d8b66a;--panel:rgba(12,18,25,.9);--line:#34414b}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:Inter,system-ui,Segoe UI,sans-serif;color:#f3f0e8}
+#game{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.hud{position:fixed;z-index:2;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px #0008;backdrop-filter:blur(8px)}
+.top{top:12px;left:12px;right:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;flex-wrap:wrap}
+.brand{font-weight:900;letter-spacing:.18em;color:var(--gold);font-size:18px}.resources{display:flex;gap:16px;flex-wrap:wrap;font-size:13px}.resources b{color:#fff}
+.controls{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;padding:7px 11px;font-weight:650;cursor:pointer}button:hover,button.active{border-color:var(--gold);color:var(--gold);background:#30352f}
+.side{left:12px;bottom:12px;width:min(290px,calc(100vw - 24px));padding:13px;font-size:13px;line-height:1.5}
+.side h2{margin:0 0 7px;font-size:14px;color:var(--gold);letter-spacing:.08em}.muted{color:#aab5bc}.selection{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.hint{right:12px;bottom:12px;padding:10px 13px;font-size:12px;color:#c5cdd2;max-width:320px}
+@media(max-width:650px){.top{align-items:flex-start}.resources{gap:9px;font-size:12px}.hint{display:none}.side{font-size:12px}}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Carte stratégique IMPERION"></canvas>
+<header class="hud top"><div class="brand">IMPERION</div><div class="resources"><span>🍎 Nourriture <b id="food">250</b></span><span>🪵 Bois <b id="wood">180</b></span><span>🪨 Pierre <b id="stone">120</b></span><span>🪙 Or <b id="gold">90</b></span></div><div class="controls"><button id="pause">Ⅱ Pause</button><button data-speed="1" class="active">×1</button><button data-speed="2">×2</button><button data-speed="5">×5</button><button data-speed="10">×10</button></div></header>
+<aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Objectif du prototype : explorer, déplacer le villageois et observer l'évolution des ressources.</div></aside>
+<div class="hud hint">Clic : sélectionner · Clic droit : déplacer · Glisser : déplacer la caméra · Molette : zoom</div>
+<script>
+(()=> {
+const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,paused=false,speed=1,tick=0;
+let res={food:250,wood:180,stone:120,gold:90};
+const tile=54,cols=54,rows=42;
+let map=[];
+let unit={x:13*tile,y:15*tile,hp:100,selected:false,target:null};
+let village={x:11*tile,y:14*tile};
+let seed=9271;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+for(let y=0;y<rows;y++){let row=[];for(let x=0;x<cols;x++){let n=Math.sin(x*.19)*.22+Math.cos(y*.16)*.2+Math.sin((x+y)*.11)*.16+(rand()-.5)*.24;let type=n<-.25?'water':n<-.02?'grass':n<.22?'forest':n<.4?'hill':'mountain';row.push({type,variation:rand()});}map.push(row)}
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0);draw()}
+addEventListener('resize',resize);
+function screen(x,y){return{x:(x-cam.x)*zoom+W/2,y:(y-cam.y)*zoom+H/2}}
+function world(x,y){return{x:(x-W/2)/zoom+cam.x,y:(y-H/2)/zoom+cam.y}}
+function drawTile(x,y,t){let p=screen(x*tile,y*tile),s=tile*zoom;if(p.x<-s||p.y<-s||p.x>W+s||p.y>H+s)return;
+const colors={water:'#28546a',grass:'#667c4c',forest:'#385d42',hill:'#82734c',mountain:'#777d7c'};
+ctx.fillStyle=colors[t.type];ctx.fillRect(p.x,p.y,s+1,s+1);
+ctx.globalAlpha=.12;ctx.fillStyle=t.variation>.5?'#fff':'#000';ctx.fillRect(p.x,p.y,s,s);ctx.globalAlpha=1;
+if(t.type==='forest'){ctx.fillStyle='#244331';ctx.beginPath();ctx.arc(p.x+s*.5,p.y+s*.48,s*.22,0,Math.PI*2);ctx.fill();ctx.fillStyle='#527b50';ctx.beginPath();ctx.arc(p.x+s*.42,p.y+s*.39,s*.17,0,Math.PI*2);ctx.fill()}
+if(t.type==='hill'||t.type==='mountain'){let h=(t.type==='mountain'?.38:.19)*s;ctx.fillStyle=t.type==='mountain'?'#555e61':'#6d694c';ctx.beginPath();ctx.moveTo(p.x+s*.08,p.y+s*.83);ctx.lineTo(p.x+s*.52,p.y+s*.12);ctx.lineTo(p.x+s*.92,p.y+s*.83);ctx.closePath();ctx.fill();ctx.fillStyle=t.type==='mountain'?'#c5c9c5':'#aaa078';ctx.beginPath();ctx.moveTo(p.x+s*.52,p.y+s*.12);ctx.lineTo(p.x+s*.72,p.y+s*.48);ctx.lineTo(p.x+s*.55,p.y+s*.43);ctx.closePath();ctx.fill();ctx.fillStyle='#0003';ctx.fillRect(p.x,p.y+s*.83,s,h*.2)}
+}
+function draw(){ctx.clearRect(0,0,W,H);let a=world(0,0),b=world(W,H);for(let y=Math.max(0,Math.floor(a.y/tile)-1);y<Math.min(rows,Math.ceil(b.y/tile)+1);y++)for(let x=Math.max(0,Math.floor(a.x/tile)-1);x<Math.min(cols,Math.ceil(b.x/tile)+1);x++)drawTile(x,y,map[y][x]);
+let v=screen(village.x,village.y),u=screen(unit.x,unit.y),s=tile*zoom;
+ctx.fillStyle='#0006';ctx.beginPath();ctx.ellipse(v.x,v.y+s*.28,s*.45,s*.2,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#b9a16a';ctx.fillRect(v.x-s*.27,v.y-s*.35,s*.54,s*.5);ctx.fillStyle='#56402a';ctx.beginPath();ctx.moveTo(v.x-s*.35,v.y-s*.34);ctx.lineTo(v.x,v.y-s*.65);ctx.lineTo(v.x+s*.35,v.y-s*.34);ctx.fill();ctx.fillStyle='#eee2bd';ctx.fillRect(v.x-s*.07,v.y-s*.12,s*.14,s*.27);
+ctx.fillStyle='#0007';ctx.beginPath();ctx.ellipse(u.x,u.y+s*.2,s*.23,s*.1,0,0,Math.PI*2);ctx.fill();if(unit.selected){ctx.strokeStyle='#f3d16f';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(u.x,u.y+s*.18,s*.32,s*.16,0,0,Math.PI*2);ctx.stroke()}
+ctx.fillStyle='#d9c49b';ctx.beginPath();ctx.arc(u.x,u.y-s*.12,s*.14,0,Math.PI*2);ctx.fill();ctx.fillStyle='#416d9a';ctx.fillRect(u.x-s*.13,u.y-s*.02,s*.26,s*.32);ctx.fillStyle='#ddd';ctx.fillRect(u.x-s*.18,u.y+s*.27,s*.12,s*.16);ctx.fillRect(u.x+s*.06,u.y+s*.27,s*.12,s*.16);
+if(unit.target){let t=screen(unit.target.x,unit.target.y);ctx.strokeStyle='#f3d16f';ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(u.x,u.y);ctx.lineTo(t.x,t.y);ctx.stroke();ctx.setLineDash([])}
+}
+function update(dt){if(paused)return;tick+=dt*speed; if(unit.target){let dx=unit.target.x-unit.x,dy=unit.target.y-unit.y,d=Math.hypot(dx,dy),step=dt*speed*75;if(d<step){unit.x=unit.target.x;unit.y=unit.target.y;unit.target=null}else{unit.x+=dx/d*step;unit.y+=dy/d*step}}
+if(tick>3){let n=Math.floor(tick/3);tick%=3;res.food+=n;res.wood+=Math.floor(n*.35);res.stone+=Math.floor(n*.15);$('food').textContent=res.food;$('wood').textContent=res.wood;$('stone').textContent=res.stone;$('gold').textContent=res.gold}
+draw()}
+let last=performance.now();function loop(now){let dt=Math.min((now-last)/1000,.05);last=now;update(dt);requestAnimationFrame(loop)}
+function pointer(e){let r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);let p=pointer(e);drag={x:p.x,y:p.y,cx:cam.x,cy:cam.y,moved:false,button:e.button};});
+canvas.addEventListener('pointermove',e=>{if(!drag)return;let p=pointer(e),dx=p.x-drag.x,dy=p.y-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;if(drag.moved){cam.x=drag.cx-dx/zoom;cam.y=drag.cy-dy/zoom;draw()}});
+canvas.addEventListener('pointerup',e=>{if(!drag)return;let p=pointer(e),moved=drag.moved,button=drag.button;drag=null;if(moved)return;let q=world(p.x,p.y);if(button===2){unit.target={x:q.x,y:q.y};$('status').textContent='Ordre transmis : le villageois rejoint la position indiquée.';return}if(Math.hypot(q.x-unit.x,q.y-unit.y)<tile*.6){unit.selected=true;$('selection').innerHTML='<b>Villageois — bâtisseur</b><br>❤️ 100 / 100 · Vitesse : normale<br><span class="muted">Clic droit sur le terrain pour le déplacer.</span>'}else{unit.selected=false;$('selection').innerHTML='<b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span>'}draw()});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('wheel',e=>{e.preventDefault();let old=zoom;zoom=Math.max(.55,Math.min(2.2,zoom*(e.deltaY<0?1.12:.89)));draw()},{passive:false});
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Reprendre':'Ⅱ Pause'};
+document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>{speed=+b.dataset.speed;document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('active',x===b))});
+cam.x=cols*tile/2;cam.y=rows*tile/2;resize();requestAnimationFrame(loop);
+})();
+</script>
+</body></html>
