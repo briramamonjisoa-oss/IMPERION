@@ -478,6 +478,21 @@ function advanceWorld() {
       break;
     }
   }
+  const idleAIPatrols=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id))").all();
+  for(const fleet of idleAIPatrols){
+    const ports=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='port' AND b.durability>0 WHERE c.country_code=? AND c.id<>? ORDER BY c.population DESC").all(fleet.country_code,fleet.city_id);
+    if(!ports.length)continue;
+    const origin=db.prepare("SELECT * FROM cities WHERE id=?").get(fleet.city_id);if(!origin)continue;
+    const originPoint=provinceCenter(origin.territory_id);if(!originPoint)continue;
+    const candidates=ports.map(city=>({city,point:provinceCenter(city.territory_id)})).filter(item=>item.point).sort((a,b)=>{const dx=(item)=>((item.point.x-originPoint.x+540)%360)-180;return Math.hypot(dx(a)*Math.cos(originPoint.y*Math.PI/180),a.point.y-originPoint.y)-Math.hypot(dx(b)*Math.cos(originPoint.y*Math.PI/180),b.point.y-originPoint.y);});
+    for(const candidate of candidates){
+      const route=buildSeaRoute(originPoint,candidate.point);if(!route)continue;
+      const distance=routeDistance(route),duration=Math.max(60,Math.ceil(distance*5)),orderId=crypto.randomUUID();
+      db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at,status) VALUES(?,?,?,?,?,?,?,?, 'sailing')").run(orderId,fleet.id,fleet.country_code,origin.id,candidate.city.id,JSON.stringify(route),timestamp,timestamp+duration*1000);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_patrol_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,countryCode:fleet.country_code,fromCityId:origin.id,targetCityId:candidate.city.id,duration}),timestamp);
+      break;
+    }
+  }
   const dueFleetOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' AND arrives_at<=?").all(timestamp);
   for(const order of dueFleetOrders){
     const target=db.prepare("SELECT id,country_code FROM cities WHERE id=?").get(order.target_city_id);
