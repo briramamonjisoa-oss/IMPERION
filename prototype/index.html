@@ -51,6 +51,13 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="fleetType"><option value="merchant_ship">Navire marchand</option><option value="warship">Navire de guerre</option></select>
 <select id="fleetQuantity"><option value="1">1 navire</option><option value="2">2 navires</option><option value="3">3 navires</option><option value="5">5 navires</option></select>
 <button id="buildFleet" disabled>Construire la flotte</button>
+<select id="moveFleet"><option value="">Flotte à déplacer</option></select>
+<select id="fleetDestination"><option value="">Port de destination</option></select>
+<button id="sailFleet" disabled>Déplacer la flotte</button>
+<select id="attackFleet"><option value="">Votre flotte de guerre</option></select>
+<select id="enemyFleet"><option value="">Flotte ennemie</option></select>
+<button id="navalAttack" disabled>Engager bataille navale</button>
+<div class="statusline" id="navalStatus">Les flottes attendent leurs ordres.</div>
 </div>
 <div class="online"><h2>ARMÉE ET RECRUTEMENT</h2>
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
@@ -166,6 +173,7 @@ resize();requestAnimationFrame(loop);
   const stats=window.imperionView?.getTerritoryStats(code)||{provinces:0,resources:0};
   $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+stats.provinces+' provinces/États cartographiés · '+stats.resources+' gisements de jeu';
  }
+ function allCitiesForNaval(cities){return cities||[]}
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
@@ -244,6 +252,26 @@ resize();requestAnimationFrame(loop);
   fleetCity.innerHTML='<option value="">Ville avec chantier naval</option>'+fleetCities.map(city=>'<option value="'+city.id+'">'+city.name+'</option>').join('');
   if(fleetCities.some(city=>city.id===oldFleetCity))fleetCity.value=oldFleetCity;
   $('buildFleet').disabled=!me||!fleetCity.value;
+  const moveFleet=$('moveFleet'),oldMoveFleet=moveFleet.value;
+  moveFleet.innerHTML='<option value="">Flotte à déplacer</option>'+fleets.map(f=>'<option value="'+f.id+'">'+f.quantity+' × '+(f.ship_type==='warship'?'navire de guerre':'navire marchand')+' · '+(cities.find(c=>c.id===f.city_id)?.name||'port')+'</option>').join('');
+  if(fleets.some(f=>f.id===oldMoveFleet))moveFleet.value=oldMoveFleet;
+  const sailingIds=new Set((snapshot.navalOrders||[]).map(o=>o.fleet_id));
+  if(sailingIds.has(moveFleet.value))moveFleet.value='';
+  const fleetDestination=$('fleetDestination'),oldDestination=fleetDestination.value;
+  fleetDestination.innerHTML='<option value="">Port de destination</option>'+allCitiesForNaval(snapshot.cities).map(c=>'<option value="'+c.id+'">'+c.name+' ('+c.country_code+')</option>').join('');
+  if((snapshot.cities||[]).some(c=>c.id===oldDestination))fleetDestination.value=oldDestination;
+  $('sailFleet').disabled=!me||!moveFleet.value||!fleetDestination.value;
+  const attackFleet=$('attackFleet'),oldAttackFleet=attackFleet.value;
+  attackFleet.innerHTML='<option value="">Votre flotte de guerre</option>'+fleets.filter(f=>f.ship_type==='warship'&&f.health>0).map(f=>'<option value="'+f.id+'">'+f.quantity+' navire(s) · '+f.health+'% coque</option>').join('');
+  if(fleets.some(f=>f.id===oldAttackFleet))attackFleet.value=oldAttackFleet;
+  const enemyFleets=(snapshot.fleets||[]).filter(f=>f.country_code!==selectedCountry&&f.ship_type==='warship'&&f.health>0);
+  const enemyFleet=$('enemyFleet'),oldEnemy=enemyFleet.value;
+  enemyFleet.innerHTML='<option value="">Flotte ennemie</option>'+enemyFleets.map(f=>'<option value="'+f.id+'">'+f.country_code+' · '+f.quantity+' navire(s)</option>').join('');
+  if(enemyFleets.some(f=>f.id===oldEnemy))enemyFleet.value=oldEnemy;
+  $('navalAttack').disabled=!me||!attackFleet.value||!enemyFleet.value;
+  const activeNaval=(snapshot.navalBattles||[]).filter(b=>b.status==='active'&&(b.attacker_country===selectedCountry||b.defender_country===selectedCountry));
+  const sailing=(snapshot.navalOrders||[]).filter(o=>o.country_code===selectedCountry);
+  $('navalStatus').textContent=(sailing.length?sailing.length+' flotte(s) en mer. ':'')+(activeNaval.length?activeNaval.length+' bataille(s) navale(s) en cours. ':'')||'Les flottes attendent leurs ordres.';
   const cityById=new Map(cities.map(city=>[city.id,city]));
   $('roadStatus').textContent=roads.length?roads.map(road=>(cityById.get(road.from_city_id)?.name||'Ville')+' ↔ '+(cityById.get(road.to_city_id)?.name||'Ville')+' · '+(road.completed?'Route commerciale active':'Construction en cours')).join(' | '):'Aucune route. Construisez au moins deux villes pour ouvrir un axe commercial.';
 
@@ -290,6 +318,10 @@ resize();requestAnimationFrame(loop);
   catch(e){status(e.message)}
  });
  $('fleetCity').addEventListener('change',()=>{$('buildFleet').disabled=!selectedCountry||!$('fleetCity').value});
+ const refreshNavalActions=()=>{$('sailFleet').disabled=!selectedCountry||!$('moveFleet').value||!$('fleetDestination').value;$('navalAttack').disabled=!selectedCountry||!$('attackFleet').value||!$('enemyFleet').value};
+ ['moveFleet','fleetDestination','attackFleet','enemyFleet'].forEach(id=>$(id).addEventListener('change',refreshNavalActions));
+ $('sailFleet').addEventListener('click',async()=>{try{const result=await api('/api/naval/move',{method:'POST',body:JSON.stringify({playerId,fleetId:$('moveFleet').value,targetCityId:$('fleetDestination').value})});renderWorld(result.snapshot);status('Flotte en route vers le port choisi.')}catch(e){status(e.message)}});
+ $('navalAttack').addEventListener('click',async()=>{try{const result=await api('/api/naval/attack',{method:'POST',body:JSON.stringify({playerId,attackerFleetId:$('attackFleet').value,defenderFleetId:$('enemyFleet').value})});renderWorld(result.snapshot);status('Bataille navale engagée. Les rounds sont résolus par le serveur.')}catch(e){status(e.message)}});
  ['seaFrom','seaTo','seaAmount','seaEscort'].forEach(id=>$(id).addEventListener('change',refreshShipButton));
  $('dispatchShip').addEventListener('click',async()=>{
   try{const result=await api('/api/dispatch-sea',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('seaFrom').value,toCityId:$('seaTo').value,resource:$('seaResource').value,amount:Number($('seaAmount').value),escortFleetId:$('seaEscort').value||null,escortQuantity:1})});renderWorld(result.snapshot);status('Navire marchand expédié. Livraison prévue à son arrivée.')}
