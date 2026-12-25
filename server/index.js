@@ -369,6 +369,10 @@ function advanceWorld() {
           if(battle.territory_id){
             db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
               .run(battle.attacker_country,timestamp,battle.territory_id,battle.defender_country);
+            db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-15) WHERE territory_id=? AND country_code=?")
+              .run(battle.attacker_country,battle.territory_id,battle.defender_country);
+            db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-20) WHERE territory_id=? AND country_code=?")
+              .run(battle.attacker_country,battle.territory_id,battle.defender_country);
             const abandoned=db.prepare("SELECT id,unit_type,quantity FROM garrisons WHERE territory_id=? AND owner_country=?").all(battle.territory_id,battle.defender_country);
             db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(battle.territory_id,battle.defender_country);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured',?,?)")
@@ -448,9 +452,8 @@ function advanceWorld() {
     const growth=Math.min(rate*hours,Math.max(0,5000+housing-city.population));
     const nextPopulation=city.population+growth;
     const nextLevel=nextPopulation>=100000?5:nextPopulation>=25000?4:nextPopulation>=5000?3:nextPopulation>=1500?2:1;
-    const nextEra=nextPopulation>=25000?"Renaissance":nextPopulation>=5000?"Moyen Âge":"Antiquité";
-    db.prepare("UPDATE cities SET population=?,level=?,prosperity=MAX(0,MIN(100,prosperity+?)),era=?,last_growth_at=? WHERE id=?")
-      .run(nextPopulation,nextLevel,fed?Math.min(2,hours):-Math.min(5,hours),nextEra,city.last_growth_at+hours*3_600_000,city.id);
+    db.prepare("UPDATE cities SET population=?,level=?,prosperity=MAX(0,MIN(100,prosperity+?)),last_growth_at=? WHERE id=?")
+      .run(nextPopulation,nextLevel,fed?Math.min(2,hours):-Math.min(5,hours),city.last_growth_at+hours*3_600_000,city.id);
     if(nextLevel>city.level)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.level_up',?,?)")
       .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
   }
