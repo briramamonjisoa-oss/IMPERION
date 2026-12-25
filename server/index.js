@@ -400,27 +400,36 @@ function advanceAI(timestamp) {
     if(timestamp-ai.last_action_at<60_000)continue;
     const pendingTrades=db.prepare("SELECT * FROM trades WHERE to_country=? AND status='pending' ORDER BY created_at").all(ai.country_code);
     for(const trade of pendingTrades){
+      const resources=["food","wood","stone","gold","iron","coal","oil"];
+      if(!resources.includes(trade.offer_resource)||!resources.includes(trade.request_resource)||
+        !Number.isInteger(trade.offer_amount)||!Number.isInteger(trade.request_amount)||
+        trade.offer_amount<1||trade.request_amount<1)continue;
       ensureEconomy(ai.country_code,timestamp);
+      ensureEconomy(trade.from_country,timestamp);
       const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
       const lowStock=stock[trade.offer_resource]<300;
       const fairOffer=trade.offer_amount>=Math.ceil(trade.request_amount*.75);
-      const accept=stock[trade.request_resource]>=trade.request_amount&&(lowStock||fairOffer);
-      db.transaction(()=>{
+      let accept=stock[trade.request_resource]>=trade.request_amount&&(lowStock||fairOffer);
+      const settlement=db.transaction(()=>{
+        const pending=db.prepare("SELECT id FROM trades WHERE id=? AND status='pending'").get(trade.id);
+        if(!pending)return {settled:false};
         if(accept){
-          db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+?,"+trade.request_resource+"="+trade.request_resource+"-? WHERE country_code=?")
-            .run(trade.offer_amount,trade.request_amount,ai.country_code);
-          ensureEconomy(trade.from_country,timestamp);
-          db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"+? WHERE country_code=?")
-            .run(trade.request_amount,trade.from_country);
-        }else{
-          ensureEconomy(trade.from_country,timestamp);
-          db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?")
-            .run(trade.offer_amount,trade.from_country);
+          const debit=db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"-? WHERE country_code=? AND "+trade.request_resource+">=?")
+            .run(trade.request_amount,ai.country_code,trade.request_amount);
+          if(debit.changes!==1)accept=false;
         }
-        db.prepare("UPDATE trades SET status=?,resolved_at=? WHERE id=?").run(accept?"accepted":"rejected",timestamp,trade.id);
+        if(accept){
+          db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?").run(trade.offer_amount,ai.country_code);
+          db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"+? WHERE country_code=?").run(trade.request_amount,trade.from_country);
+        }else{
+          db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?").run(trade.offer_amount,trade.from_country);
+        }
+        db.prepare("UPDATE trades SET status=?,resolved_at=? WHERE id=? AND status='pending'").run(accept?"accepted":"rejected",timestamp,trade.id);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('trade.ai_resolved',?,?)")
           .run(JSON.stringify({tradeId:trade.id,countryCode:ai.country_code,accepted:accept}),timestamp);
-      })();
+        return {settled:true,accepted:accept};
+      });
+      settlement();
     }
     const owner=db.prepare("SELECT 1 FROM players WHERE country_code=?").get(ai.country_code);
     if(owner){db.prepare("DELETE FROM ai_countries WHERE country_code=?").run(ai.country_code);continue;}
