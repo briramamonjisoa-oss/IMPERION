@@ -16,7 +16,7 @@ test("land router finds a route between two points on the same landmass",()=>{
   assert.ok(route.length>=3);
   assert.deepEqual(route[0],{x:-15,y:0});
   assert.deepEqual(route[route.length-1],{x:15,y:0});
-  assert.ok(routeCost(route)>0);
+  assert.ok(router.routeCost(route)>0);
 });
 
 test("route progress returns the destination at full route cost",()=>{
@@ -30,4 +30,21 @@ test("land router rejects destinations separated by ocean",()=>{
   const router=createLandRouter([landFeature]);
   const route=router.buildRoute({x:0,y:0},{x:90,y:0});
   assert.equal(route,null);
+});
+
+test("verified elevation samples increase movement cost on steep segments",()=>{
+  const sampler={sample:(lon)=>lon*100};
+  const router=createLandRouter([landFeature],{elevationSampler:sampler});
+  const route=[{x:0,y:0},{x:1,y:0}];
+  assert.equal(router.elevationEnabled,true);
+  assert.ok(router.routeCost(route)>routeCost(route));
+  const end=router.positionAtCost(route,router.routeCost(route));
+  assert.ok(Math.abs(end.x-1)<1e-8);
+});
+
+test("missing elevation coverage falls back to provisional terrain cost",()=>{
+  const router=createLandRouter([landFeature],{elevationSampler:{sample:()=>null}});
+  const route=[{x:0,y:0},{x:1,y:0}];
+  assert.equal(router.elevationEnabled,true);
+  assert.ok(Math.abs(router.routeCost(route)-routeCost(route))<1e-8);
 });
