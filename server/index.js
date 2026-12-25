@@ -94,6 +94,21 @@ db.exec(`
     last_income_at INTEGER NOT NULL DEFAULT 0,
     UNIQUE(from_city_id,to_city_id)
   );
+  CREATE TABLE IF NOT EXISTS shipments (
+    id TEXT PRIMARY KEY,
+    from_country TEXT NOT NULL,
+    to_country TEXT NOT NULL,
+    from_city_id TEXT NOT NULL,
+    to_city_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    transport TEXT NOT NULL DEFAULT 'caravan',
+    distance REAL NOT NULL,
+    dispatched_at INTEGER NOT NULL,
+    arrives_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'in_transit',
+    arrived_at INTEGER
+  );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
@@ -316,6 +331,22 @@ function advanceWorld() {
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
+  const dueShipments=db.prepare("SELECT * FROM shipments WHERE status='in_transit' AND arrives_at<=?").all(timestamp);
+  for(const shipment of dueShipments){
+    const destination=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(shipment.to_city_id,shipment.to_country);
+    if(destination){
+      ensureEconomy(shipment.to_country,timestamp);
+      db.prepare("UPDATE country_economy SET "+shipment.resource+"="+shipment.resource+"+? WHERE country_code=?").run(shipment.amount,shipment.to_country);
+      db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+2) WHERE id=?").run(destination.id);
+      db.prepare("UPDATE shipments SET status='delivered',arrived_at=? WHERE id=?").run(timestamp,shipment.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.delivered',?,?)")
+        .run(JSON.stringify({shipmentId:shipment.id,toCountry:shipment.to_country,resource:shipment.resource,amount:shipment.amount}),timestamp);
+    }else{
+      ensureEconomy(shipment.from_country,timestamp);
+      db.prepare("UPDATE country_economy SET "+shipment.resource+"="+shipment.resource+"+? WHERE country_code=?").run(shipment.amount,shipment.from_country);
+      db.prepare("UPDATE shipments SET status='returned',arrived_at=? WHERE id=?").run(timestamp,shipment.id);
+    }
+  }
   const completedRoads=db.prepare("SELECT * FROM roads WHERE completed=0 AND completes_at<=?").all(timestamp);
   for(const road of completedRoads){
     db.prepare("UPDATE roads SET completed=1,last_income_at=? WHERE id=?").run(timestamp,road.id);
@@ -528,7 +559,8 @@ function getSnapshot() {
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, roads, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -659,6 +691,44 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+
+  if(req.method==="POST"&&url.pathname==="/api/dispatch"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const origin=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner?.country_code);
+        const destination=db.prepare("SELECT * FROM cities WHERE id=?").get(input.toCityId);
+        const resource=String(input.resource||"");
+        const amount=Number(input.amount);
+        const resources=["food","wood","stone","gold","iron","coal","oil"];
+        if(!owner||!origin||!destination||origin.id===destination.id||!resources.includes(resource)||!Number.isInteger(amount)||amount<1||amount>100000)
+          return json(res,400,{error:"Expédition invalide"});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
+          .get(owner.country_code,destination.country_code,destination.country_code,owner.country_code);
+        if(destination.country_code!==owner.country_code&&(!relation||!["alliance","non_aggression"].includes(relation.relation)))
+          return json(res,409,{error:"Un pacte de non-agression ou une alliance est nécessaire pour commercer avec ce pays"});
+        const a=provinceCenter(origin.territory_id),b=provinceCenter(destination.territory_id);
+        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        const duration=Math.max(60,Math.ceil(distance*12));
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(economy[resource]<amount)return json(res,409,{error:"Stock insuffisant pour charger la caravane"});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("INSERT INTO shipments(id,from_country,to_country,from_city_id,to_city_id,resource,amount,transport,distance,dispatched_at,arrives_at) VALUES(?,?,?,?,?,?,?,'caravan',?,?,?)")
+            .run(id,owner.country_code,destination.country_code,origin.id,destination.id,resource,amount,distance,now,now+duration*1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.dispatched',?,?)")
+            .run(JSON.stringify({shipmentId:id,fromCountry:owner.country_code,toCountry:destination.country_code,fromCity:origin.name,toCity:destination.name,resource,amount,distance,transport:"caravan"}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"caravan",snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/road"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy();});
