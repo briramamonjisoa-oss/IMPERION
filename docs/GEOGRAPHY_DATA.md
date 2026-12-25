@@ -79,3 +79,10 @@ The script does not download data, commit large source rasters, alter the live p
 ## Hydrography refinement
 
 For strategic river barriers, prefer the HydroRIVERS vector product (major river reaches with catchment area >=10 km² or estimated average flow >=0.1 m³/s) over treating every drainage pixel as an impassable river. Its global dataset is large (about 618 MB in geodatabase form), so the production pipeline should extract only the relevant region and simplify it for the game grid. HydroSHEDS v1 has limited high-resolution coverage north of 60°N; this limitation must be accounted for in future polar-region routing.
+
+
+## Node.js elevation sampler
+
+The server now has a standalone sampler at `server/elevation-grid.js`. It validates the versioned grid format, samples pixel-centre elevations with bilinear interpolation, respects the north-to-south row order, and returns `null` outside coverage or where the interpolation footprint is mostly no-data.
+
+Automated fixture tests are in `tests/elevation-grid.test.js`. This is intentionally not wired into `server/land-routing.js` yet: the real Mont Blanc source tile must first be obtained, processed, and inspected. Until then, the current movement-cost behavior remains unchanged.
