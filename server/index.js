@@ -83,9 +83,17 @@ db.exec(`
     target_x REAL NOT NULL,
     target_y REAL NOT NULL,
     issued_at INTEGER NOT NULL,
+    last_update_at INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'moving'
   );
 `);
+
+
+const orderColumns = db.prepare("PRAGMA table_info(unit_orders)").all().map(column => column.name);
+if (!orderColumns.includes("last_update_at")) {
+  db.exec("ALTER TABLE unit_orders ADD COLUMN last_update_at INTEGER NOT NULL DEFAULT 0");
+  db.exec("UPDATE unit_orders SET last_update_at=issued_at WHERE last_update_at=0");
+}
 
 const now = Date.now();
 db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_at)
@@ -134,6 +142,24 @@ function advanceWorld() {
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
   db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?").run(timestamp);
+  const movingOrders=db.prepare("SELECT * FROM unit_orders WHERE status='moving'").all();
+  for(const order of movingOrders){
+    const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(order.group_id);
+    if(!group){db.prepare("UPDATE unit_orders SET status='cancelled' WHERE id=?").run(order.id);continue;}
+    const elapsed=Math.max(0,Math.min(30_000,timestamp-(order.last_update_at||order.issued_at)));
+    const dx=order.target_x-group.x,dy=order.target_y-group.y,distance=Math.hypot(dx,dy);
+    const speed=90/60; // unités de carte par seconde
+    const travel=speed*elapsed/1000;
+    if(distance<=travel||distance<0.001){
+      db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(order.target_x,order.target_y,group.id);
+      db.prepare("UPDATE unit_orders SET status='arrived',last_update_at=? WHERE id=?").run(timestamp,order.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run("unit.arrived",JSON.stringify({groupId:group.id,countryCode:group.country_code,x:order.target_x,y:order.target_y}),timestamp);
+    }else if(travel>0){
+      const ratio=travel/distance;
+      db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(group.x+dx*ratio,group.y+dy*ratio,group.id);
+      db.prepare("UPDATE unit_orders SET last_update_at=? WHERE id=?").run(timestamp,order.id);
+    }
+  }
   const ready=db.prepare("SELECT * FROM recruitment WHERE completed=0 AND completes_at<=?").all(timestamp);
   for(const order of ready){
     const group=db.prepare("SELECT id FROM unit_groups WHERE country_code=? AND unit_type=? ORDER BY created_at LIMIT 1").get(order.country_code,order.unit_type);
@@ -211,10 +237,9 @@ const server = http.createServer((req, res) => {
           return json(res, 400, { error: "Coordonnées invalides" });
         const id=crypto.randomUUID(), issuedAt=Date.now();
         db.transaction(() => {
-          db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(x,y,group.id);
           db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
-          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at) VALUES(?,?,?,'move',?,?,?)")
-            .run(id,group.id,owner.country_code,x,y,issuedAt);
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
+            .run(id,group.id,owner.country_code,x,y,issuedAt,issuedAt);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
             .run("unit.move_order",JSON.stringify({id,groupId:group.id,countryCode:owner.country_code,x,y}),issuedAt);
         })();
