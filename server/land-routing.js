@@ -1,8 +1,7 @@
 "use strict";
 
 // First-pass land navigation on the real Natural Earth coastline.
-// Elevation and hydrography are intentionally kept separate until verified
-// elevation/river datasets are added to the repository.
+// Verified elevation grids are optional; uncovered areas retain the provisional cost.
 const GRID={step:2.5,width:144,height:72};
 function pointInRing(lon,lat,ring){
   let inside=false;
@@ -34,15 +33,49 @@ function distance(a,b){
   const dx=longitudeDelta(a.x,b.x);
   return Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y);
 }
-// Provisional roughness cost makes routes prefer less irregular paths.
-// It is not a real elevation model; real elevation and rivers will replace it.
+// Provisional roughness cost; used wherever no verified elevation sample exists.
 function terrainFactor(point){
   const lon=point.x*Math.PI/180,lat=point.y*Math.PI/180;
   const broad=Math.sin(lon*2.7+Math.cos(lat*3.1))*Math.cos(lat*4.2);
   const detail=Math.sin(lon*8.1+lat*5.3)*Math.cos(lat*7.4);
   return 1+Math.max(0,(broad*.65+detail*.35))*.65;
 }
-function createLandRouter(features){
+function createLandRouter(features,options={}){
+  const elevationSampler=options.elevationSampler||null;
+  function segmentFactor(a,b){
+    if(elevationSampler){
+      const start=elevationSampler.sample(a.x,a.y);
+      const end=elevationSampler.sample(b.x,b.y);
+      if(Number.isFinite(start)&&Number.isFinite(end)){
+        // Approximate grade over the segment. This is a strategic movement
+        // penalty, not a physical simulation; missing coverage falls back.
+        const km=distance(a,b)*111.32;
+        if(km>0.01){
+          const grade=Math.abs(end-start)/km;
+          return 1+Math.min(2,grade*8);
+        }
+      }
+    }
+    return terrainFactor(midpoint(a,b));
+  }
+  function routeCost(route){
+    let total=0;
+    for(let i=1;i<route.length;i++)total+=distance(route[i-1],route[i])*segmentFactor(route[i-1],route[i]);
+    return total;
+  }
+  function positionAtCost(route,cost){
+    let remaining=Math.max(0,cost);
+    for(let i=1;i<route.length;i++){
+      const a=route[i-1],b=route[i],dx=longitudeDelta(a.x,b.x);
+      const d=distance(a,b),segmentCost=d*segmentFactor(a,b);
+      if(remaining<=segmentCost||i===route.length-1){
+        const t=segmentCost?Math.min(1,remaining/segmentCost):1;
+        return{x:((a.x+dx*t+540)%360)-180,y:a.y+(b.y-a.y)*t};
+      }
+      remaining-=segmentCost;
+    }
+    return route[route.length-1];
+  }
   const land=new Uint8Array(GRID.width*GRID.height);
   for(let y=0;y<GRID.height;y++)for(let x=0;x<GRID.width;x++){
     const p=nodePoint(y*GRID.width+x);land[y*GRID.width+x]=isLand(p.x,p.y,features)?1:0;
@@ -95,29 +128,28 @@ function createLandRouter(features){
           if(!land[sideA]||!land[sideB])continue;
         }
         const a=nodePoint(current),b=nodePoint(next),step=distance(a,b);
-        const mid=midpoint(a,b);
-        const score=g[current]+step*terrainFactor(mid);
+        const score=g[current]+step*segmentFactor(a,b);
         if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);push(next,f[next]);}
       }
     }
     return null;
   }
-  return {buildRoute,terrainFactor,distance};
+  return {buildRoute,terrainFactor,segmentFactor,routeCost,positionAtCost,distance,elevationEnabled:Boolean(elevationSampler)};
 }
-function routeCost(route){
+function routeCost(route,costFactor){
   let total=0;
   for(let i=1;i<route.length;i++){
-    const a=route[i-1],b=route[i],mid=midpoint(a,b);
-    total+=distance(a,b)*terrainFactor(mid);
+    const factor=costFactor?costFactor(route[i-1],route[i]):terrainFactor(midpoint(route[i-1],route[i]));
+    total+=distance(route[i-1],route[i])*factor;
   }
   return total;
 }
-function positionAtCost(route,cost){
+function positionAtCost(route,cost,costFactor){
   let remaining=Math.max(0,cost);
   for(let i=1;i<route.length;i++){
-    const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;
-    const d=distance(a,b),mid=midpoint(a,b);
-    const segmentCost=d*terrainFactor(mid);
+    const a=route[i-1],b=route[i],dx=longitudeDelta(a.x,b.x);
+    const d=distance(a,b),factor=costFactor?costFactor(a,b):terrainFactor(midpoint(a,b));
+    const segmentCost=d*factor;
     if(remaining<=segmentCost||i===route.length-1){
       const t=segmentCost?Math.min(1,remaining/segmentCost):1;
       return{x:((a.x+dx*t+540)%360)-180,y:a.y+(b.y-a.y)*t};
