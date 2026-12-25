@@ -28,6 +28,13 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
 <select id="unitQuantity"><option value="1">1 unité</option><option value="3">3 unités</option><option value="5">5 unités</option><option value="10">10 unités</option></select>
 <button id="recruitButton" disabled>Recruter</button><div class="statusline" id="armyStatus">Aucune armée disponible.</div>
+<div class="selection"><h2>GARNISONS ET FRONTIÈRES</h2>
+<select id="garrisonTerritory"><option value="">Choisir une province contrôlée</option></select>
+<select id="garrisonGroup"><option value="">Choisir un groupe militaire</option></select>
+<select id="garrisonQuantity"><option value="1">1 soldat</option><option value="3">3 soldats</option><option value="5">5 soldats</option><option value="10">10 soldats</option></select>
+<button id="garrisonDeploy" disabled>Installer la garnison</button>
+<div class="statusline" id="garrisonStatus">Les garnisons défendent les provinces contrôlées.</div>
+</div>
 </div></aside>
 <div class="hud hint">Clic : sélectionner · Clic droit : déplacer · Glisser : déplacer la caméra · Molette : zoom</div>
 <script>
@@ -149,6 +156,16 @@ resize();requestAnimationFrame(loop);
   $('armyStatus').textContent=army.length?army.map(g=>g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+' · '+Math.round(g.x)+','+Math.round(g.y)).join(' | '):'Aucune unité recrutée.';
   if(queues.length)$('armyStatus').textContent+=' · Formation : '+queues.map(q=>q.quantity+' × '+q.unit_type).join(', ');
   const ai=snapshot.aiPlayers||[];
+  const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
+  const territorySelect=$('garrisonTerritory'), previousTerritory=territorySelect.value;
+  territorySelect.innerHTML='<option value="">Choisir une province contrôlée</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+t.territory_id+'</option>').join('');
+  if(ownTerritories.some(t=>t.territory_id===previousTerritory))territorySelect.value=previousTerritory;
+  const groupSelect=$('garrisonGroup'),previousGroup=groupSelect.value;
+  groupSelect.innerHTML='<option value="">Choisir un groupe militaire</option>'+army.filter(g=>g.quantity>0).map(g=>'<option value="'+g.id+'">'+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+'</option>').join('');
+  if(army.some(g=>g.id===previousGroup&&g.quantity>0))groupSelect.value=previousGroup;
+  $('garrisonDeploy').disabled=!me||!territorySelect.value||!groupSelect.value;
+  const guards=(snapshot.garrisons||[]).filter(g=>g.owner_country===selectedCountry);
+  $('garrisonStatus').textContent=guards.length?guards.map(g=>g.territory_id+': '+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)).join(' · '):'Aucune garnison déployée.';
   if(ai.some(country=>country.country_code===selectedCountry))$('myCountry').textContent='Pays contrôlé par l’intelligence artificielle.';
   const conquered=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry).length;
   if(selectedCountry)$('myCountry').textContent+=' · Provinces conquises : '+conquered;
@@ -173,6 +190,12 @@ resize();requestAnimationFrame(loop);
  });
  $('buildFarm').addEventListener('click',async()=>{
   try{const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType:$('buildingSelect').value})});renderWorld(result.snapshot);status('Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
+  catch(e){status(e.message)}
+ });
+ $('garrisonTerritory').addEventListener('change',()=>{$('garrisonDeploy').disabled=!selectedCountry||!$('garrisonTerritory').value||!$('garrisonGroup').value});
+ $('garrisonGroup').addEventListener('change',()=>{$('garrisonDeploy').disabled=!selectedCountry||!$('garrisonTerritory').value||!$('garrisonGroup').value});
+ $('garrisonDeploy').addEventListener('click',async()=>{
+  try{const result=await api('/api/garrison',{method:'POST',body:JSON.stringify({playerId,territoryId:$('garrisonTerritory').value,groupId:$('garrisonGroup').value,quantity:Number($('garrisonQuantity').value)})});renderWorld(result.snapshot);status('Garnison déployée.')}
   catch(e){status(e.message)}
  });
  async function connect(){
