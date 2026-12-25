@@ -121,6 +121,34 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(account.playerId, guestId);
   assert.match(account.token, /^[A-Za-z0-9_-]{43}$/);
 
+  // The world feed must publish a committed territory claim to connected clients.
+  const WebSocket = require("ws");
+  const socket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
+  const receive = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out waiting for world update")), 5000);
+    socket.once("message", data => { clearTimeout(timer); resolve(JSON.parse(data.toString())); });
+    socket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  const initialMessage = await receive();
+  assert.equal(initialMessage.type, "world:snapshot");
+
+  const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
+  assert.equal(claim.status, 201);
+  const worldUpdate = await receive();
+  assert.equal(worldUpdate.type, "world:update");
+  assert.ok(worldUpdate.snapshot);
+  socket.close();
+
+  const rivalGuestId = "guest-" + crypto.randomUUID();
+  const rivalGuestResponse = await post("/api/auth/guest", { playerId: rivalGuestId });
+  assert.equal(rivalGuestResponse.status, 201);
+  const rivalGuest = await rivalGuestResponse.json();
+  const rivalClaim = await post("/api/claim-country", { countryCode: "FR" }, rivalGuest.token);
+  assert.equal(rivalClaim.status, 409);
+
+  const secondClaim = await post("/api/claim-country", { countryCode: "DE" }, account.token);
+  assert.equal(secondClaim.status, 409);
+
   const logout = await post("/api/auth/logout", {}, account.token);
   assert.equal(logout.status, 200);
   const revokedClaim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
