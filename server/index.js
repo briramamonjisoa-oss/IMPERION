@@ -497,7 +497,8 @@ function advanceWorld() {
       if(enemy.country_code===patrol.country_code)continue;
       const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(patrol.country_code,enemy.country_code,enemy.country_code,patrol.country_code);
       if(relation?.relation!=="war")continue;
-      if(db.prepare("SELECT 1 FROM naval_battles WHERE status='active' AND ((attacker_fleet_id=? AND defender_fleet_id=?) OR (attacker_fleet_id=? AND defender_fleet_id=?))").get(patrol.id,enemy.id,enemy.id,patrol.id))continue;
+      if(db.prepare("SELECT 1 FROM naval_battles WHERE status='active' AND (attacker_fleet_id IN (?,?) OR defender_fleet_id IN (?,?))").get(patrol.id,enemy.id,patrol.id,enemy.id))continue;
+      if(!db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(enemy.id))continue;
       const enemyPosition=fleetPosition(enemy,timestamp);if(!enemyPosition)continue;
       const distance=Math.hypot((patrolPosition.lon-enemyPosition.lon)*Math.cos((patrolPosition.lat+enemyPosition.lat)*Math.PI/360),patrolPosition.lat-enemyPosition.lat);
       if(distance>3)continue;
