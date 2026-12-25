@@ -107,7 +107,18 @@ db.exec(`
     dispatched_at INTEGER NOT NULL,
     arrives_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'in_transit',
-    arrived_at INTEGER
+    arrived_at INTEGER,
+    escort_fleet_id TEXT,
+    escort_quantity INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS naval_fleets (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    ship_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    health INTEGER NOT NULL DEFAULT 100,
+    created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
@@ -196,6 +207,9 @@ if (!orderColumns.includes("last_update_at")) {
   db.exec("UPDATE unit_orders SET last_update_at=issued_at WHERE last_update_at=0");
 }
 
+const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
+if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
+if(!shipmentColumns.includes("escort_quantity"))db.exec("ALTER TABLE shipments ADD COLUMN escort_quantity INTEGER NOT NULL DEFAULT 0");
 const constructionColumns=db.prepare("PRAGMA table_info(construction)").all().map(column=>column.name);
 if(!constructionColumns.includes("territory_id"))db.exec("ALTER TABLE construction ADD COLUMN territory_id TEXT");
 const buildingColumns=db.prepare("PRAGMA table_info(buildings)").all().map(column=>column.name);
@@ -361,13 +375,30 @@ function advanceWorld() {
   for(const shipment of dueShipments){
     const destination=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(shipment.to_city_id,shipment.to_country);
     const destinationPort=destination?db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(shipment.to_country,destination.territory_id):null;
-    if(destination&&(shipment.transport!=="ship"||destinationPort)){
+    const canArrive=destination&&(shipment.transport!=="ship"||destinationPort);
+    let deliveredAmount=shipment.amount;
+    if(canArrive&&shipment.transport==="ship"){
+      const escort=shipment.escort_fleet_id?db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND health>0").get(shipment.escort_fleet_id,shipment.from_country):null;
+      const escorted=!!(escort&&shipment.escort_quantity>0);
+      if(Math.random()<(escorted?0.03:0.18)){
+        const lost=Math.max(1,Math.ceil(shipment.amount*(0.25+Math.random()*0.5)));
+        deliveredAmount=Math.max(0,shipment.amount-lost);
+        if(escorted&&escort){
+          const shipLoss=Math.min(escort.quantity,Math.random()<0.35?2:1);
+          db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(shipLoss,Math.min(35,shipLoss*15),escort.id);
+          db.prepare("DELETE FROM naval_fleets WHERE id=? AND quantity<=0").run(escort.id);
+        }
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.piracy',?,?)")
+          .run(JSON.stringify({shipmentId:shipment.id,cargoLost:lost,escorted}),timestamp);
+      }
+    }
+    if(canArrive){
       ensureEconomy(shipment.to_country,timestamp);
-      db.prepare("UPDATE country_economy SET "+shipment.resource+"="+shipment.resource+"+? WHERE country_code=?").run(shipment.amount,shipment.to_country);
+      if(deliveredAmount>0)db.prepare("UPDATE country_economy SET "+shipment.resource+"="+shipment.resource+"+? WHERE country_code=?").run(deliveredAmount,shipment.to_country);
       db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+2) WHERE id=?").run(destination.id);
       db.prepare("UPDATE shipments SET status='delivered',arrived_at=? WHERE id=?").run(timestamp,shipment.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.delivered',?,?)")
-        .run(JSON.stringify({shipmentId:shipment.id,toCountry:shipment.to_country,resource:shipment.resource,amount:shipment.amount}),timestamp);
+        .run(JSON.stringify({shipmentId:shipment.id,toCountry:shipment.to_country,resource:shipment.resource,amount:deliveredAmount,originalAmount:shipment.amount}),timestamp);
     }else{
       ensureEconomy(shipment.from_country,timestamp);
       db.prepare("UPDATE country_economy SET "+shipment.resource+"="+shipment.resource+"+? WHERE country_code=?").run(shipment.amount,shipment.from_country);
@@ -587,7 +618,8 @@ function getSnapshot() {
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -720,6 +752,34 @@ const server = http.createServer((req, res) => {
 
 
 
+  if(req.method==="POST"&&url.pathname==="/api/naval/build"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner?.country_code);
+        const shipType=String(input.shipType||"merchant_ship"),quantity=Number(input.quantity);
+        const specs={merchant_ship:{wood:120,iron:20,gold:25},warship:{wood:180,iron:60,gold:50}};
+        const cost=specs[shipType];
+        if(!owner||!city||!cost||!Number.isInteger(quantity)||quantity<1||quantity>5)return json(res,400,{error:"Construction de flotte invalide"});
+        const shipyard=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='shipyard' AND durability>0").get(owner.country_code,city.territory_id);
+        if(!shipyard)return json(res,409,{error:"Un chantier naval opérationnel est nécessaire dans cette ville"});
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,amount] of Object.entries(cost))if(economy[resource]<amount*quantity)return json(res,409,{error:"Stock insuffisant : "+resource});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          for(const [resource,amount] of Object.entries(cost))db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount*quantity,owner.country_code);
+          db.prepare("INSERT INTO naval_fleets(id,country_code,city_id,ship_type,quantity,health,created_at) VALUES(?,?,?,?,?,100,?)").run(id,owner.country_code,city.id,shipType,quantity,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.fleet_built',?,?)").run(JSON.stringify({fleetId:id,countryCode:owner.country_code,cityId:city.id,shipType,quantity}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,fleetId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/dispatch-sea"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
@@ -737,6 +797,16 @@ const server = http.createServer((req, res) => {
           .get(owner.country_code,destination.country_code,destination.country_code,owner.country_code);
         if(destination.country_code!==owner.country_code&&(!relation||!["alliance","non_aggression"].includes(relation.relation)))
           return json(res,409,{error:"Une alliance ou un pacte de non-agression est nécessaire"});
+        const escortFleetId=String(input.escortFleetId||"");
+        let escort=null;
+        if(escortFleetId){
+          escort=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship' AND health>0").get(escortFleetId,owner.country_code);
+          if(!escort)return json(res,409,{error:"Flotte d'escorte militaire indisponible"});
+          const reserved=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS n FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(escort.id).n;
+          const escortQuantity=Number(input.escortQuantity||1);
+          if(!Number.isInteger(escortQuantity)||escortQuantity<1||escortQuantity>escort.quantity-reserved)return json(res,409,{error:"Nombre de navires d'escorte indisponible"});
+          input.escortQuantity=escortQuantity;
+        }
         const originPort=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(owner.country_code,origin.territory_id);
         const originYard=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='shipyard' AND durability>0").get(owner.country_code,origin.territory_id);
         const destinationPort=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='port' AND durability>0").get(destination.country_code,destination.territory_id);
@@ -750,8 +820,8 @@ const server = http.createServer((req, res) => {
         const now=Date.now(),id=crypto.randomUUID();
         db.transaction(()=>{
           db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
-          db.prepare("INSERT INTO shipments(id,from_country,to_country,from_city_id,to_city_id,resource,amount,transport,distance,dispatched_at,arrives_at) VALUES(?,?,?,?,?,?,?,'ship',?,?,?)")
-            .run(id,owner.country_code,destination.country_code,origin.id,destination.id,resource,amount,distance,now,now+duration*1000);
+          db.prepare("INSERT INTO shipments(id,from_country,to_country,from_city_id,to_city_id,resource,amount,transport,distance,dispatched_at,arrives_at,escort_fleet_id,escort_quantity) VALUES(?,?,?,?,?,?,?,'ship',?,?,?,?,?)")
+            .run(id,owner.country_code,destination.country_code,origin.id,destination.id,resource,amount,distance,now,now+duration*1000,escort?.id||null,escort?input.escortQuantity:0);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.dispatched',?,?)")
             .run(JSON.stringify({shipmentId:id,fromCountry:owner.country_code,toCountry:destination.country_code,fromCity:origin.name,toCity:destination.name,resource,amount,distance,transport:"ship"}),now);
         })();
