@@ -103,7 +103,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="battleZoomIn" disabled>Zoom +</button><button id="battleZoomOut" disabled>Zoom −</button>
 <button id="tacticalCommand" disabled>Commander une unité</button>
 <select id="battleGroupSelect"><option value="">Groupe engagé</option></select>
-<div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div>
+<div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div><div class="buttonrow"><button id="battleSpecial" disabled>Capacité spéciale</button></div>
 <div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div></div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
@@ -735,11 +735,21 @@ resize();requestAnimationFrame(loop);
   catch(e){status(e.message);await loadCountries();await refresh().catch(()=>{})}
  });
  $('battleSelect').addEventListener('change',()=>{selectedBattleId=$('battleSelect').value||null;draw()});
- $('battleGroupSelect').addEventListener('change',()=>{const enabled=Boolean($('battleGroupSelect').value);['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!enabled)});
+ $('battleGroupSelect').addEventListener('change',()=>{const enabled=Boolean($('battleGroupSelect').value);['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!enabled);$('battleSpecial').disabled=!enabled||!['infantry','archer','cavalry','siege'].includes(worldUnits.find(g=>g.id===battleGroupSelect.value)?.unit_type)});
+ $('battleGroupSelect').addEventListener('change',()=>{
+  const group=worldUnits.find(g=>g.id===$('battleGroupSelect').value),special=$('battleSpecial');
+  special.disabled=!group||!['infantry','archer','cavalry','siege'].includes(group.unit_type);
+  special.textContent=group?.unit_type==='cavalry'?'Charge de cavalerie':group?.unit_type==='archer'?'Tir nourri':group?.unit_type==='infantry'?'Formation de boucliers':group?.unit_type==='siege'?'Bombardement':'Capacité spéciale';
+ });
+ $('battleSpecial').addEventListener('click',()=>{
+  const group=worldUnits.find(g=>g.id===$('battleGroupSelect').value);
+  const action=({cavalry:'charge',archer:'volley',infantry:'brace',siege:'bombard'})[group?.unit_type];
+  if(action)sendBattleCommand(action);
+ });
  async function sendBattleCommand(action){
   const battleId=$('battleSelect').value,groupId=$('battleGroupSelect').value;
   if(!battleId||!groupId)return;
-  try{const result=await api('/api/battle-command',{method:'POST',body:JSON.stringify({battleId,groupId,action})});renderWorld(result.snapshot);$('tacticalStatus').textContent=({attack:'Ordre : attaquer avec agressivité (+12 % de puissance).',defend:'Ordre : posture défensive (+12 % de puissance de défense).',hold:'Ordre : tenir la position (+6 % de défense).',retreat:'Retraite ordonnée vers une province sûre.'})[action];}
+  try{const result=await api('/api/battle-command',{method:'POST',body:JSON.stringify({battleId,groupId,action})});renderWorld(result.snapshot);$('tacticalStatus').textContent=({attack:'Ordre : attaquer avec agressivité (+12 % de puissance).',defend:'Ordre : posture défensive (+12 % de puissance de défense).',hold:'Ordre : tenir la position (+6 % de défense).',retreat:'Retraite ordonnée vers une province sûre.',charge:'Charge de cavalerie : puissance offensive renforcée.',volley:'Tir nourri : puissance de tir renforcée.',brace:'Formation de boucliers : posture défensive.',bombard:'Bombardement : puissance de siège renforcée.'})[action];}
   catch(error){$('tacticalStatus').textContent=error.message;}
  }
  $('battleAttack').addEventListener('click',()=>sendBattleCommand('attack'));
