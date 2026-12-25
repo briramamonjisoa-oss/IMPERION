@@ -550,6 +550,24 @@ function advanceAI(timestamp) {
         const target=enemyGroups.map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
           .sort((a,b)=>a.distance-b.distance)[0];
         if(!target)continue;
+        const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
+        const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
+        const enemyStrength=(unitPower[target.enemy.unit_type]||1)*target.enemy.quantity;
+        if(target.distance<=8&&ownStrength<enemyStrength*0.65){
+          const safeTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(ai.country_code)
+            .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
+            .filter(item=>item.center)
+            .map(item=>({...item,distance:Math.hypot(item.center.x-group.x,item.center.y-group.y)}))
+            .sort((a,b)=>a.distance-b.distance)[0];
+          if(safeTerritory&&safeTerritory.distance>1.5){
+            const retreatId=crypto.randomUUID();
+            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
+              .run(retreatId,group.id,ai.country_code,safeTerritory.center.x,safeTerritory.center.y,timestamp,timestamp);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.tactical_retreat',?,?)")
+              .run(JSON.stringify({countryCode:ai.country_code,groupId:group.id,enemyCountry:target.enemy.country_code,retreatTerritory:safeTerritory.id,ownStrength,enemyStrength}),timestamp);
+            continue;
+          }
+        }
         if(target.distance>3){
           const orderId=crypto.randomUUID();
           db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
