@@ -1056,10 +1056,15 @@ const server = http.createServer((req, res) => {
           .get(owner.country_code,destination.country_code,destination.country_code,owner.country_code);
         if(destination.country_code!==owner.country_code&&(!relation||!["alliance","non_aggression"].includes(relation.relation)))
           return json(res,409,{error:"Une alliance ou un pacte de non-agression est nécessaire"});
-        const escortFleetId=String(input.escortFleetId||"");
+        let escortFleetId=String(input.escortFleetId||"");
         let escort=null;
-        if(escortFleetId){
-          escort=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship' AND health>0").get(escortFleetId,owner.country_code);
+        if(!escortFleetId&&input.autoEscort===true){
+          const candidates=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code=? AND f.city_id=? AND f.ship_type='warship' AND f.health>0 AND f.quantity>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id)) ORDER BY f.quantity DESC").all(owner.country_code,origin.id);
+          escort=candidates.find(fleet=>{const reserved=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS n FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(fleet.id).n;return fleet.quantity-reserved>0;})||null;
+          if(escort)escortFleetId=escort.id;
+        }
+        if(escortFleetId&&!escort){
+          escort=escort||db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship' AND health>0").get(escortFleetId,owner.country_code);
           if(!escort)return json(res,409,{error:"Flotte d'escorte militaire indisponible"});
           const reserved=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS n FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(escort.id).n;
           const escortQuantity=Number(input.escortQuantity||1);
