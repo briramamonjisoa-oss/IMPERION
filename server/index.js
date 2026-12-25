@@ -1664,6 +1664,7 @@ const server = http.createServer((req, res) => {
           return json(res,403,{error:"Groupe ou bataille non autorisé"});
         const allowedActions={infantry:["attack","defend","hold","brace","retreat"],archer:["attack","defend","hold","volley","retreat"],cavalry:["attack","defend","hold","charge","retreat"],siege:["attack","defend","hold","bombard","retreat"],scout:["attack","defend","hold","retreat"]};
         if(["ladder","breach"].includes(action)){
+          if(group.id!==battle.attacker_group_id)return json(res,403,{error:"Seul le groupe attaquant peut lancer un assaut urbain"});
           const valid=(action==="ladder"&&group.unit_type==="infantry")||(action==="breach"&&group.unit_type==="siege");
           if(!valid)return json(res,400,{error:action==="ladder"?"Les échelles nécessitent de l'infanterie":"La brèche nécessite des machines de siège"});
           if(!battle.territory_id)return json(res,409,{error:"Bataille sans province fortifiée"});
