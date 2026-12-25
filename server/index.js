@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Database = require("better-sqlite3");
 const { WebSocketServer, WebSocket } = require("ws");
+const { createLandRouter, routeCost, positionAtCost } = require("./land-routing");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -186,6 +187,8 @@ db.exec(`
     target_y REAL NOT NULL,
     issued_at INTEGER NOT NULL,
     last_update_at INTEGER NOT NULL DEFAULT 0,
+    path_json TEXT NOT NULL DEFAULT '[]',
+    path_progress REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'moving'
   );
   CREATE TABLE IF NOT EXISTS battles (
@@ -258,6 +261,8 @@ if (!orderColumns.includes("last_update_at")) {
   db.exec("ALTER TABLE unit_orders ADD COLUMN last_update_at INTEGER NOT NULL DEFAULT 0");
   db.exec("UPDATE unit_orders SET last_update_at=issued_at WHERE last_update_at=0");
 }
+if (!orderColumns.includes("path_json")) db.exec("ALTER TABLE unit_orders ADD COLUMN path_json TEXT NOT NULL DEFAULT '[]'");
+if (!orderColumns.includes("path_progress")) db.exec("ALTER TABLE unit_orders ADD COLUMN path_progress REAL NOT NULL DEFAULT 0");
 
 const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
 if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
@@ -288,6 +293,7 @@ const provinces = provinceGeo.features.map(feature => ({
 })).filter(province => province.id && province.countryCode && province.countryCode !== "-99");
 const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
 const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
+const landRouter = createLandRouter(geography.features);
 const countries = geography.features
   .map(feature => ({
     code: feature.properties["ISO3166-1-Alpha-2"],
@@ -642,8 +648,11 @@ function advanceAI(timestamp) {
             .sort((a,b)=>a.distance-b.distance)[0];
           if(safeTerritory&&safeTerritory.distance>1.5){
             const retreatId=crypto.randomUUID();
-            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'retreat',?,?,?,?)")
-              .run(retreatId,group.id,ai.country_code,safeTerritory.center.x,safeTerritory.center.y,timestamp,timestamp);
+            const retreatRoute=landRouter.buildRoute({x:group.x,y:group.y},safeTerritory.center);
+            if(retreatRoute){
+              db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'retreat',?,?,?,?,?,0)")
+                .run(retreatId,group.id,ai.country_code,safeTerritory.center.x,safeTerritory.center.y,timestamp,timestamp,JSON.stringify(retreatRoute));
+            }
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.tactical_retreat',?,?)")
               .run(JSON.stringify({countryCode:ai.country_code,groupId:group.id,enemyCountry:target.enemy.country_code,retreatTerritory:safeTerritory.id,ownStrength,enemyStrength}),timestamp);
             continue;
@@ -651,8 +660,11 @@ function advanceAI(timestamp) {
         }
         if(target.distance>3){
           const orderId=crypto.randomUUID();
-          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
-            .run(orderId,group.id,ai.country_code,target.enemy.x,target.enemy.y,timestamp,timestamp);
+          const advanceRoute=landRouter.buildRoute({x:group.x,y:group.y},{x:target.enemy.x,y:target.enemy.y});
+          if(advanceRoute){
+            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'move',?,?,?,?,?,0)")
+              .run(orderId,group.id,ai.country_code,target.enemy.x,target.enemy.y,timestamp,timestamp,JSON.stringify(advanceRoute));
+          }
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.land_advance',?,?)")
             .run(JSON.stringify({countryCode:ai.country_code,enemyCountry:target.enemy.country_code,groupId:group.id,targetGroupId:target.enemy.id}),timestamp);
           continue;
@@ -1004,17 +1016,38 @@ function advanceWorld() {
     const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(order.group_id);
     if(!group){db.prepare("UPDATE unit_orders SET status='cancelled' WHERE id=?").run(order.id);continue;}
     const elapsed=Math.max(0,Math.min(30_000,timestamp-(order.last_update_at||order.issued_at)));
-    const dx=order.target_x-group.x,dy=order.target_y-group.y,distance=Math.hypot(dx,dy);
-    const speed=90/60; // unités de carte par seconde
+    const speed=90/60; // degrés de carte par seconde, ralentis par le terrain.
     const travel=speed*elapsed/1000;
-    if(distance<=travel||distance<0.001){
-      db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(order.target_x,order.target_y,group.id);
-      db.prepare("UPDATE unit_orders SET status='arrived',last_update_at=? WHERE id=?").run(timestamp,order.id);
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run("unit.arrived",JSON.stringify({groupId:group.id,countryCode:group.country_code,x:order.target_x,y:order.target_y}),timestamp);
-    }else if(travel>0){
-      const ratio=travel/distance;
-      db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(group.x+dx*ratio,group.y+dy*ratio,group.id);
-      db.prepare("UPDATE unit_orders SET last_update_at=? WHERE id=?").run(timestamp,order.id);
+    let route=[];
+    try{route=JSON.parse(order.path_json||"[]")}catch{}
+    // Recalculer si l'IA a modifié la cible pendant une poursuite.
+    if(route.length>1&&Math.hypot(route[route.length-1].x-order.target_x,route[route.length-1].y-order.target_y)>.05){
+      route=landRouter.buildRoute({x:group.x,y:group.y},{x:order.target_x,y:order.target_y})||[];
+      db.prepare("UPDATE unit_orders SET path_json=?,path_progress=0 WHERE id=?").run(JSON.stringify(route),order.id);
+      order.path_progress=0;
+    }
+    if(route.length>1){
+      const total=routeCost(route),nextProgress=(Number(order.path_progress)||0)+travel;
+      if(nextProgress>=total){
+        db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(order.target_x,order.target_y,group.id);
+        db.prepare("UPDATE unit_orders SET status='arrived',last_update_at=?,path_progress=? WHERE id=?").run(timestamp,total,order.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run("unit.arrived",JSON.stringify({groupId:group.id,countryCode:group.country_code,x:order.target_x,y:order.target_y}),timestamp);
+      }else if(travel>0){
+        const position=positionAtCost(route,nextProgress);
+        db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(position.x,position.y,group.id);
+        db.prepare("UPDATE unit_orders SET last_update_at=?,path_progress=? WHERE id=?").run(timestamp,nextProgress,order.id);
+      }
+    }else{
+      const dx=order.target_x-group.x,dy=order.target_y-group.y,distance=Math.hypot(dx,dy);
+      if(distance<=travel||distance<0.001){
+        db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(order.target_x,order.target_y,group.id);
+        db.prepare("UPDATE unit_orders SET status='arrived',last_update_at=? WHERE id=?").run(timestamp,order.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run("unit.arrived",JSON.stringify({groupId:group.id,countryCode:group.country_code,x:order.target_x,y:order.target_y}),timestamp);
+      }else if(travel>0){
+        const ratio=travel/distance;
+        db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(group.x+dx*ratio,group.y+dy*ratio,group.id);
+        db.prepare("UPDATE unit_orders SET last_update_at=? WHERE id=?").run(timestamp,order.id);
+      }
     }
   }
   const ready=db.prepare("SELECT * FROM recruitment WHERE completed=0 AND completes_at<=?").all(timestamp);
@@ -1798,11 +1831,13 @@ const server = http.createServer((req, res) => {
           return json(res, 403, { error: "Groupe militaire introuvable ou non autorisé" });
         if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x)>100000 || Math.abs(y)>100000)
           return json(res, 400, { error: "Coordonnées invalides" });
+        const route=landRouter.buildRoute({x:group.x,y:group.y},{x,y});
+        if(!route)return json(res,409,{error:"Aucun itinéraire terrestre praticable vers cette destination."});
         const id=crypto.randomUUID(), issuedAt=Date.now();
         db.transaction(() => {
           db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
-          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at) VALUES(?,?,?,'move',?,?,?,?)")
-            .run(id,group.id,owner.country_code,x,y,issuedAt,issuedAt);
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'move',?,?,?,?,?,0)")
+            .run(id,group.id,owner.country_code,x,y,issuedAt,issuedAt,JSON.stringify(route));
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
             .run("unit.move_order",JSON.stringify({id,groupId:group.id,countryCode:owner.country_code,x,y}),issuedAt);
         })();
