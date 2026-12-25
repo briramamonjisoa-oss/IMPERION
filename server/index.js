@@ -897,8 +897,17 @@ const server = http.createServer((req, res) => {
         if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
           return json(res,400,{error:"Demande diplomatique invalide"});
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
-        if(!ai)return json(res,409,{error:"Les relations avec ce pays nécessitent son accord de joueur"});
+        const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
+        if(!ai&&!targetPlayer)return json(res,409,{error:"Ce pays n'est actuellement contrôlé par aucun joueur ni aucune IA"});
         const id=crypto.randomUUID(),createdAt=Date.now();
+        if(targetPlayer){
+          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'pending',?)")
+            .run(id,owner.country_code,target,input.relation,createdAt);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.proposed',?,?)")
+            .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation}),createdAt);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,202,{ok:true,pending:true,proposalId:id,snapshot});
+        }
         db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
           .run(owner.country_code,target,target,owner.country_code);
         db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'active',?)")
@@ -907,6 +916,37 @@ const server = http.createServer((req, res) => {
           .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation}),createdAt);
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,relation:input.relation,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/diplomacy/resolve") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        if(typeof input.proposalId!=="string"||typeof input.accept!=="boolean")return json(res,400,{error:"Décision diplomatique invalide"});
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        if(!owner)return json(res,403,{error:"Joueur introuvable"});
+        const proposal=db.prepare("SELECT * FROM diplomacy WHERE id=? AND status='pending'").get(input.proposalId);
+        if(!proposal||proposal.to_country!==owner.country_code)return json(res,403,{error:"Proposition introuvable ou non destinée à votre pays"});
+        const resolve=db.transaction(()=>{
+          const pending=db.prepare("SELECT id FROM diplomacy WHERE id=? AND status='pending'").get(proposal.id);
+          if(!pending)return false;
+          if(input.accept===true){
+            db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
+              .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
+            db.prepare("UPDATE diplomacy SET status='active',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
+          }else{
+            db.prepare("UPDATE diplomacy SET status='rejected',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
+          }
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run(input.accept===true?"diplomacy.accepted":"diplomacy.rejected",JSON.stringify({id:proposal.id,from:proposal.from_country,to:proposal.to_country,relation:proposal.relation}),Date.now());
+          return true;
+        });
+        if(!resolve())return json(res,409,{error:"Cette proposition a déjà été traitée"});
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,accepted:input.accept,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
