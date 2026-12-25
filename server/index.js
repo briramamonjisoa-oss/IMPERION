@@ -537,6 +537,25 @@ function advanceAI(timestamp) {
           .run(JSON.stringify({battleId,attackerGroupId:group.id,defenderGroupId:target.enemy.id,aiInitiated:true}),timestamp);
       }
     }
+    if(!atWar){
+      const capital=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(ai.country_code);
+      if(capital&&db.prepare("SELECT 1 FROM territory_control WHERE territory_id=? AND owner_country=?").get(capital.territory_id,ai.country_code)){
+        const defensiveGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>=3 ORDER BY CASE unit_type WHEN 'infantry' THEN 0 WHEN 'archer' THEN 1 ELSE 2 END,created_at").all(ai.country_code);
+        for(const group of defensiveGroups){
+          const already=db.prepare("SELECT id FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?").get(capital.territory_id,ai.country_code,group.unit_type);
+          if(already)continue;
+          const quantity=Math.max(1,Math.floor(group.quantity/3));
+          if(group.quantity-quantity<2)continue;
+          db.transaction(()=>{
+            db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
+            db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+              .run(crypto.randomUUID(),capital.territory_id,ai.country_code,group.unit_type,quantity,timestampNow);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.garrison_deployed',?,?)")
+              .run(JSON.stringify({countryCode:ai.country_code,territoryId:capital.territory_id,unitType:group.unit_type,quantity}),timestampNow);
+          })();
+        }
+      }
+    }
     const army=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM unit_groups WHERE country_code=? GROUP BY unit_type").all(ai.country_code);
     const armyCounts=Object.fromEntries(army.map(unit=>[unit.unit_type,unit.quantity]));
     const personality=ai.personality||"balanced";
