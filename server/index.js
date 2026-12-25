@@ -923,12 +923,36 @@ function revokeRequestSession(req) {
   return db.prepare("UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL").run(Date.now(), tokenHash).changes === 1;
 }
 const authAttempts = new Map();
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_MAX_ATTEMPTS = 12;
+const AUTH_MAX_TRACKED_IPS = 5000;
+let authCleanupCounter = 0;
 function authRateLimited(req) {
   const key = req.socket.remoteAddress || "unknown";
   const now = Date.now();
-  const recent = (authAttempts.get(key) || []).filter(time => now - time < 15 * 60 * 1000);
-  if (recent.length >= 12) { authAttempts.set(key, recent); return true; }
-  recent.push(now); authAttempts.set(key, recent); return false;
+  const recent = (authAttempts.get(key) || []).filter(time => now - time < AUTH_WINDOW_MS);
+  if (recent.length >= AUTH_MAX_ATTEMPTS) {
+    authAttempts.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  authAttempts.set(key, recent);
+
+  // Keep the in-memory limiter bounded when many distinct addresses connect.
+  authCleanupCounter += 1;
+  if (authCleanupCounter >= 256 || authAttempts.size > AUTH_MAX_TRACKED_IPS) {
+    authCleanupCounter = 0;
+    for (const [ip, attempts] of authAttempts) {
+      const active = attempts.filter(time => now - time < AUTH_WINDOW_MS);
+      if (active.length) authAttempts.set(ip, active);
+      else authAttempts.delete(ip);
+    }
+    while (authAttempts.size > AUTH_MAX_TRACKED_IPS) {
+      const oldestIp = authAttempts.keys().next().value;
+      authAttempts.delete(oldestIp);
+    }
+  }
+  return false;
 }
 
 const server = http.createServer((req, res) => {
