@@ -514,15 +514,24 @@ function advanceAI(timestamp) {
           return front?{...front,enemy}:null;
         }).filter(item=>item&&item.distance<=8)
           .sort((a,b)=>a.distance-b.distance)[0];
-        if(threatened&&group.quantity>=4&&!db.prepare("SELECT 1 FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?").get(threatened.province.id,ai.country_code,group.unit_type)){
-          const quantity=Math.max(1,Math.floor(group.quantity/4));
-          if(group.quantity-quantity>=2){
+        const movingBeforeReinforcement=db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
+        if(threatened&&group.quantity>=4&&!movingBeforeReinforcement){
+          const existingGarrison=db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?")
+            .get(threatened.province.id,ai.country_code,group.unit_type);
+          const targetGarrison=8;
+          const needed=targetGarrison-(existingGarrison?.quantity||0);
+          const quantity=Math.min(Math.max(0,needed),Math.max(1,Math.floor(group.quantity/4)),group.quantity-2);
+          if(quantity>0){
             db.transaction(()=>{
               db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
-              db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
-                .run(crypto.randomUUID(),threatened.province.id,ai.country_code,group.unit_type,quantity,timestamp);
+              if(existingGarrison){
+                db.prepare("UPDATE garrisons SET quantity=quantity+? WHERE id=?").run(quantity,existingGarrison.id);
+              }else{
+                db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+                  .run(crypto.randomUUID(),threatened.province.id,ai.country_code,group.unit_type,quantity,timestamp);
+              }
               db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.frontline_reinforced',?,?)")
-                .run(JSON.stringify({countryCode:ai.country_code,territoryId:threatened.province.id,enemyCountry:threatened.enemy.country_code,unitType:group.unit_type,quantity}),timestamp);
+                .run(JSON.stringify({countryCode:ai.country_code,territoryId:threatened.province.id,enemyCountry:threatened.enemy.country_code,unitType:group.unit_type,quantity,totalGarrison:(existingGarrison?.quantity||0)+quantity}),timestamp);
             })();
             continue;
           }
