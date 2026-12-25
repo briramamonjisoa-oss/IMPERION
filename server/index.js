@@ -75,6 +75,16 @@ db.exec(`
     quantity INTEGER NOT NULL, started_at INTEGER NOT NULL,
     completes_at INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS unit_orders (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    order_type TEXT NOT NULL,
+    target_x REAL NOT NULL,
+    target_y REAL NOT NULL,
+    issued_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'moving'
+  );
 `);
 
 const now = Date.now();
@@ -169,7 +179,8 @@ function getSnapshot() {
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
   const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
-  return { world, players, construction: builds, economies, populations, units, recruitment, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
+  return { world, players, construction: builds, economies, populations, units, recruitment, orders, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -184,6 +195,34 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
+  }
+  if (req.method === "POST" && url.pathname === "/api/unit-order") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        const x = Number(input.x), y = Number(input.y);
+        if (!owner || !group || group.country_code !== owner.country_code)
+          return json(res, 403, { error: "Groupe militaire introuvable ou non autorisé" });
+        if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x)>100000 || Math.abs(y)>100000)
+          return json(res, 400, { error: "Coordonnées invalides" });
+        const id=crypto.randomUUID(), issuedAt=Date.now();
+        db.transaction(() => {
+          db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(x,y,group.id);
+          db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at) VALUES(?,?,?,'move',?,?,?)")
+            .run(id,group.id,owner.country_code,x,y,issuedAt);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run("unit.move_order",JSON.stringify({id,groupId:group.id,countryCode:owner.country_code,x,y}),issuedAt);
+        })();
+        const snapshot=advanceWorld(); broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,orderId:id,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
   }
   if (req.method === "POST" && url.pathname === "/api/recruit") {
     let body = "";
