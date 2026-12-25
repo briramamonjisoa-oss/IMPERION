@@ -504,7 +504,20 @@ function advanceAI(timestamp) {
       const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
       for(const group of aiGroups){
         if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
-        if(db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id))continue;
+        const movingOrder=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
+        if(movingOrder){
+          if(enemyGroups.length){
+            const pursuit=enemyGroups.map(enemy=>({enemy,distance:Math.hypot(group.x-enemy.x,group.y-enemy.y)}))
+              .sort((a,b)=>a.distance-b.distance)[0];
+            if(pursuit&&Math.hypot(pursuit.enemy.x-movingOrder.target_x,pursuit.enemy.y-movingOrder.target_y)>1.5){
+              db.prepare("UPDATE unit_orders SET target_x=?,target_y=?,last_update_at=? WHERE id=? AND status='moving'")
+                .run(pursuit.enemy.x,pursuit.enemy.y,timestamp,movingOrder.id);
+              db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.pursuit_updated',?,?)")
+                .run(JSON.stringify({countryCode:ai.country_code,groupId:group.id,targetGroupId:pursuit.enemy.id}),timestamp);
+            }
+          }
+          continue;
+        }
         const spawnTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=? ORDER BY updated_at LIMIT 1").get(ai.country_code);
         const spawn=spawnTerritory?provinceCenter(spawnTerritory.territory_id):null;
         if(spawn&&Math.abs(group.x)<0.0001&&Math.abs(group.y)<0.0001){
