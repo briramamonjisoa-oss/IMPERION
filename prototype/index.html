@@ -102,6 +102,8 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="focusBattle" disabled>Zoomer sur le combat</button>
 <button id="battleZoomIn" disabled>Zoom +</button><button id="battleZoomOut" disabled>Zoom −</button>
 <button id="tacticalCommand" disabled>Commander une unité</button>
+<select id="battleGroupSelect"><option value="">Groupe engagé</option></select>
+<div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div>
 <div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div></div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
@@ -557,6 +559,13 @@ resize();requestAnimationFrame(loop);
   else if(activeBattleList.some(b=>b.id===selectedBattleId))battleSelect.value=selectedBattleId;
   else battleSelect.value=activeBattleList[0]?.id||'';
   selectedBattleId=battleSelect.value||null;
+  const activeBattle=activeBattleList.find(b=>b.id===selectedBattleId);
+  const ownBattleGroups=activeBattle?worldUnits.filter(g=>g.country_code===selectedCountry&&(g.id===activeBattle.attacker_group_id||g.id===activeBattle.defender_group_id)):[];
+  const battleGroupSelect=$('battleGroupSelect'),oldGroup=battleGroupSelect.value;
+  battleGroupSelect.innerHTML='<option value="">Groupe engagé</option>'+ownBattleGroups.map(g=>'<option value="'+g.id+'">'+g.unit_type+' · '+g.quantity+' soldats</option>').join('');
+  if(ownBattleGroups.some(g=>g.id===oldGroup))battleGroupSelect.value=oldGroup;
+  const canCommand=ownBattleGroups.length>0;
+  ['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!canCommand);
   $('focusBattle').disabled=!activeBattleList.length;$('battleZoomIn').disabled=!activeBattleList.length;$('battleZoomOut').disabled=!activeBattleList.length;$('tacticalCommand').disabled=!activeBattleList.length;
 
   $('battleStatus').textContent=activeBattleList.length?'Combats en cours : '+activeBattleList.length+' · '+activeBattleList.map(b=>b.attacker_country+' contre '+b.defender_country).join(' | '):'Aucun combat en cours.';
@@ -726,6 +735,18 @@ resize();requestAnimationFrame(loop);
   catch(e){status(e.message);await loadCountries();await refresh().catch(()=>{})}
  });
  $('battleSelect').addEventListener('change',()=>{selectedBattleId=$('battleSelect').value||null;draw()});
+ $('battleGroupSelect').addEventListener('change',()=>{const enabled=Boolean($('battleGroupSelect').value);['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!enabled)});
+ async function sendBattleCommand(action){
+  const battleId=$('battleSelect').value,groupId=$('battleGroupSelect').value;
+  if(!battleId||!groupId)return;
+  try{const result=await api('/api/battle-command',{method:'POST',body:JSON.stringify({battleId,groupId,action})});renderWorld(result.snapshot);$('tacticalStatus').textContent=({attack:'Ordre : attaquer avec agressivité (+12 % de puissance).',defend:'Ordre : posture défensive (+12 % de puissance de défense).',hold:'Ordre : tenir la position (+6 % de défense).',retreat:'Retraite ordonnée vers une province sûre.'})[action];}
+  catch(error){$('tacticalStatus').textContent=error.message;}
+ }
+ $('battleAttack').addEventListener('click',()=>sendBattleCommand('attack'));
+ $('battleDefend').addEventListener('click',()=>sendBattleCommand('defend'));
+ $('battleHold').addEventListener('click',()=>sendBattleCommand('hold'));
+ $('battleRetreat').addEventListener('click',()=>sendBattleCommand('retreat'));
+
  $('focusBattle').addEventListener('click',()=>{if(!selectedBattleId)return;mapMode=true;$('worldMapToggle').textContent='Revenir au terrain';battleZoom=1.5;draw();$('tacticalStatus').textContent='Combat sélectionné et agrandi. Utilisez Zoom +/− pour ajuster.'});
  $('battleZoomIn').addEventListener('click',()=>{battleZoom=Math.min(2.4,battleZoom+.2);draw()});
  $('battleZoomOut').addEventListener('click',()=>{battleZoom=Math.max(.8,battleZoom-.2);draw()});
