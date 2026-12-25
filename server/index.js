@@ -129,6 +129,16 @@ db.exec(`
     arrives_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'sailing'
   );
+  CREATE TABLE IF NOT EXISTS sea_encounters (
+    id TEXT PRIMARY KEY,
+    shipment_id TEXT NOT NULL UNIQUE,
+    pirate_power INTEGER NOT NULL,
+    rounds_completed INTEGER NOT NULL DEFAULT 0,
+    cargo_lost INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    started_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
   CREATE TABLE IF NOT EXISTS naval_battles (
     id TEXT PRIMARY KEY,
     attacker_fleet_id TEXT NOT NULL,
@@ -428,6 +438,23 @@ function advanceWorld() {
       if(!a||!d)db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
     })();
   }
+  const activeSeaEncounters=db.prepare("SELECT * FROM sea_encounters WHERE status='active'").all();
+  for(const encounter of activeSeaEncounters){
+    const shipment=db.prepare("SELECT * FROM shipments WHERE id=? AND status='in_transit'").get(encounter.shipment_id);
+    if(!shipment){db.prepare("UPDATE sea_encounters SET status='cancelled',resolved_at=? WHERE id=?").run(timestamp,encounter.id);continue;}
+    const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='pirate.encounter_round' AND json_extract(payload,'$.encounterId')=?").get(encounter.id)?.t||encounter.started_at;
+    if(timestamp-lastRound<10000)continue;
+    const round=encounter.rounds_completed+1;
+    const escort=shipment.escort_fleet_id?db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND health>0").get(shipment.escort_fleet_id,shipment.from_country):null;
+    const escortPower=escort&&shipment.escort_quantity>0?Math.min(escort.quantity,shipment.escort_quantity)*8*(escort.health/100):0;
+    const pirateWins=escortPower<encounter.pirate_power;
+    const finalRound=round>=3;
+    const cargoLost=finalRound&&pirateWins?Math.max(1,Math.ceil(shipment.amount*(0.25+Math.random()*0.45))):0;
+    db.prepare("UPDATE sea_encounters SET rounds_completed=?,cargo_lost=?,status=?,resolved_at=? WHERE id=?").run(round,cargoLost,finalRound?"resolved":"active",finalRound?timestamp:null,encounter.id);
+    if(escort&&pirateWins){db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-1),health=MAX(0,health-18) WHERE id=?").run(escort.id);db.prepare("DELETE FROM naval_fleets WHERE id=? AND (quantity<=0 OR health<=0)").run(escort.id);}
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('pirate.encounter_round',?,?)").run(JSON.stringify({encounterId:encounter.id,shipmentId:shipment.id,round,piratePower:encounter.pirate_power,escortPower:Math.round(escortPower),pirateWins,cargoLost}),timestamp);
+    if(finalRound)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('pirate.encounter_resolved',?,?)").run(JSON.stringify({encounterId:encounter.id,shipmentId:shipment.id,cargoLost,piratesRepelled:!pirateWins}),timestamp);
+  }
   const dueShipments=db.prepare("SELECT * FROM shipments WHERE status='in_transit' AND arrives_at<=?").all(timestamp);
   for(const shipment of dueShipments){
     const destination=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(shipment.to_city_id,shipment.to_country);
@@ -435,19 +462,17 @@ function advanceWorld() {
     const canArrive=destination&&(shipment.transport!=="ship"||destinationPort);
     let deliveredAmount=shipment.amount;
     if(canArrive&&shipment.transport==="ship"){
-      const escort=shipment.escort_fleet_id?db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND health>0").get(shipment.escort_fleet_id,shipment.from_country):null;
-      const escorted=!!(escort&&shipment.escort_quantity>0);
-      if(Math.random()<(escorted?0.03:0.18)){
-        const lost=Math.max(1,Math.ceil(shipment.amount*(0.25+Math.random()*0.5)));
-        deliveredAmount=Math.max(0,shipment.amount-lost);
-        if(escorted&&escort){
-          const shipLoss=Math.min(escort.quantity,Math.random()<0.35?2:1);
-          db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(shipLoss,Math.min(35,shipLoss*15),escort.id);
-          db.prepare("DELETE FROM naval_fleets WHERE id=? AND quantity<=0").run(escort.id);
-        }
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.piracy',?,?)")
-          .run(JSON.stringify({shipmentId:shipment.id,cargoLost:lost,escorted}),timestamp);
+      const encounter=db.prepare("SELECT * FROM sea_encounters WHERE shipment_id=? AND status='active'").get(shipment.id);
+      if(encounter)continue;
+      const resolved=db.prepare("SELECT * FROM sea_encounters WHERE shipment_id=? AND status='resolved'").get(shipment.id);
+      if(!resolved&&Math.random()<0.18){
+        const id=crypto.randomUUID();
+        db.prepare("INSERT INTO sea_encounters(id,shipment_id,pirate_power,started_at) VALUES(?,?,?,?)").run(id,shipment.id,8+Math.floor(Math.random()*17),timestamp);
+        db.prepare("UPDATE shipments SET arrives_at=? WHERE id=?").run(timestamp+30000,shipment.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('pirate.encounter_started',?,?)").run(JSON.stringify({encounterId:id,shipmentId:shipment.id}),timestamp);
+        continue;
       }
+      if(resolved)deliveredAmount=Math.max(0,shipment.amount-resolved.cargo_lost);
     }
     if(canArrive){
       ensureEconomy(shipment.to_country,timestamp);
@@ -678,7 +703,8 @@ function getSnapshot() {
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, navalOrders, navalBattles, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, navalOrders, navalBattles, seaEncounters, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
