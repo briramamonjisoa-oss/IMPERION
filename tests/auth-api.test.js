@@ -1,0 +1,128 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const net = require("node:net");
+
+let server;
+let tempDir;
+let baseUrl;
+let startupOutput = "";
+
+async function freePort() {
+  const probe = net.createServer();
+  await new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", resolve);
+  });
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  return port;
+}
+
+async function waitForServer(url) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error("IMPERION server exited early: " + startupOutput);
+    }
+    try {
+      const response = await fetch(url + "/api/health");
+      if (response.ok) return;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  throw new Error("IMPERION server did not start: " + startupOutput);
+}
+
+test("HTTP auth routes protect guest sessions, accounts and logout", async t => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "imperion-auth-"));
+  const port = await freePort();
+  baseUrl = "http://127.0.0.1:" + port;
+  server = spawn(process.execPath, ["server/index.js"], {
+    cwd: path.resolve(__dirname, ".."),
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      IMPERION_DB: path.join(tempDir, "test.sqlite")
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  server.stdout.on("data", chunk => { startupOutput += chunk.toString(); });
+  server.stderr.on("data", chunk => { startupOutput += chunk.toString(); });
+
+  t.after(async () => {
+    if (server && server.exitCode === null) {
+      server.kill("SIGINT");
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 3000);
+        server.once("exit", () => { clearTimeout(timer); resolve(); });
+      });
+    }
+    if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  await waitForServer(baseUrl);
+  const post = (route, body, token) => fetch(baseUrl + route, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: "Bearer " + token } : {})
+    },
+    body: JSON.stringify(body || {})
+  });
+
+  const invalidGuest = await post("/api/auth/guest", { playerId: "not-a-guest-id" });
+  assert.equal(invalidGuest.status, 400);
+
+  const guestId = "guest-" + crypto.randomUUID();
+  const guestResponse = await post("/api/auth/guest", { playerId: guestId });
+  assert.equal(guestResponse.status, 201);
+  const guest = await guestResponse.json();
+  assert.match(guest.token, /^[A-Za-z0-9_-]{43}$/);
+
+  const unauthenticatedClaim = await post("/api/claim-country", { countryCode: "FR" });
+  assert.equal(unauthenticatedClaim.status, 401);
+
+  const weakPassword = await post("/api/auth/register", {
+    email: "player@example.test",
+    password: "short"
+  }, guest.token);
+  assert.equal(weakPassword.status, 400);
+
+  const registration = await post("/api/auth/register", {
+    email: "Player@Example.test",
+    password: "imperion-test-password"
+  }, guest.token);
+  assert.equal(registration.status, 201);
+
+  const duplicateRegistration = await post("/api/auth/register", {
+    email: "player@example.test",
+    password: "another-test-password"
+  }, guest.token);
+  assert.equal(duplicateRegistration.status, 409);
+
+  const badLogin = await post("/api/auth/login", {
+    email: "player@example.test",
+    password: "wrong-password"
+  });
+  assert.equal(badLogin.status, 401);
+
+  const login = await post("/api/auth/login", {
+    email: "PLAYER@example.test",
+    password: "imperion-test-password"
+  });
+  assert.equal(login.status, 200);
+  const account = await login.json();
+  assert.equal(account.playerId, guestId);
+  assert.match(account.token, /^[A-Za-z0-9_-]{43}$/);
+
+  const logout = await post("/api/auth/logout", {}, account.token);
+  assert.equal(logout.status, 200);
+  const revokedClaim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
+  assert.equal(revokedClaim.status, 401);
+});
