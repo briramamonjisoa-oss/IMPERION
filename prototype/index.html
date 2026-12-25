@@ -98,6 +98,11 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
 <select id="unitQuantity"><option value="1">1 unité</option><option value="3">3 unités</option><option value="5">5 unités</option><option value="10">10 unités</option></select>
 <button id="recruitButton" disabled>Recruter</button><div class="statusline" id="armyStatus">Aucune armée disponible.</div><div class="statusline" id="battleStatus">Aucun combat en cours.</div>
+<div class="selection"><select id="battleSelect"><option value="">Choisir un combat</option></select>
+<button id="focusBattle" disabled>Zoomer sur le combat</button>
+<button id="battleZoomIn" disabled>Zoom +</button><button id="battleZoomOut" disabled>Zoom −</button>
+<button id="tacticalCommand" disabled>Commander une unité</button>
+<div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div></div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
 <div class="statusline" id="formationStatus">Choisissez une formation, puis donnez un ordre sur la carte mondiale.</div>
@@ -114,7 +119,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -303,9 +308,11 @@ function drawWorldMap(){
   ctx.restore();
  }
  const activeSceneBattles=worldBattles.filter(b=>b.status==='active');
- if(activeSceneBattles.length){
-  const battle=activeSceneBattles[0],attacker=worldUnits.find(g=>g.id===battle.attacker_group_id),defender=worldUnits.find(g=>g.id===battle.defender_group_id);
-  const bw=Math.min(340,W-28),bh=190,bx=W-bw-18,by=H-bh-18,phase=tick;
+ const selectedBattle=activeSceneBattles.find(b=>b.id===selectedBattleId)||activeSceneBattles[0];
+ selectedBattleId=selectedBattle?.id||null;
+ if(selectedBattle){
+  const battle=selectedBattle,attacker=worldUnits.find(g=>g.id===battle.attacker_group_id),defender=worldUnits.find(g=>g.id===battle.defender_group_id);
+  const bw=Math.min(320+((battleZoom-1)*110),W-28),bh=Math.min(190+((battleZoom-1)*100),H-28),bx=W-bw-18,by=H-bh-18,phase=tick;
   ctx.save();ctx.fillStyle='#101820ed';ctx.strokeStyle='#d2b16d';ctx.lineWidth=1.5;ctx.beginPath();ctx.roundRect(bx,by,bw,bh,10);ctx.fill();ctx.stroke();
   ctx.fillStyle='#f3dfb5';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('CHAMP DE BATAILLE · TEMPS RÉEL',bx+12,by+18);
   ctx.fillStyle='#bdc9c1';ctx.font='9px Inter,system-ui,sans-serif';ctx.fillText((battle.attacker_country||'ATTAQUANT')+'  VS  '+(battle.defender_country||'DÉFENSEUR'),bx+12,by+32);
@@ -367,6 +374,21 @@ canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);
 canvas.addEventListener('pointermove',e=>{if(!drag)return;let p=pointer(e),dx=p.x-drag.x,dy=p.y-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;if(drag.moved){cam.x=drag.cx-dx/zoom;cam.y=drag.cy-dy/zoom;draw()}});
 canvas.addEventListener('pointerup',e=>{if(!drag)return;let p=pointer(e),moved=drag.moved,button=drag.button;drag=null;if(moved)return;
 if(mapMode&&button!==2){
+ if(tacticalCommandMode){
+  const country=$('countrySelect')?.value||'',lon=p.x/W*360-180,lat=90-p.y/H*180;
+  if(!selectedArmyGroupId){
+   const own=worldUnits.filter(g=>g.country_code===country&&g.unit_type!=='villager'&&Number(g.quantity)>0);
+   const nearest=own.map(g=>({g,d:Math.hypot((g.x-lon)*Math.cos(lat*Math.PI/180),g.y-lat)})).sort((a,b)=>a.d-b.d)[0];
+   if(nearest&&nearest.d<5){selectedArmyGroupId=nearest.g.id;$('tacticalStatus').textContent='Unité sélectionnée : '+nearest.g.unit_type+' ('+nearest.g.quantity+'). Cliquez sur la carte pour donner sa destination.';draw();return;}
+   $('tacticalStatus').textContent='Cliquez près d’un de vos groupes militaires pour le sélectionner.';return;
+  }
+  const group=worldUnits.find(g=>g.id===selectedArmyGroupId);
+  if(!group||group.country_code!==country){selectedArmyGroupId=null;$('tacticalStatus').textContent='Groupe non disponible.';return;}
+  api('/api/unit-order',{method:'POST',body:JSON.stringify({playerId,groupId:group.id,x:lon,y:lat})})
+   .then(result=>{renderWorld(result.snapshot);$('tacticalStatus').textContent='Ordre transmis à '+group.unit_type+' : destination '+lon.toFixed(2)+'°, '+lat.toFixed(2)+'°.';})
+   .catch(error=>$('tacticalStatus').textContent=error.message);
+  selectedArmyGroupId=null;return;
+ }
  if(formationOrderMode){
   const destination={x:p.x/W*360-180,y:90-p.y/H*180};
   const country=$('countrySelect')?.value||'';
@@ -529,6 +551,14 @@ resize();requestAnimationFrame(loop);
  worldSnapshotOrders=snapshot.orders||[];
  worldBattles=snapshot.battles||[];
   const activeBattleList=worldBattles.filter(b=>b.status==='active');
+  const battleSelect=$('battleSelect'),previousBattle=battleSelect.value;
+  battleSelect.innerHTML='<option value="">Choisir un combat</option>'+activeBattleList.map(b=>'<option value="'+b.id+'">'+b.attacker_country+' contre '+b.defender_country+'</option>').join('');
+  if(activeBattleList.some(b=>b.id===previousBattle))battleSelect.value=previousBattle;
+  else if(activeBattleList.some(b=>b.id===selectedBattleId))battleSelect.value=selectedBattleId;
+  else battleSelect.value=activeBattleList[0]?.id||'';
+  selectedBattleId=battleSelect.value||null;
+  $('focusBattle').disabled=!activeBattleList.length;$('battleZoomIn').disabled=!activeBattleList.length;$('battleZoomOut').disabled=!activeBattleList.length;$('tacticalCommand').disabled=!activeBattleList.length;
+
   $('battleStatus').textContent=activeBattleList.length?'Combats en cours : '+activeBattleList.length+' · '+activeBattleList.map(b=>b.attacker_country+' contre '+b.defender_country).join(' | '):'Aucun combat en cours.';
   worldBuildings=snapshot.structures||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
@@ -695,6 +725,11 @@ resize();requestAnimationFrame(loop);
   try{const result=await api('/api/claim-country',{method:'POST',body:JSON.stringify({playerId,countryCode})});renderWorld(result.snapshot);await loadCountries();status('Pays attribué à votre session.')}
   catch(e){status(e.message);await loadCountries();await refresh().catch(()=>{})}
  });
+ $('battleSelect').addEventListener('change',()=>{selectedBattleId=$('battleSelect').value||null;draw()});
+ $('focusBattle').addEventListener('click',()=>{if(!selectedBattleId)return;mapMode=true;$('worldMapToggle').textContent='Revenir au terrain';battleZoom=1.5;draw();$('tacticalStatus').textContent='Combat sélectionné et agrandi. Utilisez Zoom +/− pour ajuster.'});
+ $('battleZoomIn').addEventListener('click',()=>{battleZoom=Math.min(2.4,battleZoom+.2);draw()});
+ $('battleZoomOut').addEventListener('click',()=>{battleZoom=Math.max(.8,battleZoom-.2);draw()});
+ $('tacticalCommand').addEventListener('click',()=>{tacticalCommandMode=!tacticalCommandMode;selectedArmyGroupId=null;$('tacticalCommand').textContent=tacticalCommandMode?'Terminer le commandement':'Commander une unité';$('tacticalStatus').textContent=tacticalCommandMode?'Mode commandement : cliquez sur un groupe militaire à vous, puis sur sa destination.':'Mode commandement désactivé.'});
  $('formationOrder').addEventListener('click',()=>{
  if(!$('countrySelect').value)return status('Sélectionnez votre pays avant de déplacer l’armée.');
  if(!mapMode){status('Ouvrez d’abord la carte du monde pour choisir la destination.');return;}
