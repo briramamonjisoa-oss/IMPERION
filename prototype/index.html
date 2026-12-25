@@ -361,10 +361,32 @@ function drawWorldMap(){
   const cityEntry=worldBattleCityEntries.find(item=>item.battle_id===battle.id);
   ctx.fillStyle='#f3dfb5';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText(cityEntry?.status==='inside_city'?'COMBAT DANS LA VILLE':cityEntry?.status==='crossing'?'FRANCHISSEMENT DES DÉFENSES':'CHAMP DE BATAILLE · TEMPS RÉEL',bx+12,by+18);
   ctx.fillStyle='#bdc9c1';ctx.font='9px Inter,system-ui,sans-serif';ctx.fillText((battle.attacker_country||'ATTAQUANT')+'  VS  '+(battle.defender_country||'DÉFENSEUR'),bx+12,by+32);
-  const groundY=by+bh-27;ctx.fillStyle=cityEntry?'#55504a':'#435d42';ctx.fillRect(bx+8,by+42,bw-16,bh-78);
-  if(cityEntry){ctx.fillStyle='#766b5b';ctx.fillRect(bx+14,by+52,bw-28,15);ctx.fillStyle='#b8a98d';for(let k=0;k<5;k++)ctx.fillRect(bx+22+k*24,by+54,13,11);ctx.fillStyle='#35312d';ctx.fillRect(bx+bw/2-13,by+48,26,20);ctx.fillStyle='#d9b879';ctx.font='8px Inter,system-ui,sans-serif';ctx.fillText('PROGRESSION '+Math.round(cityEntry.progress)+'%',bx+14,by+81);}
-  ctx.fillStyle='#65764a';ctx.beginPath();ctx.moveTo(bx+8,by+115);ctx.quadraticCurveTo(bx+bw/2,by+82,bx+bw-8,by+115);ctx.lineTo(bx+bw-8,groundY);ctx.lineTo(bx+8,groundY);ctx.fill();
-  ctx.strokeStyle='#8c9a69';ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(bx+14,groundY-13);ctx.lineTo(bx+bw-14,groundY-13);ctx.stroke();ctx.globalAlpha=1;
+  const groundY=by+bh-27;
+  const sceneX=bx+8,sceneY=by+42,sceneW=bw-16,sceneH=bh-78;
+  ctx.fillStyle=cityEntry?'#55504a':'#435d42';ctx.fillRect(sceneX,sceneY,sceneW,sceneH);
+  if(cityEntry){
+   // Compact tactical city plan: streets, blocks, central square and alleys.
+   ctx.fillStyle='#777064';ctx.fillRect(sceneX,sceneY+sceneH*.39,sceneW,sceneH*.22);
+   ctx.fillRect(sceneX+sceneW*.39,sceneY,sceneW*.22,sceneH);
+   ctx.fillStyle='#9a8b72';ctx.fillRect(sceneX+sceneW*.43,sceneY+sceneH*.43,sceneW*.14,sceneH*.14);
+   const blocks=[
+    [.04,.06,.27,.25],[.67,.06,.28,.25],[.04,.68,.27,.25],[.67,.68,.28,.25],
+    [.04,.34,.27,.10],[.67,.34,.28,.10],[.04,.56,.27,.10],[.67,.56,.28,.10],
+    [.34,.06,.10,.25],[.56,.06,.10,.25],[.34,.68,.10,.25],[.56,.68,.10,.25]
+   ];
+   for(let i=0;i<blocks.length;i++){
+    const [x,y,w,h]=blocks[i],px=sceneX+x*sceneW,py=sceneY+y*sceneH;
+    ctx.fillStyle=i%3===0?'#98866d':'#b5a184';ctx.fillRect(px,py,w*sceneW,h*sceneH);
+    ctx.fillStyle='#64594b';ctx.fillRect(px+3,py+3,Math.max(3,w*sceneW-6),Math.max(3,h*sceneH-6));
+    ctx.fillStyle='#c9b99a';ctx.fillRect(px+5,py+5,Math.max(2,w*sceneW-10),2);
+   }
+   ctx.strokeStyle='#d5c19a';ctx.lineWidth=1;ctx.strokeRect(sceneX+sceneW*.39,sceneY+sceneH*.39,sceneW*.22,sceneH*.22);
+   ctx.fillStyle='#e2c78e';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('PLACE CENTRALE',sceneX+sceneW*.5,sceneY+sceneH*.52);
+   ctx.fillStyle='#d9b879';ctx.font='8px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('PROGRESSION '+Math.round(cityEntry.progress)+'%',sceneX+5,sceneY+10);
+  }else{
+   ctx.fillStyle='#65764a';ctx.beginPath();ctx.moveTo(sceneX,by+115);ctx.quadraticCurveTo(bx+bw/2,by+82,sceneX+sceneW,by+115);ctx.lineTo(sceneX+sceneW,groundY);ctx.lineTo(sceneX,groundY);ctx.fill();
+   ctx.strokeStyle='#8c9a69';ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(bx+14,groundY-13);ctx.lineTo(bx+bw-14,groundY-13);ctx.stroke();ctx.globalAlpha=1;
+  }
   const drawSoldier=(x,y,color,side,index,type)=>{
    const sway=Math.sin(phase*.22+index*1.7)*2,step=Math.sin(phase*.35+index)*2;
    ctx.save();ctx.translate(x,y);
@@ -381,8 +403,16 @@ function drawWorldMap(){
   const typesA=attacker?.unit_type==='archer'?'archer':attacker?.unit_type==='cavalry'?'cavalry':'shield';
   const typesD=defender?.unit_type==='archer'?'archer':defender?.unit_type==='cavalry'?'cavalry':'shield';
   const countA=Math.min(9,Math.max(3,Math.ceil((Number(attacker?.quantity)||3)/8))),countD=Math.min(9,Math.max(3,Math.ceil((Number(defender?.quantity)||3)/8)));
-  for(let i=0;i<countA;i++){const col=i%5,row=Math.floor(i/5);drawSoldier(bx+34+col*13+row*5,by+92+row*19,'#9b6254',false,i,typesA);}
-  for(let i=0;i<countD;i++){const col=i%5,row=Math.floor(i/5);drawSoldier(bx+bw-34-col*13-row*5,by+92+row*19,'#557e9b',true,i,typesD);}
+  if(cityEntry){
+   const laneY=sceneY+sceneH*.5;
+   for(let i=0;i<countA;i++){const t=(phase*.012+i*.055)%1,x=sceneX+sceneW*(.08+t*.42),y=laneY+Math.sin(phase*.03+i)*3+(i%3-1)*5;drawSoldier(x,y,'#9b6254',false,i,typesA);}
+   for(let i=0;i<countD;i++){const t=(phase*.009+i*.06)%1,x=sceneX+sceneW*(.92-t*.42),y=laneY+Math.cos(phase*.03+i)*3+(i%3-1)*5;drawSoldier(x,y,'#557e9b',true,i,typesD);}
+   ctx.fillStyle='#e7d8b7';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('ATTAQUANTS',sceneX+4,sceneY+sceneH-4);
+   ctx.textAlign='right';ctx.fillText('DÉFENSEURS',sceneX+sceneW-4,sceneY+sceneH-4);
+  }else{
+   for(let i=0;i<countA;i++){const col=i%5,row=Math.floor(i/5);drawSoldier(bx+34+col*13+row*5,by+92+row*19,'#9b6254',false,i,typesA);}
+   for(let i=0;i<countD;i++){const col=i%5,row=Math.floor(i/5);drawSoldier(bx+bw-34-col*13-row*5,by+92+row*19,'#557e9b',true,i,typesD);}
+  }
   if(typesA==='archer'||typesD==='archer'){
    const t=(phase*.025)%1,ax=typesA==='archer'?bx+92:bx+bw-92,dx=typesA==='archer'?bx+bw-92:bx+92,px=ax+(dx-ax)*t,py=by+72-Math.sin(Math.PI*t)*24;
    ctx.strokeStyle='#ffe2a1';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px-5,py+2);ctx.lineTo(px+5,py-2);ctx.stroke();
