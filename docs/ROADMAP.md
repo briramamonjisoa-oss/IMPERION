@@ -140,3 +140,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add authenticated account sessions and persistent event catch-up to the prototype server.
 
 - [x] Coordinate AI armies so separate groups distribute pressure across distinct enemy targets.
+
+- [x] Add persistent city-assault orders: infantry can prepare ladder assaults and siege groups can work to breach the weakest available gate or wall; progress is server-authoritative, saved in SQLite, and emits siege events.
