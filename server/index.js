@@ -305,11 +305,37 @@ function seaNodePoint(index){const x=index%SEA_GRID.width,y=Math.floor(index/SEA
 function nearestSeaNode(point){let best=-1,bestDistance=Infinity;for(let i=0;i<seaGridWater.length;i++){if(!seaGridWater[i])continue;const q=seaNodePoint(i),dx=((q.x-point.x+540)%360)-180,dy=q.y-point.y,d=Math.hypot(dx*Math.cos(point.y*Math.PI/180),dy);if(d<bestDistance){bestDistance=d;best=i;}}return bestDistance<=8?best:-1;}
 function buildSeaRoute(originPoint,targetPoint){
   const start=nearestSeaNode(originPoint),goal=nearestSeaNode(targetPoint);if(start<0||goal<0)return null;
-  const count=seaGridWater.length,open=[start],came=new Int32Array(count).fill(-1),g=new Float64Array(count).fill(Infinity),f=new Float64Array(count).fill(Infinity),closed=new Uint8Array(count);g[start]=0;
-  const heuristic=(a,b)=>{const p=seaNodePoint(a),q=seaNodePoint(b),dx=Math.min(Math.abs(p.x-q.x),360-Math.abs(p.x-q.x))*Math.cos((p.y+q.y)*Math.PI/360),dy=p.y-q.y;return Math.hypot(dx,dy);};f[start]=heuristic(start,goal);
-  while(open.length){let bestAt=0;for(let i=1;i<open.length;i++)if(f[open[i]]<f[open[bestAt]])bestAt=i;const current=open.splice(bestAt,1)[0];if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();return path;}if(closed[current])continue;closed[current]=1;
-    const x=current%SEA_GRID.width,y=Math.floor(current/SEA_GRID.width);for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){if(!ox&&!oy)continue;const ny=y+oy;if(ny<0||ny>=SEA_GRID.height)continue;const nx=(x+ox+SEA_GRID.width)%SEA_GRID.width,next=ny*SEA_GRID.width+nx;if(!seaGridWater[next]||closed[next])continue;if(ox&&oy){const sideA=y*SEA_GRID.width+nx,sideB=ny*SEA_GRID.width+x;if(!seaGridWater[sideA]||!seaGridWater[sideB])continue;}const step=oy===0||ox===0?2.5:3.5355,score=g[current]+step;if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);if(!open.includes(next))open.push(next);}}
-  }return null;
+  const count=seaGridWater.length,came=new Int32Array(count).fill(-1),g=new Float64Array(count).fill(Infinity),f=new Float64Array(count).fill(Infinity),closed=new Uint8Array(count);
+  const heap=[];
+  const push=(id,score)=>{
+    let i=heap.length;heap.push({id,score});
+    while(i>0){const parent=(i-1)>>1;if(heap[parent].score<=score)break;heap[i]=heap[parent];i=parent;}
+    heap[i]={id,score};
+  };
+  const pop=()=>{
+    const first=heap[0],last=heap.pop();
+    if(heap.length){let i=0;while(true){let child=i*2+1;if(child>=heap.length)break;if(child+1<heap.length&&heap[child+1].score<heap[child].score)child++;if(heap[child].score>=last.score)break;heap[i]=heap[child];i=child;}heap[i]=last;}
+    return first;
+  };
+  const heuristic=(a,b)=>{const p=seaNodePoint(a),q=seaNodePoint(b),dx=Math.min(Math.abs(p.x-q.x),360-Math.abs(p.x-q.x))*Math.cos((p.y+q.y)*Math.PI/360),dy=p.y-q.y;return Math.hypot(dx,dy);};
+  g[start]=0;f[start]=heuristic(start,goal);push(start,f[start]);
+  while(heap.length){
+    const entry=pop(),current=entry.id;
+    if(closed[current]||entry.score>f[current]+1e-9)continue;
+    if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();return path;}
+    closed[current]=1;
+    const x=current%SEA_GRID.width,y=Math.floor(current/SEA_GRID.width);
+    for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){
+      if(!ox&&!oy)continue;
+      const ny=y+oy;if(ny<0||ny>=SEA_GRID.height)continue;
+      const nx=(x+ox+SEA_GRID.width)%SEA_GRID.width,next=ny*SEA_GRID.width+nx;
+      if(!seaGridWater[next]||closed[next])continue;
+      if(ox&&oy){const sideA=y*SEA_GRID.width+nx,sideB=ny*SEA_GRID.width+x;if(!seaGridWater[sideA]||!seaGridWater[sideB])continue;}
+      const step=oy===0||ox===0?2.5:3.5355,score=g[current]+step;
+      if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);push(next,f[next]);}
+    }
+  }
+  return null;
 }
 function routeDistance(route){let total=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;total+=Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y)*111;}return total;}
 function pointAlongRoute(route,progress){const lengths=[];let total=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;const d=Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y);lengths.push(d);total+=d;}let target=total*Math.max(0,Math.min(1,progress));for(let i=0;i<lengths.length;i++){if(target<=lengths[i]||i===lengths.length-1){const a=route[i],b=route[i+1],t=lengths[i]?target/lengths[i]:1,dx=((b.x-a.x+540)%360)-180;return {x:((a.x+dx*t+540)%360)-180,y:a.y+(b.y-a.y)*t};}target-=lengths[i];}return route[route.length-1];}
