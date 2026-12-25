@@ -23,7 +23,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <header class="hud top"><div class="brand">IMPERION</div><div class="resources"><span>🍎 Nourriture <b id="food">250</b></span><span>🪵 Bois <b id="wood">180</b></span><span>🪨 Pierre <b id="stone">120</b></span><span>🪙 Or <b id="gold">90</b></span></div><div class="controls"><div class="controls"><span class="muted">MONDE EN LIGNE · TEMPS CONTINU</span><button id="worldMapToggle" type="button">Voir la carte du monde</button></div></div></header>
 <aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Explorez le monde et déplacez le villageois.</div>
 <div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div></div>
-<div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div></div>
+<div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div></div>
 <div class="online"><h2>ROUTES ET COMMERCE</h2>
 <select id="roadFrom"><option value="">Ville de départ</option></select>
 <select id="roadTo"><option value="">Ville d'arrivée</option></select>
@@ -37,6 +37,14 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <input id="shipmentAmount" type="number" min="1" max="100000" value="50" style="width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px">
 <button id="dispatchCaravan" disabled>Envoyer une caravane</button>
 <div class="statusline" id="shipmentStatus">Les échanges internationaux exigent une alliance ou un pacte de non-agression.</div>
+</div>
+<div class="online"><h2>TRANSPORT MARITIME</h2>
+<select id="seaFrom"><option value="">Ville portuaire de départ</option></select>
+<select id="seaTo"><option value="">Ville portuaire d'arrivée</option></select>
+<select id="seaResource"><option value="food">Nourriture</option><option value="wood">Bois</option><option value="stone">Pierre</option><option value="gold">Or</option><option value="iron">Fer</option><option value="coal">Charbon</option><option value="oil">Pétrole</option></select>
+<input id="seaAmount" type="number" min="1" max="100000" value="100" style="width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px">
+<button id="dispatchShip" disabled>Expédier par navire</button>
+<div class="statusline" id="seaStatus">Port et chantier naval requis au départ, port requis à l'arrivée.</div>
 </div>
 <div class="online"><h2>ARMÉE ET RECRUTEMENT</h2>
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
@@ -174,7 +182,7 @@ resize();requestAnimationFrame(loop);
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
   fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+t.territory_id+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===oldFortTerritory))fortSelect.value=oldFortTerritory;
-  const fortificationTypes=['palisade','stone_wall','watchtower','fortress','town_center'];
+  const fortificationTypes=['palisade','stone_wall','watchtower','fortress','town_center','port','shipyard'];
   const selectedBuild=$('buildingSelect').value;
   fortSelect.style.display=fortificationTypes.includes(selectedBuild)?'block':'none';
   const territorySelect=$('garrisonTerritory'), previousTerritory=territorySelect.value;
@@ -209,8 +217,15 @@ resize();requestAnimationFrame(loop);
   if(cities.some(city=>city.id===oldShipmentFrom))shipmentFrom.value=oldShipmentFrom;
   if(allCities.some(city=>city.id===oldShipmentTo))shipmentTo.value=oldShipmentTo;
   $('dispatchCaravan').disabled=!me||!shipmentFrom.value||!shipmentTo.value||shipmentFrom.value===shipmentTo.value||Number($('shipmentAmount').value)<1;
+  const seaFrom=$('seaFrom'),seaTo=$('seaTo'),oldSeaFrom=seaFrom.value,oldSeaTo=seaTo.value;
+  seaFrom.innerHTML=ownCityOptions.replace('Ville de départ','Ville portuaire de départ');
+  seaTo.innerHTML=destinationOptions.replace('Ville destinataire',"Ville portuaire d'arrivée");
+  if(cities.some(city=>city.id===oldSeaFrom))seaFrom.value=oldSeaFrom;
+  if(allCities.some(city=>city.id===oldSeaTo))seaTo.value=oldSeaTo;
+  $('dispatchShip').disabled=!me||!seaFrom.value||!seaTo.value||seaFrom.value===seaTo.value||Number($('seaAmount').value)<1;
   const shipments=(snapshot.shipments||[]).filter(item=>item.from_country===selectedCountry||item.to_country===selectedCountry);
-  $('shipmentStatus').textContent=shipments.length?shipments.slice(0,5).map(item=>item.transport+' · '+item.amount+' '+item.resource+' · '+item.from_country+' → '+item.to_country+' · '+(item.status==='in_transit'?'en route':item.status==='delivered'?'livrée':'retournée')).join(' | '):'Aucune caravane en circulation. Les échanges internationaux exigent une alliance ou un pacte de non-agression.';
+  $('shipmentStatus').textContent=shipments.length?shipments.slice(0,5).map(item=>(item.transport==='ship'?'Navire':'Caravane')+' · '+item.amount+' '+item.resource+' · '+item.from_country+' → '+item.to_country+' · '+(item.status==='in_transit'?'en route':item.status==='delivered'?'livrée':'retournée')).join(' | '):'Aucune caravane en circulation. Les échanges internationaux exigent une alliance ou un pacte de non-agression.';
+  $('seaStatus').textContent=shipments.filter(item=>item.transport==='ship').length?shipments.filter(item=>item.transport==='ship').slice(0,4).map(item=>item.amount+' '+item.resource+' · '+item.from_country+' → '+item.to_country+' · '+(item.status==='in_transit'?'en mer':item.status==='delivered'?'livré':'retourné')).join(' | '):'Port et chantier naval requis au départ, port requis à l’arrivée.';
 
   const cityById=new Map(cities.map(city=>[city.id,city]));
   $('roadStatus').textContent=roads.length?roads.map(road=>(cityById.get(road.from_city_id)?.name||'Ville')+' ↔ '+(cityById.get(road.to_city_id)?.name||'Ville')+' · '+(road.completed?'Route commerciale active':'Construction en cours')).join(' | '):'Aucune route. Construisez au moins deux villes pour ouvrir un axe commercial.';
@@ -243,13 +258,19 @@ resize();requestAnimationFrame(loop);
  });
  $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['palisade','stone_wall','watchtower','fortress','town_center'].includes($('buildingSelect').value)?'block':'none'});
  $('buildFarm').addEventListener('click',async()=>{
-  try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||buildingType==='town_center';const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
+  try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['town_center','port','shipyard'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
   catch(e){status(e.message)}
  });
  const refreshCaravanButton=()=>{$('dispatchCaravan').disabled=!selectedCountry||!$('shipmentFrom').value||!$('shipmentTo').value||$('shipmentFrom').value===$('shipmentTo').value||Number($('shipmentAmount').value)<1};
  ['shipmentFrom','shipmentTo','shipmentAmount'].forEach(id=>$(id).addEventListener('change',refreshCaravanButton));
  $('dispatchCaravan').addEventListener('click',async()=>{
   try{const result=await api('/api/dispatch',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('shipmentFrom').value,toCityId:$('shipmentTo').value,resource:$('shipmentResource').value,amount:Number($('shipmentAmount').value)})});renderWorld(result.snapshot);status('Caravane envoyée. Livraison prévue après le trajet.')}
+  catch(e){status(e.message)}
+ });
+ const refreshShipButton=()=>{$('dispatchShip').disabled=!selectedCountry||!$('seaFrom').value||!$('seaTo').value||$('seaFrom').value===$('seaTo').value||Number($('seaAmount').value)<1};
+ ['seaFrom','seaTo','seaAmount'].forEach(id=>$(id).addEventListener('change',refreshShipButton));
+ $('dispatchShip').addEventListener('click',async()=>{
+  try{const result=await api('/api/dispatch-sea',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('seaFrom').value,toCityId:$('seaTo').value,resource:$('seaResource').value,amount:Number($('seaAmount').value)})});renderWorld(result.snapshot);status('Navire marchand expédié. Livraison prévue à son arrivée.')}
   catch(e){status(e.message)}
  });
  const refreshRoadButton=()=>{$('buildRoad').disabled=!selectedCountry||!$('roadFrom').value||!$('roadTo').value||$('roadFrom').value===$('roadTo').value};
