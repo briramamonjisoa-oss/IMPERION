@@ -68,6 +68,13 @@ db.exec(`
     payload TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS battle_group_orders (
+    group_id TEXT PRIMARY KEY,
+    battle_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    order_type TEXT NOT NULL CHECK(order_type IN ('attack','defend','hold')),
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS country_economy (
     country_code TEXT PRIMARY KEY,
     food INTEGER NOT NULL DEFAULT 250,
@@ -1017,8 +1024,12 @@ function advanceWorld() {
     const moraleFactor=value=>.55+(value/100)*.45;
     const attackerTypeBonus=attacker.unit_type==='archer'?1.12:attacker.unit_type==='cavalry'&&attackerOrder?.order_type==='move'?1.35:1;
     const defenderTypeBonus=defender?.unit_type==='archer'?1.08:1;
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus;
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus:0;
+    const attackerTactic=db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(attacker.id,battle.id)?.order_type||"attack";
+    const defenderTactic=defender?db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.order_type||"defend":"defend";
+    const attackerTacticFactor=attackerTactic==="attack"?1.12:attackerTactic==="defend"?.9:attackerTactic==="hold"?.96:1;
+    const defenderTacticFactor=defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1;
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor;
     const fortifications=battle.territory_id?db.prepare("SELECT * FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(battle.territory_id,battle.defender_country):[];
     const fortificationDefense=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.defense||0)*(building.durability/100),0);
     const towerDamage=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.towerDamage||0)*(building.durability/100),0);
@@ -1578,6 +1589,51 @@ const server = http.createServer((req, res) => {
         if(result.error)return json(res,409,{error:result.error});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/battle-command"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),playerId=authenticatedPlayerId(req);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.battleId);
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        const action=String(input.action||"");
+        if(!owner||!battle||!group||group.country_code!==owner.country_code||
+          ![battle.attacker_group_id,battle.defender_group_id].includes(group.id))
+          return json(res,403,{error:"Groupe ou bataille non autorisé"});
+        if(!["attack","defend","hold","retreat"].includes(action))
+          return json(res,400,{error:"Ordre tactique invalide"});
+        const timestamp=Date.now();
+        if(action==="retreat"){
+          const safe=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(owner.country_code)
+            .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
+            .filter(item=>item.center)
+            .map(item=>({...item,distance:Math.hypot(item.center.x-group.x,item.center.y-group.y)}))
+            .sort((a,b)=>a.distance-b.distance)[0];
+          if(!safe)return json(res,409,{error:"Aucune province sûre disponible pour la retraite"});
+          const route=landRouter.buildRoute({x:group.x,y:group.y},safe.center);
+          if(!route)return json(res,409,{error:"Aucun itinéraire praticable pour la retraite"});
+          db.transaction(()=>{
+            db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
+            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'retreat',?,?,?,?,?,0)")
+              .run(crypto.randomUUID(),group.id,owner.country_code,safe.center.x,safe.center.y,timestamp,timestamp,JSON.stringify(route));
+            db.prepare("DELETE FROM battle_group_orders WHERE group_id=?").run(group.id);
+            db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=? AND status='active'").run(timestamp,battle.id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.player_retreat',?,?)")
+              .run(JSON.stringify({battleId:battle.id,groupId:group.id,countryCode:owner.country_code,territoryId:safe.id}),timestamp);
+          })();
+        }else{
+          db.prepare("INSERT INTO battle_group_orders(group_id,battle_id,country_code,order_type,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,order_type=excluded.order_type,updated_at=excluded.updated_at")
+            .run(group.id,battle.id,owner.country_code,action,timestamp);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.player_order',?,?)")
+            .run(JSON.stringify({battleId:battle.id,groupId:group.id,countryCode:owner.country_code,order:action}),timestamp);
+        }
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,action,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
