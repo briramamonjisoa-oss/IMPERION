@@ -68,6 +68,19 @@ db.exec(`
     housing_capacity INTEGER NOT NULL DEFAULT 5000,
     last_tick_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS cities (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    population INTEGER NOT NULL DEFAULT 500,
+    level INTEGER NOT NULL DEFAULT 1,
+    prosperity INTEGER NOT NULL DEFAULT 50,
+    era TEXT NOT NULL DEFAULT 'Antiquité',
+    founded_at INTEGER NOT NULL,
+    last_growth_at INTEGER NOT NULL,
+    UNIQUE(territory_id)
+  );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
@@ -210,7 +223,7 @@ const BUILDINGS = {
   oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 } },
   market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
-  town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000 },
+  town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
@@ -284,6 +297,17 @@ function advanceWorld() {
   for(const project of completedConstructions){
     db.transaction(()=>{
       db.prepare("UPDATE construction SET completed=1 WHERE id=?").run(project.id);
+      if(project.building_type==="town_center"&&project.territory_id){
+        const existingCity=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(project.territory_id);
+        if(!existingCity){
+          const province=provinces.find(item=>item.id===project.territory_id);
+          const cityName=province?province.name+"-Ville":"Nouvelle cité";
+          db.prepare("INSERT INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,50,'Antiquité',?,?)")
+            .run(crypto.randomUUID(),project.country_code,project.territory_id,cityName,timestamp,timestamp);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.founded',?,?)")
+            .run(JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,name:cityName}),timestamp);
+        }
+      }
       if(BUILDINGS[project.building_type]?.defense){
         db.prepare("INSERT INTO buildings(id,country_code,building_type,territory_id,level,durability,created_at) VALUES(?,?,?,?,1,100,?)")
           .run(crypto.randomUUID(),project.country_code,project.building_type,project.territory_id,timestamp);
@@ -406,6 +430,30 @@ function advanceWorld() {
       db.prepare("UPDATE country_economy SET last_tick_at=? WHERE country_code=?").run(economy.last_tick_at+steps*60_000,player.country_code);
     }
   }
+    const cities=db.prepare("SELECT * FROM cities").all();
+  for(const city of cities){
+    const hours=Math.max(0,Math.floor((timestamp-city.last_growth_at)/3_600_000));
+    if(!hours)continue;
+    const owner=db.prepare("SELECT * FROM territory_control WHERE territory_id=?").get(city.territory_id);
+    if(!owner||owner.owner_country!==city.country_code){
+      db.prepare("UPDATE cities SET prosperity=MAX(0,prosperity-?) WHERE id=?").run(hours,city.id);
+      db.prepare("UPDATE cities SET last_growth_at=? WHERE id=?").run(city.last_growth_at+hours*3_600_000,city.id);
+      continue;
+    }
+    const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(city.country_code);
+    const population=db.prepare("SELECT population,happiness FROM country_population WHERE country_code=?").get(city.country_code);
+    const housing=db.prepare("SELECT COALESCE(SUM(CASE building_type WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity FROM construction WHERE country_code=? AND completed=1").get(city.country_code).capacity;
+    const fed=(economy?.food||0)>Math.ceil((population?.population||0)/1000)*3*hours;
+    const rate=fed?Math.max(1,Math.floor(city.population*(0.003+(city.prosperity/10000)))):0;
+    const growth=Math.min(rate*hours,Math.max(0,5000+housing-city.population));
+    const nextPopulation=city.population+growth;
+    const nextLevel=nextPopulation>=100000?5:nextPopulation>=25000?4:nextPopulation>=5000?3:nextPopulation>=1500?2:1;
+    const nextEra=nextPopulation>=25000?"Renaissance":nextPopulation>=5000?"Moyen Âge":"Antiquité";
+    db.prepare("UPDATE cities SET population=?,level=?,prosperity=MAX(0,MIN(100,prosperity+?)),era=?,last_growth_at=? WHERE id=?")
+      .run(nextPopulation,nextLevel,fed?Math.min(2,hours):-Math.min(5,hours),nextEra,city.last_growth_at+hours*3_600_000,city.id);
+    if(nextLevel>city.level)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.level_up',?,?)")
+      .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
+  }
   return getSnapshot();
 }
 
@@ -425,7 +473,8 @@ function getSnapshot() {
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
-  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
+  return { world, players, aiPlayers, construction: builds, economies, populations, units, recruitment, orders, battles, relations, tradeOffers, territories, garrisons, structures, cities, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
