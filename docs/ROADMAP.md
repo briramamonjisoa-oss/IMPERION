@@ -2,6 +2,8 @@
 
 Persistent online play is a core requirement, not a late optional multiplayer feature. Build the authoritative online foundation before expanding into large amounts of content.
 
+
+- [x] Patrouilles navales coordonnées : les flottes de guerre IA stationnées dans un même port partent ensemble vers la même destination, avec un événement de formation et un trajet synchronisé.
 ## Phase 0 — Confirmed vision
 - [x] Create the private GitHub repository.
 - [x] Establish 2D strategy with dimensional terrain relief.
