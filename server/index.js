@@ -8,6 +8,7 @@ const { createLandRouter } = require("./land-routing");
 const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
+const { resolveUrbanContact } = require("./urban-combat");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1117,8 +1118,18 @@ function advanceWorld() {
     const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
     const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
     const totalDefendPower=defendPower+garrisonPower+fortificationDefense;
-    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2)+Math.floor(towerDamage)));
-    const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2))):0;
+    const urbanPositions=cityEntry?.status==="inside_city"
+      ?db.prepare("SELECT group_id,country_code,current_node FROM battle_urban_positions WHERE battle_id=?").all(battle.id):[];
+    const attackerUrban=urbanPositions.find(position=>position.group_id===attacker.id);
+    const defenderUrban=defender?urbanPositions.find(position=>position.group_id===defender.id):null;
+    const urbanContact=cityEntry?.status==="inside_city"&&attackerUrban&&defenderUrban
+      ?resolveUrbanContact(attackerUrban.current_node,defenderUrban.current_node):null;
+    const urbanAttackFactor=cityEntry?.status==="inside_city"&&!urbanContact
+      ?(attacker.unit_type==="archer"?.55:.15):1;
+    const urbanDefendFactor=cityEntry?.status==="inside_city"&&!urbanContact
+      ?(defender?.unit_type==="archer"?.55:.15):1;
+    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2*urbanDefendFactor)+Math.floor(towerDamage)));
+    const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2*urbanAttackFactor))):0;
     const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
     const defenderMoraleAfter=defender?Math.max(0,defenderMorale-Math.ceil(defenderLoss/Math.max(1,defender.quantity)*65)-(attackPower>totalDefendPower?4:1)):0;
     let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
@@ -1145,6 +1156,10 @@ function advanceWorld() {
         garrisonCasualties-=losses;
       }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus,structureDamage}),timestamp);
+      if(urbanContact){
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_clash',?,?)")
+          .run(JSON.stringify({battleId:battle.id,attackerGroupId:attacker.id,defenderGroupId:defender.id,nodeId:urbanContact.nodeId,attackerLoss,defenderLoss}),timestamp);
+      }
       const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
       const defenderRemaining=(defender?.quantity||0)-defenderLoss;
       if(attacker.quantity-attackerLoss<=0||(defenderRemaining<=0&&garrisonRemaining<=0)){
