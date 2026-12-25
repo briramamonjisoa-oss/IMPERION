@@ -292,7 +292,7 @@ function provinceCenter(territoryId){
   if(!points.length)return null;
   return {x:points.reduce((sum,p)=>sum+p[0],0)/points.length,y:points.reduce((sum,p)=>sum+p[1],0)/points.length};
 }
-const SEA_GRID={step:5,width:72,height:36};
+const SEA_GRID={step:2.5,width:144,height:72};
 function pointInRing(lon,lat,ring){let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>lat)!==(b[1]>lat))&&(lon<(b[0]-a[0])*(lat-a[1])/(b[1]-a[1])+a[0]))inside=!inside;}return inside;}
 function isLandPoint(lon,lat){
   for(const feature of geography.features){const g=feature.geometry;if(!g)continue;const polygons=g.type==="Polygon"?[g.coordinates]:g.type==="MultiPolygon"?g.coordinates:[];
@@ -300,15 +300,15 @@ function isLandPoint(lon,lat){
   }return false;
 }
 const seaGridWater=new Array(SEA_GRID.width*SEA_GRID.height).fill(false);
-for(let y=0;y<SEA_GRID.height;y++)for(let x=0;x<SEA_GRID.width;x++){const lon=-177.5+x*5,lat=-87.5+y*5;seaGridWater[y*SEA_GRID.width+x]=!isLandPoint(lon,lat);}
-function seaNodePoint(index){const x=index%SEA_GRID.width,y=Math.floor(index/SEA_GRID.width);return {x:-177.5+x*5,y:-87.5+y*5};}
-function nearestSeaNode(point){let best=-1,bestDistance=Infinity;for(let i=0;i<seaGridWater.length;i++){if(!seaGridWater[i])continue;const q=seaNodePoint(i),dx=((q.x-point.x+540)%360)-180,dy=q.y-point.y,d=Math.hypot(dx*Math.cos(point.y*Math.PI/180),dy);if(d<bestDistance){bestDistance=d;best=i;}}return bestDistance<=40?best:-1;}
+for(let y=0;y<SEA_GRID.height;y++)for(let x=0;x<SEA_GRID.width;x++){const lon=-178.75+x*2.5,lat=-88.75+y*2.5;seaGridWater[y*SEA_GRID.width+x]=!isLandPoint(lon,lat);}
+function seaNodePoint(index){const x=index%SEA_GRID.width,y=Math.floor(index/SEA_GRID.width);return {x:-178.75+x*2.5,y:-88.75+y*2.5};}
+function nearestSeaNode(point){let best=-1,bestDistance=Infinity;for(let i=0;i<seaGridWater.length;i++){if(!seaGridWater[i])continue;const q=seaNodePoint(i),dx=((q.x-point.x+540)%360)-180,dy=q.y-point.y,d=Math.hypot(dx*Math.cos(point.y*Math.PI/180),dy);if(d<bestDistance){bestDistance=d;best=i;}}return bestDistance<=8?best:-1;}
 function buildSeaRoute(originPoint,targetPoint){
   const start=nearestSeaNode(originPoint),goal=nearestSeaNode(targetPoint);if(start<0||goal<0)return null;
   const count=seaGridWater.length,open=[start],came=new Int32Array(count).fill(-1),g=new Float64Array(count).fill(Infinity),f=new Float64Array(count).fill(Infinity),closed=new Uint8Array(count);g[start]=0;
   const heuristic=(a,b)=>{const p=seaNodePoint(a),q=seaNodePoint(b),dx=Math.min(Math.abs(p.x-q.x),360-Math.abs(p.x-q.x))*Math.cos((p.y+q.y)*Math.PI/360),dy=p.y-q.y;return Math.hypot(dx,dy);};f[start]=heuristic(start,goal);
-  while(open.length){let bestAt=0;for(let i=1;i<open.length;i++)if(f[open[i]]<f[open[bestAt]])bestAt=i;const current=open.splice(bestAt,1)[0];if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();return [originPoint,...path,targetPoint];}if(closed[current])continue;closed[current]=1;
-    const x=current%SEA_GRID.width,y=Math.floor(current/SEA_GRID.width);for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){if(!ox&&!oy)continue;const ny=y+oy;if(ny<0||ny>=SEA_GRID.height)continue;const nx=(x+ox+SEA_GRID.width)%SEA_GRID.width,next=ny*SEA_GRID.width+nx;if(!seaGridWater[next]||closed[next])continue;if(ox&&oy){const sideA=y*SEA_GRID.width+nx,sideB=ny*SEA_GRID.width+x;if(!seaGridWater[sideA]||!seaGridWater[sideB])continue;}const step=oy===0||ox===0?5:7.0711,score=g[current]+step;if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);if(!open.includes(next))open.push(next);}}
+  while(open.length){let bestAt=0;for(let i=1;i<open.length;i++)if(f[open[i]]<f[open[bestAt]])bestAt=i;const current=open.splice(bestAt,1)[0];if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();return path;}if(closed[current])continue;closed[current]=1;
+    const x=current%SEA_GRID.width,y=Math.floor(current/SEA_GRID.width);for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){if(!ox&&!oy)continue;const ny=y+oy;if(ny<0||ny>=SEA_GRID.height)continue;const nx=(x+ox+SEA_GRID.width)%SEA_GRID.width,next=ny*SEA_GRID.width+nx;if(!seaGridWater[next]||closed[next])continue;if(ox&&oy){const sideA=y*SEA_GRID.width+nx,sideB=ny*SEA_GRID.width+x;if(!seaGridWater[sideA]||!seaGridWater[sideB])continue;}const step=oy===0||ox===0?2.5:3.5355,score=g[current]+step;if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);if(!open.includes(next))open.push(next);}}
   }return null;
 }
 function routeDistance(route){let total=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;total+=Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y)*111;}return total;}
