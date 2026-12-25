@@ -34,7 +34,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -70,7 +70,7 @@ function drawWorldMap(){
   ctx.fillStyle=code===selected?'#c79d4b':ownerByCountry.has(code)?'#8b594d':'#536b68';ctx.strokeStyle=code===selected?'#ffe09a':ownerByCountry.has(code)?'#e0a18d':'#a6b8ad';ctx.lineWidth=code===selected?2.2:ownerByCountry.has(code)?1.25:0.75;ctx.fill();ctx.stroke();
  }
  // Internal administrative boundaries: provinces/states from Natural Earth 1:50m.
- for(const province of provinceFeatures){const p=province.properties;if(p.iso_a2!==selected&&selected)continue;const g=province.geometry;if(!g)continue;const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];ctx.beginPath();for(const poly of polys)for(const ring of poly){ring.forEach((coord,i)=>{const q=projectGeo(coord[0],coord[1]);if(i===0)ctx.moveTo(q.x,q.y);else ctx.lineTo(q.x,q.y)});ctx.closePath()}ctx.strokeStyle=p.iso_a2===selected?'#fff0c8':'#8fa19b';ctx.lineWidth=p.iso_a2===selected?1.3:0.45;ctx.stroke()}
+ for(const province of provinceFeatures){const p=province.properties;if(p.iso_a2!==selected&&selected)continue;const g=province.geometry;if(!g)continue;const control=worldTerritories.find(t=>t.territory_id===p.adm1_code);const conquered=control&&control.owner_country!==p.iso_a2;const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];ctx.beginPath();for(const poly of polys)for(const ring of poly){ring.forEach((coord,i)=>{const q=projectGeo(coord[0],coord[1]);if(i===0)ctx.moveTo(q.x,q.y);else ctx.lineTo(q.x,q.y)});ctx.closePath()}if(conquered){ctx.fillStyle='#a45f70';ctx.globalAlpha=.72;ctx.fill();ctx.globalAlpha=1}ctx.strokeStyle=conquered?'#ffd0d8':p.iso_a2===selected?'#fff0c8':'#8fa19b';ctx.lineWidth=conquered?1.5:p.iso_a2===selected?1.3:0.45;ctx.stroke()}
  for(const node of resourceNodes){const p=projectGeo(node.lon,node.lat);ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fillStyle='#f0c45b';ctx.fill();ctx.strokeStyle='#342817';ctx.lineWidth=1;ctx.stroke()}
  for(const place of geoPlaces){
   const p=projectGeo(place.properties.LONGITUDE,place.properties.LATITUDE);
@@ -111,7 +111,7 @@ fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
 fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();window.imperionView?.refresh()}).catch(()=>{});
 fetch('/data/strategic-resources.json').then(r=>r.json()).then(data=>{resourceNodes=data.resources||[];draw()}).catch(()=>{});
-window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
+window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},setTerritories(territories){worldTerritories=territories||[];draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
@@ -134,7 +134,8 @@ resize();requestAnimationFrame(loop);
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
-  window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);updateTerritoryInfo();
+  window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
+  window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
   if(me){selectedCountry=me.country_code;$('countrySelect').value=me.country_code;$('countrySelect').disabled=true;$('claimCountry').disabled=true;$('myCountry').textContent='Pays contrôlé : '+me.country_code;$('buildFarm').disabled=false}
   else{$('myCountry').textContent='Aucun pays attribué.';$('buildFarm').disabled=true}
@@ -149,6 +150,8 @@ resize();requestAnimationFrame(loop);
   if(queues.length)$('armyStatus').textContent+=' · Formation : '+queues.map(q=>q.quantity+' × '+q.unit_type).join(', ');
   const ai=snapshot.aiPlayers||[];
   if(ai.some(country=>country.country_code===selectedCountry))$('myCountry').textContent='Pays contrôlé par l’intelligence artificielle.';
+  const conquered=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry).length;
+  if(selectedCountry)$('myCountry').textContent+=' · Provinces conquises : '+conquered;
   const active=snapshot.construction.filter(c=>c.country_code===selectedCountry);
   $('buildStatus').textContent=active.length?active.map(c=>c.building_type+' : '+(c.completed?'terminée':'en cours')).join(' · '):'Aucune construction en cours.';
  }
