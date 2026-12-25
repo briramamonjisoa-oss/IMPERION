@@ -298,7 +298,7 @@ function advanceWorld() {
     const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.attacker_group_id);
     const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.defender_group_id);
     const survivingGarrisonCount=battle.territory_id?db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id,battle.defender_country).n:0;
-    if(!attacker||attacker.quantity<=0||(!defender&&survivingGarrisonCount<=0)||(!defender&&survivingGarrisonCount>0)){
+    if(!attacker||attacker.quantity<=0||(!defender&&survivingGarrisonCount<=0)){
       db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
       continue;
     }
