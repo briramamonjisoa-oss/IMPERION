@@ -18,5 +18,7 @@ jobs:
           node-version: 20
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Verify protected geographic and gameplay data
+        run: npm run check:data
       - name: Run automated tests
         run: npm test
