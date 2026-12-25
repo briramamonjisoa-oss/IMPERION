@@ -30,6 +30,14 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="buildRoad" disabled>Construire une route</button>
 <div class="statusline" id="roadStatus">Reliez vos villes pour développer le commerce.</div>
 </div>
+<div class="online"><h2>CARAVANES ET ÉCHANGES INTERNATIONAUX</h2>
+<select id="shipmentFrom"><option value="">Ville de départ</option></select>
+<select id="shipmentTo"><option value="">Ville destinataire</option></select>
+<select id="shipmentResource"><option value="food">Nourriture</option><option value="wood">Bois</option><option value="stone">Pierre</option><option value="gold">Or</option><option value="iron">Fer</option><option value="coal">Charbon</option><option value="oil">Pétrole</option></select>
+<input id="shipmentAmount" type="number" min="1" max="100000" value="50" style="width:100%;margin:5px 0;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px;padding:7px">
+<button id="dispatchCaravan" disabled>Envoyer une caravane</button>
+<div class="statusline" id="shipmentStatus">Les échanges internationaux exigent une alliance ou un pacte de non-agression.</div>
+</div>
 <div class="online"><h2>ARMÉE ET RECRUTEMENT</h2>
 <select id="unitSelect"><option value="villager">Villageois</option><option value="infantry">Fantassin</option><option value="archer">Archer</option><option value="cavalry">Cavalier</option><option value="scout">Éclaireur</option></select>
 <select id="unitQuantity"><option value="1">1 unité</option><option value="3">3 unités</option><option value="5">5 unités</option><option value="10">10 unités</option></select>
@@ -193,6 +201,17 @@ resize();requestAnimationFrame(loop);
   if(cities.some(city=>city.id===oldTo))roadTo.value=oldTo;
   $('buildRoad').disabled=!me||cities.length<2||!roadFrom.value||!roadTo.value||roadFrom.value===roadTo.value;
   const roads=(snapshot.roads||[]).filter(road=>road.country_code===selectedCountry);
+  const shipmentFrom=$('shipmentFrom'),shipmentTo=$('shipmentTo'),oldShipmentFrom=shipmentFrom.value,oldShipmentTo=shipmentTo.value;
+  const allCities=snapshot.cities||[];
+  const ownCityOptions='<option value="">Ville de départ</option>'+cities.map(city=>'<option value="'+city.id+'">'+city.name+'</option>').join('');
+  const destinationOptions='<option value="">Ville destinataire</option>'+allCities.map(city=>'<option value="'+city.id+'">'+city.name+' ('+city.country_code+')</option>').join('');
+  shipmentFrom.innerHTML=ownCityOptions;shipmentTo.innerHTML=destinationOptions;
+  if(cities.some(city=>city.id===oldShipmentFrom))shipmentFrom.value=oldShipmentFrom;
+  if(allCities.some(city=>city.id===oldShipmentTo))shipmentTo.value=oldShipmentTo;
+  $('dispatchCaravan').disabled=!me||!shipmentFrom.value||!shipmentTo.value||shipmentFrom.value===shipmentTo.value||Number($('shipmentAmount').value)<1;
+  const shipments=(snapshot.shipments||[]).filter(item=>item.from_country===selectedCountry||item.to_country===selectedCountry);
+  $('shipmentStatus').textContent=shipments.length?shipments.slice(0,5).map(item=>item.transport+' · '+item.amount+' '+item.resource+' · '+item.from_country+' → '+item.to_country+' · '+(item.status==='in_transit'?'en route':item.status==='delivered'?'livrée':'retournée')).join(' | '):'Aucune caravane en circulation. Les échanges internationaux exigent une alliance ou un pacte de non-agression.';
+
   const cityById=new Map(cities.map(city=>[city.id,city]));
   $('roadStatus').textContent=roads.length?roads.map(road=>(cityById.get(road.from_city_id)?.name||'Ville')+' ↔ '+(cityById.get(road.to_city_id)?.name||'Ville')+' · '+(road.completed?'Route commerciale active':'Construction en cours')).join(' | '):'Aucune route. Construisez au moins deux villes pour ouvrir un axe commercial.';
 
@@ -225,6 +244,12 @@ resize();requestAnimationFrame(loop);
  $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['palisade','stone_wall','watchtower','fortress','town_center'].includes($('buildingSelect').value)?'block':'none'});
  $('buildFarm').addEventListener('click',async()=>{
   try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||buildingType==='town_center';const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
+  catch(e){status(e.message)}
+ });
+ const refreshCaravanButton=()=>{$('dispatchCaravan').disabled=!selectedCountry||!$('shipmentFrom').value||!$('shipmentTo').value||$('shipmentFrom').value===$('shipmentTo').value||Number($('shipmentAmount').value)<1};
+ ['shipmentFrom','shipmentTo','shipmentAmount'].forEach(id=>$(id).addEventListener('change',refreshCaravanButton));
+ $('dispatchCaravan').addEventListener('click',async()=>{
+  try{const result=await api('/api/dispatch',{method:'POST',body:JSON.stringify({playerId,fromCityId:$('shipmentFrom').value,toCityId:$('shipmentTo').value,resource:$('shipmentResource').value,amount:Number($('shipmentAmount').value)})});renderWorld(result.snapshot);status('Caravane envoyée. Livraison prévue après le trajet.')}
   catch(e){status(e.message)}
  });
  const refreshRoadButton=()=>{$('buildRoad').disabled=!selectedCountry||!$('roadFrom').value||!$('roadTo').value||$('roadFrom').value===$('roadTo').value};
