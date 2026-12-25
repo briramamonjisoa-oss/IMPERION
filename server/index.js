@@ -963,12 +963,16 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/api/events") {
     const afterId = Number(url.searchParams.get("afterId") || 0);
     const requestedLimit = Number(url.searchParams.get("limit") || 100);
+    const eventType = url.searchParams.get("type");
     if (!Number.isSafeInteger(afterId) || afterId < 0 ||
-        !Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200) {
-      return json(res, 400, { error: "Curseur ou limite d'événements invalide." });
+        !Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200 ||
+        (eventType !== null && !/^[a-z0-9._-]{1,80}$/i.test(eventType))) {
+      return json(res, 400, { error: "Curseur, type ou limite d'événements invalide." });
     }
-    const events = db.prepare("SELECT id,type,payload,created_at FROM events WHERE id>? ORDER BY id ASC LIMIT ?")
-      .all(afterId, requestedLimit).map(event => ({
+    const query = eventType
+      ? db.prepare("SELECT id,type,payload,created_at FROM events WHERE id>? AND type=? ORDER BY id ASC LIMIT ?").all(afterId,eventType,requestedLimit)
+      : db.prepare("SELECT id,type,payload,created_at FROM events WHERE id>? ORDER BY id ASC LIMIT ?").all(afterId,requestedLimit);
+    const events = query.map(event => ({
         ...event,
         payload: JSON.parse(event.payload)
       }));
