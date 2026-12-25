@@ -20,6 +20,14 @@ db.exec(`
     expires_at INTEGER NOT NULL,
     revoked_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS auth_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    player_id TEXT NOT NULL UNIQUE,
+    password_salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS players (
     player_id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL UNIQUE,
@@ -899,6 +907,23 @@ function authenticatedPlayerId(req) {
   return session.player_id;
 }
 
+function issueSession(playerId) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const now = Date.now();
+  db.prepare("DELETE FROM auth_sessions WHERE expires_at<=? OR revoked_at IS NOT NULL").run(now);
+  db.prepare("INSERT INTO auth_sessions(token_hash,player_id,created_at,expires_at) VALUES(?,?,?,?)")
+    .run(crypto.createHash("sha256").update(token).digest("hex"), playerId, now, now + 30 * 24 * 60 * 60 * 1000);
+  return { token, expiresAt: now + 30 * 24 * 60 * 60 * 1000 };
+}
+const authAttempts = new Map();
+function authRateLimited(req) {
+  const key = req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const recent = (authAttempts.get(key) || []).filter(time => now - time < 15 * 60 * 1000);
+  if (recent.length >= 12) { authAttempts.set(key, recent); return true; }
+  recent.push(now); authAttempts.set(key, recent); return false;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   if (req.method === "GET" && url.pathname === "/api/health") {
@@ -906,6 +931,53 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
+  }
+  if (req.method === "POST" && url.pathname === "/api/auth/register") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        if (authRateLimited(req)) return json(res, 429, { error: "Trop de tentatives. Réessayez dans 15 minutes." });
+        const input = JSON.parse(body || "{}");
+        const playerId = authenticatedPlayerId(req);
+        const email = String(input.email || "").trim().toLowerCase();
+        const password = String(input.password || "");
+        if (!playerId) return json(res, 401, { error: "Session invité invalide. Rechargez la page." });
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return json(res, 400, { error: "Adresse e-mail invalide." });
+        if (password.length < 10 || password.length > 200) return json(res, 400, { error: "Le mot de passe doit contenir entre 10 et 200 caractères." });
+        const salt = crypto.randomBytes(16);
+        const passwordHash = crypto.scryptSync(password, salt, 64);
+        try {
+          db.prepare("INSERT INTO auth_accounts(email,player_id,password_salt,password_hash,created_at) VALUES(?,?,?,?,?)")
+            .run(email, playerId, salt.toString("hex"), passwordHash.toString("hex"), Date.now());
+        } catch (error) {
+          if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Cette adresse e-mail possède déjà un compte." });
+          throw error;
+        }
+        return json(res, 201, { ok: true, email, message: "Compte créé et lié à votre progression actuelle." });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/auth/login") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        if (authRateLimited(req)) return json(res, 429, { error: "Trop de tentatives. Réessayez dans 15 minutes." });
+        const input = JSON.parse(body || "{}");
+        const email = String(input.email || "").trim().toLowerCase();
+        const password = String(input.password || "");
+        const account = db.prepare("SELECT * FROM auth_accounts WHERE email=? COLLATE NOCASE").get(email);
+        const salt = account ? Buffer.from(account.password_salt, "hex") : Buffer.alloc(16);
+        const expected = account ? Buffer.from(account.password_hash, "hex") : Buffer.alloc(64);
+        const actual = crypto.scryptSync(password.slice(0, 200), salt, 64);
+        if (!account || !crypto.timingSafeEqual(actual, expected)) return json(res, 401, { error: "E-mail ou mot de passe incorrect." });
+        const session = issueSession(account.player_id);
+        return json(res, 200, { ok: true, email: account.email, playerId: account.player_id, ...session });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
+    });
+    return;
   }
   if (req.method === "POST" && url.pathname === "/api/auth/guest") {
     let body = "";
@@ -915,12 +987,7 @@ const server = http.createServer((req, res) => {
         const input = JSON.parse(body || "{}");
         const playerId = typeof input.playerId === "string" ? input.playerId : "";
         if (!/^guest-[a-f0-9-]{36}$/i.test(playerId)) return json(res, 400, { error: "Identifiant de session invalide" });
-        const now = Date.now();
-        db.prepare("DELETE FROM auth_sessions WHERE expires_at<=? OR revoked_at IS NOT NULL").run(now);
-        const token = crypto.randomBytes(32).toString("base64url");
-        db.prepare("INSERT INTO auth_sessions(token_hash,player_id,created_at,expires_at) VALUES(?,?,?,?)")
-          .run(crypto.createHash("sha256").update(token).digest("hex"), playerId, now, now + 30 * 24 * 60 * 60 * 1000);
-        return json(res, 201, { ok: true, token, expiresAt: now + 30 * 24 * 60 * 60 * 1000 });
+        return json(res, 201, { ok: true, ...issueSession(playerId) });
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
