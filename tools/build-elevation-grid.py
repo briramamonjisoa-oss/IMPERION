@@ -56,6 +56,10 @@ def main():
     try:
         if any(ds.crs is None for ds in datasets):
             raise SystemExit("Every input GeoTIFF must declare a CRS.")
+        if any(ds.crs.to_epsg() != 4326 for ds in datasets):
+            raise SystemExit("This pilot importer currently requires all source tiles in EPSG:4326.")
+        if any(ds.nodata != datasets[0].nodata for ds in datasets):
+            raise SystemExit("Input tiles must use the same no-data value.")
         mosaic, mosaic_transform = merge(datasets, bounds=(west, south, east, north))
         src = datasets[0]
         width = math.ceil((east - west) / args.resolution)
