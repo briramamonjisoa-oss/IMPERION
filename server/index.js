@@ -1057,6 +1057,8 @@ const server = http.createServer((req, res) => {
         if(!owner||!attacker||!defender||defender.country_code===owner.country_code||defender.ship_type!=="warship")return json(res,400,{error:"Cibles navales invalides : seuls les navires de guerre peuvent engager un combat"});
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
         if(relation?.relation!=="war")return json(res,409,{error:"Déclarez la guerre avant d'engager une bataille navale"});
+        const escortCommitment=db.prepare("SELECT 1 FROM shipments WHERE status='in_transit' AND escort_fleet_id IN (?,?) LIMIT 1").get(attacker.id,defender.id);
+        if(escortCommitment)return json(res,409,{error:"Une flotte affectée à l'escorte d'un convoi ne peut pas être engagée dans une autre bataille"});
         const a=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(attacker.id);
         const d=db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(defender.id);
         if(a||d||attacker.city_id!==defender.city_id)return json(res,409,{error:"Les flottes doivent se trouver dans le même port pour engager le combat dans cette première version"});
