@@ -61,7 +61,8 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add player-to-player open-water interception within a limited engagement range.
 - [x] Add coarse ocean-grid sea-lane routing around mapped land cells.
 - [x] Persist route waypoints and display the selected player's route on the world map.
-- [ ] Refine port-to-coast connections, narrow straits, islands, and high-resolution coastal navigation.
+- [x] Refine the ocean grid to 2.5° cells and keep stored waypoints on water cells.
+- [ ] Add precise port-to-coast connectors, narrow-strait handling, and island-scale routing.
 - [ ] Add verified coastal navigation, autonomous pirate patrol fleets, and advanced naval AI.
 - [ ] Add terrain-aware road routing, bridges, and advanced land logistics.
 
@@ -90,3 +91,6 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 
 ## Development rule
 Build in small testable increments. The browser prototype is not the online game; do not describe the world as persistent or multiplayer until server authority, persistence, and synchronization are implemented and tested.
+
+- [x] Give AI countries autonomous city, port, shipyard, and warship development.
+- [ ] Add AI fleet patrol routes, threat assessment, and tactical naval responses.
