@@ -125,6 +125,7 @@ db.exec(`
     fleet_id TEXT NOT NULL,
     country_code TEXT NOT NULL,
     target_city_id TEXT NOT NULL,
+    path_json TEXT NOT NULL DEFAULT '[]',
     started_at INTEGER NOT NULL,
     arrives_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'sailing'
@@ -250,6 +251,8 @@ const battleColumns = db.prepare("PRAGMA table_info(battles)").all().map(column 
 if (!battleColumns.includes("territory_id")) db.exec("ALTER TABLE battles ADD COLUMN territory_id TEXT");
 const navalOrderColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
 if(!navalOrderColumns.includes("from_city_id"))db.exec("ALTER TABLE naval_orders ADD COLUMN from_city_id TEXT NOT NULL DEFAULT ''");
+const navalPathColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
+if(!navalPathColumns.includes("path_json"))db.exec("ALTER TABLE naval_orders ADD COLUMN path_json TEXT NOT NULL DEFAULT '[]'");
 const now = Date.now();
 db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_at)
   VALUES(1,250,180,120,90,?)`).run(now);
@@ -289,6 +292,27 @@ function provinceCenter(territoryId){
   if(!points.length)return null;
   return {x:points.reduce((sum,p)=>sum+p[0],0)/points.length,y:points.reduce((sum,p)=>sum+p[1],0)/points.length};
 }
+const SEA_GRID={step:5,width:72,height:36};
+function pointInRing(lon,lat,ring){let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>lat)!==(b[1]>lat))&&(lon<(b[0]-a[0])*(lat-a[1])/(b[1]-a[1])+a[0]))inside=!inside;}return inside;}
+function isLandPoint(lon,lat){
+  for(const feature of geography.features){const g=feature.geometry;if(!g)continue;const polygons=g.type==="Polygon"?[g.coordinates]:g.type==="MultiPolygon"?g.coordinates:[];
+    for(const polygon of polygons){if(!polygon.length||!pointInRing(lon,lat,polygon[0]))continue;let hole=false;for(let h=1;h<polygon.length;h++)if(pointInRing(lon,lat,polygon[h])){hole=true;break;}if(!hole)return true;}
+  }return false;
+}
+const seaGridWater=new Array(SEA_GRID.width*SEA_GRID.height).fill(false);
+for(let y=0;y<SEA_GRID.height;y++)for(let x=0;x<SEA_GRID.width;x++){const lon=-177.5+x*5,lat=-87.5+y*5;seaGridWater[y*SEA_GRID.width+x]=!isLandPoint(lon,lat);}
+function seaNodePoint(index){const x=index%SEA_GRID.width,y=Math.floor(index/SEA_GRID.width);return {x:-177.5+x*5,y:-87.5+y*5};}
+function nearestSeaNode(point){let best=-1,bestDistance=Infinity;for(let i=0;i<seaGridWater.length;i++){if(!seaGridWater[i])continue;const q=seaNodePoint(i),dx=((q.x-point.x+540)%360)-180,dy=q.y-point.y,d=Math.hypot(dx*Math.cos(point.y*Math.PI/180),dy);if(d<bestDistance){bestDistance=d;best=i;}}return bestDistance<=40?best:-1;}
+function buildSeaRoute(originPoint,targetPoint){
+  const start=nearestSeaNode(originPoint),goal=nearestSeaNode(targetPoint);if(start<0||goal<0)return null;
+  const count=seaGridWater.length,open=[start],came=new Int32Array(count).fill(-1),g=new Float64Array(count).fill(Infinity),f=new Float64Array(count).fill(Infinity),closed=new Uint8Array(count);g[start]=0;
+  const heuristic=(a,b)=>{const p=seaNodePoint(a),q=seaNodePoint(b),dx=Math.min(Math.abs(p.x-q.x),360-Math.abs(p.x-q.x))*Math.cos((p.y+q.y)*Math.PI/360),dy=p.y-q.y;return Math.hypot(dx,dy);};f[start]=heuristic(start,goal);
+  while(open.length){let bestAt=0;for(let i=1;i<open.length;i++)if(f[open[i]]<f[open[bestAt]])bestAt=i;const current=open.splice(bestAt,1)[0];if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();return [originPoint,...path,targetPoint];}if(closed[current])continue;closed[current]=1;
+    const x=current%SEA_GRID.width,y=Math.floor(current/SEA_GRID.width);for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){if(!ox&&!oy)continue;const ny=y+oy;if(ny<0||ny>=SEA_GRID.height)continue;const nx=(x+ox+SEA_GRID.width)%SEA_GRID.width,next=ny*SEA_GRID.width+nx;if(!seaGridWater[next]||closed[next])continue;if(ox&&oy){const sideA=y*SEA_GRID.width+nx,sideB=ny*SEA_GRID.width+x;if(!seaGridWater[sideA]||!seaGridWater[sideB])continue;}const step=oy===0||ox===0?5:7.0711,score=g[current]+step;if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);if(!open.includes(next))open.push(next);}}
+  }return null;
+}
+function routeDistance(route){let total=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;total+=Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y)*111;}return total;}
+function pointAlongRoute(route,progress){const lengths=[];let total=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;const d=Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y);lengths.push(d);total+=d;}let target=total*Math.max(0,Math.min(1,progress));for(let i=0;i<lengths.length;i++){if(target<=lengths[i]||i===lengths.length-1){const a=route[i],b=route[i+1],t=lengths[i]?target/lengths[i]:1,dx=((b.x-a.x+540)%360)-180;return {x:((a.x+dx*t+540)%360)-180,y:a.y+(b.y-a.y)*t};}target-=lengths[i];}return route[route.length-1];}
 function fleetPosition(fleet, timestamp=Date.now()){
   const order=db.prepare("SELECT * FROM naval_orders WHERE fleet_id=? AND status='sailing' ORDER BY started_at DESC LIMIT 1").get(fleet.id);
   const destination=db.prepare("SELECT * FROM cities WHERE id=?").get(order?.target_city_id||fleet.city_id);
@@ -296,7 +320,9 @@ function fleetPosition(fleet, timestamp=Date.now()){
   const a=origin&&provinceCenter(origin.territory_id),b=destination&&provinceCenter(destination.territory_id);
   if(!a||!b)return null;
   const progress=order?Math.max(0,Math.min(1,(timestamp-order.started_at)/Math.max(1,order.arrives_at-order.started_at))):1;
-  return {lon:a.x+(b.x-a.x)*progress,lat:a.y+(b.y-a.y)*progress,inTransit:!!order,progress,targetCityId:order?.target_city_id||null};
+  const route=order?JSON.parse(order.path_json||"[]"):[{x:a.x,y:a.y},{x:b.x,y:b.y}];
+  const position=route.length>1?pointAlongRoute(route,progress):{x:a.x+(b.x-a.x)*progress,y:a.y+(b.y-a.y)*progress};
+  return {lon:position.x,lat:position.y,inTransit:!!order,progress,targetCityId:order?.target_city_id||null,route};
 }
 const AI_START_COUNTRIES = ["US","CN","RU","GB","DE","JP","IN","BR","ZA","AU","CA","MX"];
 for (const code of AI_START_COUNTRIES) {
@@ -868,10 +894,13 @@ const server = http.createServer((req, res) => {
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,target.country_code,target.country_code,owner.country_code);
         if(target.country_code!==owner.country_code&&(!relation||!["alliance","non_aggression","war"].includes(relation.relation)))return json(res,409,{error:"Aucun accès maritime diplomatique avec ce pays"});
         const a=provinceCenter(origin.territory_id),b=provinceCenter(target.territory_id);
-        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        if(!a||!b)return json(res,409,{error:"Coordonnées des ports indisponibles"});
+        const route=buildSeaRoute(a,b);
+        if(!route)return json(res,409,{error:"Aucune route maritime navigable trouvée entre ces ports"});
+        const distance=routeDistance(route);
         const now=Date.now(),duration=Math.max(60,Math.ceil(distance*(fleet.ship_type==="warship"?5:7)));
         const id=crypto.randomUUID();
-        db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,started_at,arrives_at) VALUES(?,?,?,?,?,?,?)").run(id,fleet.id,owner.country_code,origin.id,target.id,now,now+duration*1000);
+        db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at) VALUES(?,?,?,?,?,?,?,?)").run(id,fleet.id,owner.country_code,origin.id,target.id,JSON.stringify(route),now,now+duration*1000);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.fleet_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,targetCityId:target.id,duration}),now);
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,orderId:id,duration,snapshot});
