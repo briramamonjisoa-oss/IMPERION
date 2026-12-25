@@ -485,8 +485,10 @@ function advanceAI(timestamp) {
         }
       }
     }
-    if(activeRecruit===0&&infantry<12&&population.population>100&&economy.food>=120&&economy.gold>=30){
-      const count=Math.min(3,Math.floor(economy.food/60),Math.floor(economy.gold/15));
+    const atWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
+    const infantryTarget=atWar?24:12;
+    if(activeRecruit===0&&infantry<infantryTarget&&population.population>100&&economy.food>=120&&economy.gold>=30){
+      const count=Math.min(3,infantryTarget-infantry,Math.floor(economy.food/60),Math.floor(economy.gold/15));
       if(count>0){
         const id=crypto.randomUUID();
         db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?, 'infantry',?,?,?)")
@@ -494,7 +496,7 @@ function advanceAI(timestamp) {
         db.prepare("UPDATE country_economy SET food=food-?,gold=gold-? WHERE country_code=?").run(count*60,count*15,ai.country_code);
         db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(count,ai.country_code);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.recruitment',?,?)")
-          .run(JSON.stringify({countryCode:ai.country_code,unitType:"infantry",quantity:count}),timestampNow);
+          .run(JSON.stringify({countryCode:ai.country_code,unitType:"infantry",quantity:count,atWar,forceTarget:infantryTarget}),timestampNow);
       }
     }
     const navalCity=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='shipyard' AND b.durability>0 WHERE c.country_code=? LIMIT 1").get(ai.country_code);
