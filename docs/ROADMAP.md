@@ -95,4 +95,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Give AI countries autonomous city, port, shipyard, and warship development.
 - [x] Add autonomous AI naval patrol interception against enemy warships sailing within defensive range during an active war.
 - [x] Add autonomous AI warship patrol routes between operational ports in their own territory.
-- [ ] Add strategic threat assessment, convoy escort assignment, and tactical naval formations.
+- [x] Add automatic assignment of an available warship from the departure port to protect a merchant shipment.
+- [ ] Add strategic threat assessment and tactical naval formations.
