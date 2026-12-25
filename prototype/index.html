@@ -111,7 +111,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -241,6 +241,25 @@ function drawWorldMap(){
   ctx.save();ctx.translate(q.x,q.y);ctx.fillStyle='#17251ddd';ctx.fillRect(-7,-6,14,12);
   ctx.fillStyle='#bfa06b';ctx.beginPath();ctx.moveTo(-9,-6);ctx.lineTo(0,-13);ctx.lineTo(9,-6);ctx.closePath();ctx.fill();
   ctx.strokeStyle='#f1d18a';ctx.lineWidth=1;ctx.strokeRect(-7,-6,14,12);ctx.restore();
+ }
+ const movingIds=new Set(worldSnapshotOrders.map(order=>order.group_id));
+ for(const group of worldUnits.filter(g=>Number(g.quantity)>0)){
+  const q=projectGeo(group.x,group.y),moving=movingIds.has(group.id),phase=tick*(moving?10:3)+(group.id.charCodeAt(0)||0),swing=moving?Math.sin(phase):Math.sin(phase)*.22;
+  const battle=worldBattles.find(b=>b.attacker_group_id===group.id||b.defender_group_id===group.id);
+  const color=group.unit_type==='villager'?'#477e9d':group.unit_type==='archer'?'#719b55':group.unit_type==='cavalry'?'#b88b55':group.unit_type==='siege'?'#9a8b79':'#a65d58';
+  ctx.save();ctx.translate(q.x,q.y+Math.sin(phase)*.7);
+  if(moving){ctx.strokeStyle='#f0d18a';ctx.globalAlpha=.6;ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();ctx.arc(0,0,10,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;}
+  ctx.fillStyle='#0009';ctx.beginPath();ctx.ellipse(0,5,6,2.4,0,0,Math.PI*2);ctx.fill();
+  const dots=Math.min(8,Math.max(1,Math.ceil(group.quantity/10)));
+  for(let i=0;i<dots;i++){const angle=Math.PI*2*i/dots+phase*.025,rad=3+(i%2)*2;ctx.fillStyle=color;ctx.beginPath();ctx.arc(Math.cos(angle)*rad,Math.sin(angle)*rad,1.8,0,Math.PI*2);ctx.fill();}
+  ctx.strokeStyle='#e7d8b7';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-2,2);ctx.lineTo(-3+swing*1.6,6);ctx.moveTo(2,2);ctx.lineTo(3-swing*1.6,6);ctx.stroke();
+  ctx.fillStyle=color;ctx.fillRect(-3,-4,6,7);ctx.fillStyle='#e8cba2';ctx.beginPath();ctx.arc(0,-6,2.6,0,Math.PI*2);ctx.fill();
+  if(group.unit_type==='archer'){ctx.strokeStyle='#d9c18c';ctx.lineWidth=1.2;ctx.beginPath();ctx.arc(4,-2,3,-1.2,1.2);ctx.stroke();}
+  if(group.unit_type==='cavalry'){ctx.fillStyle='#b88b55';ctx.fillRect(-5,1,10,3);}
+  if(group.unit_type==='siege'){ctx.fillStyle='#92785c';ctx.fillRect(-6,-1,12,4);}
+  ctx.fillStyle='#fff';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(String(group.quantity),0,-12);
+  if(battle){ctx.fillStyle='#ff655e';ctx.font='bold 12px Inter,system-ui,sans-serif';ctx.fillText('⚔',10,-8);}
+  ctx.restore();
  }
  const assignedGroups=new Set(worldConstructionWorkers.map(w=>w.group_id));
  for(const group of worldUnits.filter(g=>g.unit_type==='villager'&&assignedGroups.has(g.id))){
@@ -400,6 +419,8 @@ resize();requestAnimationFrame(loop);
   worldUnits=snapshot.units||[];
   worldConstruction=snapshot.construction||[];
   worldConstructionWorkers=snapshot.constructionWorkers||[];
+ worldSnapshotOrders=snapshot.orders||[];
+ worldBattles=snapshot.battles||[];
   worldBuildings=snapshot.structures||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
