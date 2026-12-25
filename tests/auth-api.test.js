@@ -146,6 +146,27 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const rivalClaim = await post("/api/claim-country", { countryCode: "FR" }, rivalGuest.token);
   assert.equal(rivalClaim.status, 409);
 
+  // A client cannot impersonate another player by supplying their ID in a request body.
+  const spoofedConstruction = await post("/api/construction", {
+    playerId: guestId,
+    buildingType: "farm"
+  }, rivalGuest.token);
+  assert.equal(spoofedConstruction.status, 400);
+
+  // WebSocket accepts heartbeat messages but never executes client-supplied game commands.
+  const heartbeatSocket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
+  const heartbeatReceive = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out waiting for WebSocket heartbeat")), 5000);
+    heartbeatSocket.once("message", data => { clearTimeout(timer); resolve(JSON.parse(data.toString())); });
+    heartbeatSocket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  await heartbeatReceive();
+  heartbeatSocket.send(JSON.stringify({ type: "world:claim-country", countryCode: "DE", playerId: guestId }));
+  heartbeatSocket.send(JSON.stringify({ type: "ping" }));
+  const pong = await heartbeatReceive();
+  assert.equal(pong.type, "pong");
+  heartbeatSocket.close();
+
   const secondClaim = await post("/api/claim-country", { countryCode: "DE" }, account.token);
   assert.equal(secondClaim.status, 409);
 
