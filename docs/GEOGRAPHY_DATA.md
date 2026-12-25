@@ -68,10 +68,10 @@ Install its optional Python dependencies:
 python -m pip install rasterio numpy
 ```
 
-After obtaining the official Copernicus GLO-90 GeoTIFF tiles covering the Alps pilot area (5°E–11°E, 43°N–48°N), place them in `data/source/copernicus-glo90/` and run:
+After registering for free public access to Copernicus DEM, obtain the single GLO-90 GeoTIFF tile covering the Mont Blanc area (6°E–7°E, 45°N–46°N). Place it in `data/source/copernicus-glo90/` and run:
 
 ```bash
-python tools/build-elevation-grid.py --input "data/source/copernicus-glo90/*.tif" --bounds 5 43 11 48 --resolution 0.05 --output data/terrain/alps-elevation-v1.json
+python tools/build-elevation-grid.py --input "data/source/copernicus-glo90/*.tif" --bounds 6 45 7 46 --resolution 0.01 --output data/terrain/mont-blanc-elevation-v1.json
 ```
 
 The script does not download data, commit large source rasters, alter the live pathfinder, or activate elevation costs. The resulting pilot grid must be inspected for valid coverage and no-data cells before a Node.js sampler and route-cost integration are implemented.
