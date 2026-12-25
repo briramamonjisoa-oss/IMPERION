@@ -6,6 +6,7 @@ const Database = require("better-sqlite3");
 const { WebSocketServer, WebSocket } = require("ws");
 const { createLandRouter } = require("./land-routing");
 const { createElevationSampler } = require("./elevation-grid");
+const { createApproximateReliefSampler } = require("./approximate-relief");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -304,6 +305,10 @@ if (elevationGridPath) {
   } catch (error) {
     console.error(`Could not load IMPERION_ELEVATION_GRID; using provisional terrain costs: ${error.message}`);
   }
+}
+if (!elevationSampler) {
+  elevationSampler = createApproximateReliefSampler();
+  console.log("Using approximate strategic mountain relief; not measured elevation data.");
 }
 const landRouter = createLandRouter(geography.features, { elevationSampler });
 const countries = geography.features
