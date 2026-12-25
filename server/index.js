@@ -1169,7 +1169,7 @@ function advanceWorld() {
       if(cityEntry?.status==="inside_city"){
         const districts=["northwest","northeast","southwest","southeast"];
         const districtFor=nodeId=>{
-          const match=/^street-(\\d+)-(\\d+)$/.exec(String(nodeId||""));
+          const match=/^street-(\d+)-(\d+)$/.exec(String(nodeId||""));
           if(!match)return null;
           return (Number(match[2])<2?"north":"south")+(Number(match[1])<2?"west":"east");
         };
