@@ -28,8 +28,10 @@ function isLand(lon,lat,features){
 function nodePoint(index){
   return{x:-178.75+(index%GRID.width)*GRID.step,y:-88.75+Math.floor(index/GRID.width)*GRID.step};
 }
+function longitudeDelta(a,b){return ((b-a+540)%360)-180;}
+function midpoint(a,b){return{x:((a.x+longitudeDelta(a.x,b.x)/2+540)%360)-180,y:(a.y+b.y)/2};}
 function distance(a,b){
-  const dx=((b.x-a.x+540)%360)-180;
+  const dx=longitudeDelta(a.x,b.x);
   return Math.hypot(dx*Math.cos((a.y+b.y)*Math.PI/360),b.y-a.y);
 }
 // Provisional roughness cost makes routes prefer less irregular paths.
@@ -93,7 +95,7 @@ function createLandRouter(features){
           if(!land[sideA]||!land[sideB])continue;
         }
         const a=nodePoint(current),b=nodePoint(next),step=distance(a,b);
-        const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+        const mid=midpoint(a,b);
         const score=g[current]+step*terrainFactor(mid);
         if(score<g[next]){came[next]=current;g[next]=score;f[next]=score+heuristic(next,goal);push(next,f[next]);}
       }
@@ -105,7 +107,7 @@ function createLandRouter(features){
 function routeCost(route){
   let total=0;
   for(let i=1;i<route.length;i++){
-    const a=route[i-1],b=route[i],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    const a=route[i-1],b=route[i],mid=midpoint(a,b);
     total+=distance(a,b)*terrainFactor(mid);
   }
   return total;
