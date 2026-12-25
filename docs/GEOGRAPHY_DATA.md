@@ -1,0 +1,56 @@
+# IMPERION — Geographic elevation and hydrography data plan
+
+## Objective
+
+Replace the procedural roughness multiplier in `server/land-routing.js` with reproducible terrain costs derived from real geographic datasets. Keep the existing Natural Earth coastline mask and preserve the current route API until the new data has been validated.
+
+## Selected source datasets
+
+### Elevation: Copernicus DEM GLO-90
+
+- Global land coverage, approximately 90 m posting.
+- GeoTIFF/DTED source products; 1° x 1° tiles are available in the DGED/DTED distribution.
+- Public access is free under the applicable Copernicus WorldDEM-90 licence. The game must retain the required source attribution when redistributing derived data.
+- Important limitation: this is a Digital Surface Model (DSM), not a bare-earth Digital Terrain Model (DTM). Vegetation and buildings can affect elevations. Do not treat individual pixel values as perfect ground truth.
+- Official source and licence: https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+
+Required attribution for adapted GLO-90 data:
+"produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+
+### Hydrography: HydroSHEDS
+
+- Use HydroSHEDS flow direction, flow accumulation and river-network products to identify major rivers and drainage corridors.
+- Start with a coarser global product for strategic routing; do not bundle the multi-gigabyte 3-arc-second continental rasters into the game server.
+- Convert selected river data into compact vector or raster barrier layers during an offline preprocessing step.
+- Official downloads and documentation: https://www.hydrosheds.org/hydrosheds-core-downloads
+
+## Runtime architecture
+
+1. Download source tiles in a separate data-preparation workflow; never download global source rasters when the game server starts.
+2. Preprocess the source DEM into a compact, versioned strategic terrain grid. Preserve source metadata, no-data values, coordinate reference system, vertical units and attribution.
+3. Derive elevation, local slope and a confidence/no-data mask. Do not infer a pass from elevation alone; a pass is a low-slope corridor through high surrounding terrain.
+4. Rasterize major river barriers and classify crossings. Until bridge/ford rules exist, only major rivers should impose a strong movement penalty, not an absolute global wall.
+5. Let the server load the prepared grid once at startup and expose a terrain sampler to A*. Missing tiles must fall back explicitly to the current provisional cost rather than silently making terrain impassable.
+6. Version the generated data independently from game code so map-data updates can be tested and rolled back.
+
+## Routing design
+
+- Replace the procedural `terrainFactor` with a cost composed of distance, slope class, elevation class and river-crossing penalty.
+- Keep the A* heuristic admissible: use the geodesic/grid distance as the lower bound and apply terrain multipliers only to edge costs.
+- The current 2.5° route grid is too coarse to represent mountain passes or narrow valleys. Introduce a finer strategic routing grid only after benchmarking memory and route time. Keep rendering/map geometry separate from the server navigation grid.
+- Add explicit terrain classes (plain, hill, mountain, extreme mountain) and later unit-specific modifiers.
+- Roads, bridges, fords and tunnels will be separate infrastructure rules, not fabricated geographic facts.
+
+## Validation before activation
+
+- Compare elevation samples against known reference locations and inspect no-data seams at tile boundaries.
+- Test mountain barriers and pass corridors in the Alps, Himalayas and Andes.
+- Test major river crossings and coastlines.
+- Test dateline wrapping and high-latitude distance calculations.
+- Benchmark route latency and memory with concurrent path requests.
+- Keep the existing routing tests and add deterministic tests using small synthetic elevation/river fixtures.
+- Do not enable the new costs globally until all tests pass and a representative world route has been reviewed.
+
+## Current implementation status
+
+This document records the selected data sources and implementation contract only. The repository does not yet contain Copernicus elevation tiles or HydroSHEDS river data, and the live pathfinder still uses its provisional procedural terrain multiplier. No claim is made that real elevation or river barriers are active in gameplay.
