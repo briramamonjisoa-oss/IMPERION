@@ -505,14 +505,21 @@ function advanceAI(timestamp) {
       const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
       for(const group of aiGroups){
         if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
+        const capitalProvince=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(ai.country_code);
         const threatened=enemyGroups.map(enemy=>{
           const front=provinces.filter(province=>province.countryCode===ai.country_code)
             .map(province=>({province,center:provinceCenter(province.id)}))
             .filter(item=>item.center)
             .map(item=>({ ...item, distance:Math.hypot(item.center.x-enemy.x,item.center.y-enemy.y)}))
             .sort((a,b)=>a.distance-b.distance)[0];
-          return front?{...front,enemy}:null;
-        }).filter(item=>item&&item.distance<=8)
+          const capital=capitalProvince&&provinces.find(province=>province.id===capitalProvince.territory_id);
+          const capitalCenter=capital?provinceCenter(capital.id):null;
+          const capitalDistance=capitalCenter?Math.hypot(capitalCenter.x-enemy.x,capitalCenter.y-enemy.y):Infinity;
+          const selected=capitalDistance<=10&&(!front||capitalDistance<=front.distance+2)
+            ?{province:capital,center:capitalCenter,distance:capitalDistance,capital:true}
+            :front?{...front,capital:false}:null;
+          return selected?{...selected,enemy}:null;
+        }).filter(item=>item&&item.distance<=10)
           .sort((a,b)=>a.distance-b.distance)[0];
         const movingBeforeReinforcement=db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
         if(threatened&&group.quantity>=4&&!movingBeforeReinforcement){
