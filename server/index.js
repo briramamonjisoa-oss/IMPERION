@@ -915,8 +915,9 @@ const server = http.createServer((req, res) => {
         const input = JSON.parse(body || "{}");
         const playerId = typeof input.playerId === "string" ? input.playerId : "";
         if (!/^guest-[a-f0-9-]{36}$/i.test(playerId)) return json(res, 400, { error: "Identifiant de session invalide" });
-        const token = crypto.randomBytes(32).toString("base64url");
         const now = Date.now();
+        db.prepare("DELETE FROM auth_sessions WHERE expires_at<=? OR revoked_at IS NOT NULL").run(now);
+        const token = crypto.randomBytes(32).toString("base64url");
         db.prepare("INSERT INTO auth_sessions(token_hash,player_id,created_at,expires_at) VALUES(?,?,?,?)")
           .run(crypto.createHash("sha256").update(token).digest("hex"), playerId, now, now + 30 * 24 * 60 * 60 * 1000);
         return json(res, 201, { ok: true, token, expiresAt: now + 30 * 24 * 60 * 60 * 1000 });
