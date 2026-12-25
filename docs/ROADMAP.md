@@ -48,7 +48,10 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add persistent caravan shipments with server-side arrival times and cargo delivery.
 - [x] Allow shipments to other countries under an alliance or non-aggression pact.
 - [x] Let AI nations evaluate and settle incoming trade offers automatically.
-- [ ] Add terrain-aware road routing, bridges, ports, ships, sea lanes, and naval logistics.
+- [x] Add port and shipyard construction as territorial infrastructure.
+- [x] Add persistent ship cargo shipments with sea travel times and destination-port validation.
+- [ ] Add verified coastal placement, navigable sea lanes, ship fleets, naval escorts, piracy, and maritime combat.
+- [ ] Add terrain-aware road routing, bridges, and advanced land logistics.
 
 ## Phase 4 — Persistent world simulation
 - [ ] Make AI countries develop and act continuously.
