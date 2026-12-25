@@ -490,7 +490,7 @@ if(urbanSceneRect&&selectedBattleId){
  const slots=[[.175,.18],[.825,.18],[.175,.82],[.825,.82],[.39,.18],[.61,.18],[.39,.82],[.61,.82],[.175,.39],[.825,.39],[.175,.61],[.825,.61]];
  let hit=null,best=Infinity;
  buildings.forEach((building,index)=>{const slot=slots[index%slots.length],bx=urbanSceneRect.x+urbanSceneRect.w*slot[0],by=urbanSceneRect.y+urbanSceneRect.h*slot[1],distance=Math.hypot(p.x-bx,p.y-by);if(distance<15&&distance<best){hit=building;best=distance}});
- if(hit){selectedUrbanBuildingId=hit.building_id;const own=hit.country_code===($('countrySelect')?.value||'');$('urbanBuildingPanel').textContent=(hit.building_type||'Bâtiment')+' · '+(own?'Votre bâtiment':'Bâtiment adverse')+' · Durabilité '+hit.durability+'% · Niveau '+hit.level;$('urbanBuildingAttack').disabled=own||Number(hit.durability)<=0;$('urbanBuildingDefend').disabled=!own;draw();return;}
+ if(hit){selectedUrbanBuildingId=hit.building_id;window.selectedUrbanBuildingId=hit.building_id;window.selectedUrbanBattleId=selectedBattleId;const own=hit.country_code===($('countrySelect')?.value||'');$('urbanBuildingPanel').textContent=(hit.building_type||'Bâtiment')+' · '+(own?'Votre bâtiment':'Bâtiment adverse')+' · Durabilité '+hit.durability+'% · Niveau '+hit.level;$('urbanBuildingAttack').disabled=own||Number(hit.durability)<=0;$('urbanBuildingDefend').disabled=!own;draw();return;}
 }
 if(mapMode&&button!==2){
  if(tacticalCommandMode){
@@ -572,7 +572,7 @@ resize();requestAnimationFrame(loop);
   sessionToken=data.token;localStorage.setItem('imperion_session_token',sessionToken);return sessionToken;
  };
  $('urbanBuildingAttack').addEventListener('click',async()=>{
-  try{const groupId=$('battleGroupSelect').value;if(!selectedUrbanBuildingId||!groupId)throw new Error('Choisissez un groupe engagé et un bâtiment ennemi.');const result=await api('/api/battle/urban-building-order',{method:'POST',body:JSON.stringify({battleId:selectedBattleId,buildingId:selectedUrbanBuildingId,groupId,action:'attack'})});renderWorld(result.snapshot);$('urbanBuildingPanel').textContent='Ordre exécuté : le bâtiment a subi des dégâts.';}
+  try{const groupId=$('battleGroupSelect').value;if(!window.selectedUrbanBuildingId||!groupId)throw new Error('Choisissez un groupe engagé et un bâtiment ennemi.');const result=await api('/api/battle/urban-building-order',{method:'POST',body:JSON.stringify({battleId:window.selectedUrbanBattleId,buildingId:window.selectedUrbanBuildingId,groupId,action:'attack'})});renderWorld(result.snapshot);$('urbanBuildingPanel').textContent='Ordre exécuté : le bâtiment a subi des dégâts.';}
   catch(error){$('urbanBuildingPanel').textContent=error.message}
  });
  $('urbanBuildingDefend').addEventListener('click',async()=>{
