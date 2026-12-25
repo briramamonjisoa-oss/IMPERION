@@ -1105,6 +1105,9 @@ function advanceWorld() {
     const cityEntryBonus=cityEntry?.status==="inside_city"?1.2:cityEntry?.status==="crossing"?1.08:1;
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus;
     const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor:0;
+    const urbanDefenseOrders=defender?db.prepare("SELECT building_id FROM battle_urban_building_orders WHERE battle_id=? AND group_id=? AND country_code=? AND action='defend'").all(battle.id,defender.id,battle.defender_country):[];
+    const activeUrbanDefense=urbanDefenseOrders.filter(order=>db.prepare("SELECT 1 FROM buildings WHERE id=? AND country_code=? AND durability>0").get(order.building_id,battle.defender_country));
+    const urbanBuildingDefenseBonus=activeUrbanDefense.length>0?1.25:1;
     const assaultOrders=db.prepare("SELECT * FROM battle_assault_orders WHERE battle_id=?").all(battle.id);
     for(const assault of assaultOrders){
       const assaultGroup=db.prepare("SELECT * FROM unit_groups WHERE id=? AND quantity>0").get(assault.group_id);
@@ -1128,7 +1131,7 @@ function advanceWorld() {
     const towerDamage=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.towerDamage||0)*(building.durability/100),0);
     const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
     const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
-    const totalDefendPower=defendPower+garrisonPower+fortificationDefense;
+    const totalDefendPower=defendPower*urbanBuildingDefenseBonus+garrisonPower+fortificationDefense;
     const urbanPositions=cityEntry?.status==="inside_city"
       ?db.prepare("SELECT group_id,country_code,current_node FROM battle_urban_positions WHERE battle_id=?").all(battle.id):[];
     const attackerUrban=urbanPositions.find(position=>position.group_id===attacker.id);
@@ -1152,7 +1155,8 @@ function advanceWorld() {
       const structureDamage=[];
       for(const fortification of fortifications){
         const baseDefense=BUILDINGS[fortification.building_type]?.defense||8;
-        const wear=Math.max(1,Math.floor((attackPower/Math.max(1,baseDefense+fortificationDefense*.35))*siegeMultiplier));
+        const guarded=db.prepare("SELECT 1 FROM battle_urban_building_orders WHERE battle_id=? AND building_id=? AND country_code=? AND action='defend'").get(battle.id,fortification.id,battle.defender_country);
+        const wear=Math.max(1,Math.floor((attackPower/Math.max(1,baseDefense+fortificationDefense*.35))*siegeMultiplier*(guarded?.7:1)));
         const before=fortification.durability,after=Math.max(0,before-wear);
         db.prepare("UPDATE buildings SET durability=? WHERE id=?").run(after,fortification.id);
         structureDamage.push({buildingId:fortification.id,buildingType:fortification.building_type,damage:before-after,durability:after,destroyed:after===0});
@@ -1767,7 +1771,9 @@ const server = http.createServer((req, res) => {
         const timestamp=Date.now();
         db.prepare("INSERT INTO battle_urban_building_orders(battle_id,building_id,group_id,country_code,action,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(battle_id,building_id,group_id) DO UPDATE SET action=excluded.action,updated_at=excluded.updated_at").run(battle.id,building.id,group.id,owner.country_code,action,timestamp);
         if(action==="attack"&&building.durability>0){
-          const damage=Math.min(building.durability,Math.max(1,Math.floor(group.quantity*(({infantry:1.2,archer:.45,cavalry:.7,siege:3,scout:.25,villager:.1}[group.unit_type])||.5))));
+          const baseDamage=Math.max(1,Math.floor(group.quantity*(({infantry:1.2,archer:.45,cavalry:.7,siege:3,scout:.25,villager:.1}[group.unit_type])||.5)));
+          const guarded=building.country_code===battle.defender_country&&db.prepare("SELECT 1 FROM battle_urban_building_orders WHERE battle_id=? AND building_id=? AND country_code=? AND action='defend'").get(battle.id,building.id,battle.defender_country);
+          const damage=Math.min(building.durability,guarded?Math.max(1,Math.floor(baseDamage*.5)):baseDamage);
           db.prepare("UPDATE buildings SET durability=MAX(0,durability-?) WHERE id=?").run(damage,building.id);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_building_damaged',?,?)").run(JSON.stringify({battleId:battle.id,buildingId:building.id,buildingType:building.building_type,groupId:group.id,countryCode:owner.country_code,damage,durability:Math.max(0,building.durability-damage),destroyed:building.durability-damage<=0}),timestamp);
         }else{
