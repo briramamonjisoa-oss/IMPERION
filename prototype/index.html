@@ -101,7 +101,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <div class="selection"><select id="battleSelect"><option value="">Choisir un combat</option></select>
 <button id="focusBattle" disabled>Zoomer sur le combat</button>
 <button id="battleZoomIn" disabled>Zoom +</button><button id="battleZoomOut" disabled>Zoom −</button>
-<button id="tacticalCommand" disabled>Commander une unité</button>
+<button id="tacticalCommand" disabled>Commander une unité</button><button id="urbanCommand" disabled>Commander dans les rues</button>
 <select id="battleGroupSelect"><option value="">Groupe engagé</option></select>
 <div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div><div class="buttonrow"><select id="battleSpecialAction" disabled><option value="charge">Charge</option><option value="volley">Salve</option><option value="brace">Se mettre en garde</option><option value="bombard">Bombardement</option><option value="ladder">Échelles d'assaut</option><option value="breach">Ouvrir une brèche</option></select><button id="battleSpecial" disabled>Exécuter</button></div>
 <div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div></div>
@@ -121,7 +121,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],urbanSceneRect=null,urbanCommandMode=false;
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -359,6 +359,7 @@ function drawWorldMap(){
   const bw=Math.min(320+((battleZoom-1)*110),W-28),bh=Math.min(190+((battleZoom-1)*100),H-28),bx=W-bw-18,by=H-bh-18,phase=tick;
   ctx.save();ctx.fillStyle='#101820ed';ctx.strokeStyle='#d2b16d';ctx.lineWidth=1.5;ctx.beginPath();ctx.roundRect(bx,by,bw,bh,10);ctx.fill();ctx.stroke();
   const cityEntry=worldBattleCityEntries.find(item=>item.battle_id===battle.id);
+   urbanSceneRect=cityEntry?.status==="inside_city"?{x:bx+8,y:by+42,w:bw-16,h:bh-78,battleId:battle.id}:null;
   ctx.fillStyle='#f3dfb5';ctx.font='bold 11px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText(cityEntry?.status==='inside_city'?'COMBAT DANS LA VILLE':cityEntry?.status==='crossing'?'FRANCHISSEMENT DES DÉFENSES':'CHAMP DE BATAILLE · TEMPS RÉEL',bx+12,by+18);
   ctx.fillStyle='#bdc9c1';ctx.font='9px Inter,system-ui,sans-serif';ctx.fillText((battle.attacker_country||'ATTAQUANT')+'  VS  '+(battle.defender_country||'DÉFENSEUR'),bx+12,by+32);
   const groundY=by+bh-27;
@@ -383,6 +384,16 @@ function drawWorldMap(){
    ctx.strokeStyle='#d5c19a';ctx.lineWidth=1;ctx.strokeRect(sceneX+sceneW*.39,sceneY+sceneH*.39,sceneW*.22,sceneH*.22);
    ctx.fillStyle='#e2c78e';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('PLACE CENTRALE',sceneX+sceneW*.5,sceneY+sceneH*.52);
    ctx.fillStyle='#d9b879';ctx.font='8px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('PROGRESSION '+Math.round(cityEntry.progress)+'%',sceneX+5,sceneY+10);
+    const streetPositions=worldBattleUrbanPositions.filter(pos=>pos.battle_id===battle.id);
+    for(const pos of streetPositions){
+     const m=pos.current_node.match(/^street-(\d+)-(\d+)$/);if(!m)continue;
+     const gx=Number(m[1]),gy=Number(m[2]),nx=sceneX+sceneW*(.08+gx*.21),ny=sceneY+sceneH*(.08+gy*.21);
+     const own=pos.country_code===$('countrySelect').value;
+     ctx.fillStyle=own?'#e7a16b':'#77b6dc';ctx.strokeStyle='#101820';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(nx,ny,6,0,Math.PI*2);ctx.fill();ctx.stroke();
+     ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(own?'A':'D',nx,ny+2.5);
+    }
+    if(urbanCommandMode){ctx.fillStyle='#ffe1a3';ctx.font='bold 8px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('MODE RUE : sélectionnez un groupe puis une intersection',sceneX+sceneW/2,sceneY+sceneH-3);}
+
   }else{
    ctx.fillStyle='#65764a';ctx.beginPath();ctx.moveTo(sceneX,by+115);ctx.quadraticCurveTo(bx+bw/2,by+82,sceneX+sceneW,by+115);ctx.lineTo(sceneX+sceneW,groundY);ctx.lineTo(sceneX,groundY);ctx.fill();
    ctx.strokeStyle='#8c9a69';ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(bx+14,groundY-13);ctx.lineTo(bx+bw-14,groundY-13);ctx.stroke();ctx.globalAlpha=1;
@@ -628,6 +639,7 @@ resize();requestAnimationFrame(loop);
  worldBattles=snapshot.battles||[];
   worldBattleSpecialOrders=snapshot.battleSpecialOrders||[];
   worldBattleCityEntries=snapshot.battleCityEntries||[];
+   worldBattleUrbanPositions=snapshot.battleUrbanPositions||[];
   const activeBattleList=worldBattles.filter(b=>b.status==='active');
   const battleSelect=$('battleSelect'),previousBattle=battleSelect.value;
   battleSelect.innerHTML='<option value="">Choisir un combat</option>'+activeBattleList.map(b=>'<option value="'+b.id+'">'+b.attacker_country+' contre '+b.defender_country+'</option>').join('');
@@ -643,6 +655,7 @@ resize();requestAnimationFrame(loop);
   const canCommand=ownBattleGroups.length>0;
   ['battleAttack','battleDefend','battleHold','battleRetreat'].forEach(id=>$(id).disabled=!canCommand);
   $('focusBattle').disabled=!activeBattleList.length;$('battleZoomIn').disabled=!activeBattleList.length;$('battleZoomOut').disabled=!activeBattleList.length;$('tacticalCommand').disabled=!activeBattleList.length;
+  $('urbanCommand').disabled=!worldBattleCityEntries.some(item=>item.battle_id===selectedBattleId&&item.status==='inside_city');
 
   $('battleStatus').textContent=activeBattleList.length?'Combats en cours : '+activeBattleList.length+' · '+activeBattleList.map(b=>b.attacker_country+' contre '+b.defender_country).join(' | '):'Aucun combat en cours.';
   worldBuildings=snapshot.structures||[];
@@ -837,6 +850,7 @@ resize();requestAnimationFrame(loop);
  $('focusBattle').addEventListener('click',()=>{if(!selectedBattleId)return;mapMode=true;$('worldMapToggle').textContent='Revenir au terrain';battleZoom=1.5;draw();$('tacticalStatus').textContent='Combat sélectionné et agrandi. Utilisez Zoom +/− pour ajuster.'});
  $('battleZoomIn').addEventListener('click',()=>{battleZoom=Math.min(2.4,battleZoom+.2);draw()});
  $('battleZoomOut').addEventListener('click',()=>{battleZoom=Math.max(.8,battleZoom-.2);draw()});
+ $('urbanCommand').addEventListener('click',()=>{urbanCommandMode=!urbanCommandMode;selectedArmyGroupId=null;$('urbanCommand').textContent=urbanCommandMode?'Quitter le mode rue':'Commander dans les rues';$('tacticalStatus').textContent=urbanCommandMode?'Touchez un marqueur de votre groupe, puis une intersection.':'Mode rue désactivé.';draw()});
  $('tacticalCommand').addEventListener('click',()=>{tacticalCommandMode=!tacticalCommandMode;selectedArmyGroupId=null;$('tacticalCommand').textContent=tacticalCommandMode?'Terminer le commandement':'Commander une unité';$('tacticalStatus').textContent=tacticalCommandMode?'Mode commandement : cliquez sur un groupe militaire à vous, puis sur sa destination.':'Mode commandement désactivé.'});
  $('formationOrder').addEventListener('click',()=>{
  if(!$('countrySelect').value)return status('Sélectionnez votre pays avant de déplacer l’armée.');
