@@ -326,7 +326,7 @@ function buildSeaRoute(originPoint,targetPoint){
   while(heap.length){
     const entry=pop(),current=entry.id;
     if(closed[current]||entry.score>f[current]+1e-9)continue;
-    if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();return path;}
+    if(current===goal){const path=[];let n=current;while(n!==-1){path.push(seaNodePoint(n));n=came[n];}path.reverse();const full=[{x:originPoint.x,y:originPoint.y},...path,{x:targetPoint.x,y:targetPoint.y}];return full.filter((point,index)=>index===0||Math.abs(point.x-full[index-1].x)>1e-6||Math.abs(point.y-full[index-1].y)>1e-6);}
     closed[current]=1;
     const x=current%SEA_GRID.width,y=Math.floor(current/SEA_GRID.width);
     for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){
