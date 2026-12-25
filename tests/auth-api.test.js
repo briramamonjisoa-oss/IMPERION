@@ -134,6 +134,18 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
 
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
+
+  // Reconnecting clients can retrieve durable events from their last seen cursor.
+  const eventResponse = await fetch(baseUrl + "/api/events?afterId=0&limit=10");
+  assert.equal(eventResponse.status, 200);
+  const eventPage = await eventResponse.json();
+  const claimedEvent = eventPage.events.find(event => event.type === "country.claimed");
+  assert.ok(claimedEvent);
+  assert.equal(claimedEvent.payload.countryCode, "FR");
+  assert.ok(eventPage.nextAfterId >= claimedEvent.id);
+  const invalidEventLimit = await fetch(baseUrl + "/api/events?limit=999");
+  assert.equal(invalidEventLimit.status, 400);
+
   const worldUpdate = await receive();
   assert.equal(worldUpdate.type, "world:update");
   assert.ok(worldUpdate.snapshot);
