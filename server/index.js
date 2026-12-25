@@ -46,14 +46,17 @@ const now = Date.now();
 db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_at)
   VALUES(1,250,180,120,90,?)`).run(now);
 
-const countries = [
-  { code: "FR", name: "France" },
-  { code: "MG", name: "Madagascar" },
-  { code: "JP", name: "Japon" },
-  { code: "BR", name: "Brésil" },
-  { code: "CA", name: "Canada" },
-  { code: "EG", name: "Égypte" }
-];
+// Country list is derived from the bundled Natural Earth GeoJSON so the
+// country picker and the clickable world map use the same ISO-3166-1 codes.
+const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
+const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
+const countries = geography.features
+  .map(feature => ({
+    code: feature.properties["ISO3166-1-Alpha-2"],
+    name: feature.properties.name
+  }))
+  .filter(country => country.code && country.code !== "-99")
+  .sort((a, b) => a.name.localeCompare(b.name, "fr"));
 
 function advanceWorld() {
   const timestamp = Date.now();
