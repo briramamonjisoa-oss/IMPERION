@@ -23,6 +23,14 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <header class="hud top"><div class="brand">IMPERION</div><div class="resources"><span>🍎 Nourriture <b id="food">250</b></span><span>🪵 Bois <b id="wood">180</b></span><span>🪨 Pierre <b id="stone">120</b></span><span>🪙 Or <b id="gold">90</b></span></div><div class="controls"><div class="controls"><span class="muted">MONDE EN LIGNE · TEMPS CONTINU</span><button id="worldMapToggle" type="button">Voir la carte du monde</button></div></div></header>
 <aside class="hud side"><h2>POSTE DE COMMANDEMENT</h2><div id="status">Votre colonie prend position dans une vallée.</div><div class="selection" id="selection"><b>Aucune unité sélectionnée</b><br><span class="muted">Cliquez sur le villageois pour le sélectionner.</span></div><div class="selection muted">Explorez le monde et déplacez le villageois.</div>
 <div class="online"><h2>MON PAYS</h2><select id="countrySelect"><option value="">Chargement des pays…</option></select><button id="claimCountry">Choisir ce pays</button><div class="statusline" id="networkStatus">Connexion au serveur…</div><div class="statusline" id="myCountry"></div></div>
+<div class="online"><h2>DIPLOMATIE INTERNATIONALE</h2>
+<select id="diplomacyTarget"><option value="">Choisir un pays</option></select>
+<select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option></select>
+<button id="diplomacyPropose" disabled>Envoyer la proposition</button>
+<div class="statusline" id="diplomacyStatus">Les propositions entre joueurs nécessitent leur accord.</div>
+<div id="diplomacyIncoming" class="statusline">Aucune proposition reçue.</div>
+<div id="diplomacyActive" class="statusline">Aucune relation diplomatique active.</div>
+</div>
 <div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div></div>
 <div class="online"><h2>ROUTES ET COMMERCE</h2>
 <select id="roadFrom"><option value="">Ville de départ</option></select>
@@ -177,6 +185,27 @@ resize();requestAnimationFrame(loop);
   const stats=window.imperionView?.getTerritoryStats(code)||{provinces:0,resources:0};
   $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+stats.provinces+' provinces/États cartographiés · '+stats.resources+' gisements de jeu';
  }
+ function renderDiplomacy(snapshot){
+  const target=$('diplomacyTarget'),previous=target.value;
+  const occupied=[...(snapshot.players||[]),...(snapshot.aiPlayers||[])].filter(p=>p.country_code!==selectedCountry);
+  target.innerHTML='<option value="">Choisir un pays contrôlé</option>';
+  occupied.forEach(p=>{const option=document.createElement('option');option.value=p.country_code;option.textContent=p.country_code+(p.player_id==='IA'?' · IA':' · joueur');target.appendChild(option)});
+  if(occupied.some(p=>p.country_code===previous))target.value=previous;
+  $('diplomacyPropose').disabled=!selectedCountry||!target.value;
+  const incoming=(snapshot.relations||[]).filter(r=>r.status==='pending'&&r.to_country===selectedCountry);
+  const incomingBox=$('diplomacyIncoming');incomingBox.replaceChildren();
+  const heading=document.createElement('strong');heading.textContent='Propositions reçues : ';incomingBox.appendChild(heading);
+  if(!incoming.length)incomingBox.appendChild(document.createTextNode('aucune'));
+  incoming.forEach(proposal=>{
+   const line=document.createElement('div');line.style.marginTop='7px';
+   const label=document.createElement('span');label.textContent=proposal.from_country+' propose '+({alliance:'une alliance',non_aggression:'un pacte de non-agression',war:'une guerre'}[proposal.relation]||proposal.relation)+' ';
+   const accept=document.createElement('button');accept.type='button';accept.textContent='Accepter';accept.dataset.proposal=proposal.id;accept.dataset.accept='true';
+   const reject=document.createElement('button');reject.type='button';reject.textContent='Refuser';reject.dataset.proposal=proposal.id;reject.dataset.accept='false';
+   line.append(label,accept,reject);incomingBox.appendChild(line);
+  });
+  const active=(snapshot.relations||[]).filter(r=>r.status==='active'&&(r.from_country===selectedCountry||r.to_country===selectedCountry));
+  $('diplomacyActive').textContent=active.length?'Relations actives : '+active.map(r=>r.from_country===selectedCountry?r.to_country+' ('+r.relation+')':r.from_country+' ('+r.relation+')').join(' · '):'Aucune relation diplomatique active.';
+ }
  function allCitiesForNaval(cities){return cities||[]}
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
@@ -196,6 +225,7 @@ resize();requestAnimationFrame(loop);
   const queues=(snapshot.recruitment||[]).filter(q=>q.country_code===selectedCountry&&!q.completed);
   $('armyStatus').textContent=army.length?army.map(g=>g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+' · '+Math.round(g.x)+','+Math.round(g.y)).join(' | '):'Aucune unité recrutée.';
   if(queues.length)$('armyStatus').textContent+=' · Formation : '+queues.map(q=>q.quantity+' × '+q.unit_type).join(', ');
+  renderDiplomacy(snapshot);
   const ai=snapshot.aiPlayers||[];
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
@@ -303,6 +333,16 @@ resize();requestAnimationFrame(loop);
   const countries=await api('/api/countries');
   $('countrySelect').innerHTML='<option value="">Sélectionner un pays…</option>'+countries.map(c=>'<option value="'+c.code+'" '+(c.available?'':'disabled')+'>'+c.name+(c.available?'':' — déjà choisi')+'</option>').join('');
  }
+ $('diplomacyTarget').addEventListener('change',()=>{$('diplomacyPropose').disabled=!selectedCountry||!$('diplomacyTarget').value});
+ $('diplomacyPropose').addEventListener('click',async()=>{
+  try{const result=await api('/api/diplomacy',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('diplomacyTarget').value,relation:$('diplomacyRelation').value})});renderWorld(result.snapshot);status(result.pending?'Proposition diplomatique envoyée. En attente de la réponse du pays.':'Relation diplomatique établie avec la nation IA.')}
+  catch(e){$('diplomacyStatus').textContent=e.message}
+ });
+ $('diplomacyIncoming').addEventListener('click',async event=>{
+  const button=event.target.closest('button[data-proposal]');if(!button)return;
+  try{const result=await api('/api/diplomacy/resolve',{method:'POST',body:JSON.stringify({playerId,proposalId:button.dataset.proposal,accept:button.dataset.accept==='true'})});renderWorld(result.snapshot);status(button.dataset.accept==='true'?'Proposition diplomatique acceptée.':'Proposition diplomatique refusée.')}
+  catch(e){$('diplomacyStatus').textContent=e.message}
+ });
  async function refresh(){renderWorld(await api('/api/world'))}
  $('claimCountry').addEventListener('click',async()=>{
   const countryCode=$('countrySelect').value;if(!countryCode)return status('Choisis un pays dans la liste.');
