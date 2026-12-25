@@ -40,6 +40,24 @@ db.exec(`
     payload TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS country_economy (
+    country_code TEXT PRIMARY KEY,
+    food INTEGER NOT NULL DEFAULT 250,
+    wood INTEGER NOT NULL DEFAULT 180,
+    stone INTEGER NOT NULL DEFAULT 120,
+    gold INTEGER NOT NULL DEFAULT 90,
+    iron INTEGER NOT NULL DEFAULT 0,
+    coal INTEGER NOT NULL DEFAULT 0,
+    oil INTEGER NOT NULL DEFAULT 0,
+    last_tick_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS buildings (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    building_type TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
 `);
 
 const now = Date.now();
@@ -58,17 +76,37 @@ const countries = geography.features
   .filter(country => country.code && country.code !== "-99")
   .sort((a, b) => a.name.localeCompare(b.name, "fr"));
 
+const BUILDINGS = {
+  farm: { label: "Ferme", cost: { wood: 30, stone: 5 }, duration: 60, production: { food: 12 } },
+  lumber_mill: { label: "Camp de bûcherons", cost: { wood: 20, stone: 10 }, duration: 75, production: { wood: 10 } },
+  quarry: { label: "Carrière", cost: { wood: 25, stone: 15 }, duration: 90, production: { stone: 8 } },
+  mine: { label: "Mine de fer", cost: { wood: 40, stone: 35 }, duration: 120, production: { iron: 5 } },
+  coal_mine: { label: "Mine de charbon", cost: { wood: 45, stone: 35 }, duration: 120, production: { coal: 5 } },
+  oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 } },
+  market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } }
+};
+function ensureEconomy(code, timestamp = Date.now()) {
+  db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
+}
 function advanceWorld() {
   const timestamp = Date.now();
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
-  if (elapsedSeconds > 0) {
-    // Prototype rule: passive food production, processed from timestamps after downtime.
-    db.prepare("UPDATE world SET food=food+?, last_tick_at=? WHERE world_id=1")
-      .run(elapsedSeconds, world.last_tick_at + elapsedSeconds * 10_000);
+  if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
+    .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
+  db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?").run(timestamp);
+  for (const player of db.prepare("SELECT country_code FROM players").all()) {
+    ensureEconomy(player.country_code);
+    const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(player.country_code);
+    const steps=Math.max(0,Math.floor((timestamp-economy.last_tick_at)/60_000));
+    if(steps>0){
+      const totals={};
+      const completed=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 GROUP BY building_type").all(player.country_code);
+      for(const row of completed){const spec=BUILDINGS[row.building_type];if(!spec)continue;for(const [resource,rate] of Object.entries(spec.production))totals[resource]=(totals[resource]||0)+rate*row.count*steps}
+      for(const [resource,amount] of Object.entries(totals))db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,player.country_code);
+      db.prepare("UPDATE country_economy SET last_tick_at=? WHERE country_code=?").run(economy.last_tick_at+steps*60_000,player.country_code);
+    }
   }
-  db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?")
-    .run(timestamp);
   return getSnapshot();
 }
 
@@ -76,7 +114,8 @@ function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
   const builds = db.prepare("SELECT id,country_code,building_type,started_at,completes_at,completed FROM construction ORDER BY started_at").all();
-  return { world, players, construction: builds, serverTime: Date.now() };
+  const economies=db.prepare("SELECT * FROM country_economy ORDER BY country_code").all();
+  return { world, players, construction: builds, economies, buildings: BUILDINGS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -111,6 +150,7 @@ const server = http.createServer((req, res) => {
         try {
           db.prepare("INSERT INTO players(player_id,country_code,created_at) VALUES(?,?,?)")
             .run(input.playerId, country.code, Date.now());
+          ensureEconomy(country.code);
         } catch (error) {
           if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Country already claimed" });
           throw error;
@@ -131,21 +171,27 @@ const server = http.createServer((req, res) => {
       try {
         const input = JSON.parse(body || "{}");
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
-        if (!owner || typeof input.buildingType !== "string" || !/^[a-z-]{2,30}$/.test(input.buildingType)) {
-          return json(res, 400, { error: "Unknown player or building type" });
+        const spec = BUILDINGS[input.buildingType];
+        if (!owner || !spec) return json(res, 400, { error: "Joueur ou bâtiment inconnu" });
+        ensureEconomy(owner.country_code);
+        const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for (const [resource, cost] of Object.entries(spec.cost)) {
+          if (economy[resource] < cost) return json(res, 409, { error: "Ressources insuffisantes : " + resource, required: spec.cost, economy });
         }
-        const id = crypto.randomUUID();
-        const startedAt = Date.now();
-        db.prepare("INSERT INTO construction(id,country_code,building_type,started_at,completes_at) VALUES(?,?,?,?,?)")
-          .run(id, owner.country_code, input.buildingType, startedAt, startedAt + 60_000);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
-          .run("construction.started", JSON.stringify({ id, countryCode: owner.country_code, buildingType: input.buildingType }), startedAt);
+        const id = crypto.randomUUID(), startedAt = Date.now();
+        const create = db.transaction(() => {
+          for (const [resource, cost] of Object.entries(spec.cost))
+            db.prepare("UPDATE country_economy SET " + resource + "=" + resource + "-? WHERE country_code=?").run(cost, owner.country_code);
+          db.prepare("INSERT INTO construction(id,country_code,building_type,started_at,completes_at) VALUES(?,?,?,?,?)")
+            .run(id, owner.country_code, input.buildingType, startedAt, startedAt + spec.duration * 1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run("construction.started", JSON.stringify({ id, countryCode: owner.country_code, buildingType: input.buildingType }), startedAt);
+        });
+        create();
         const snapshot = advanceWorld();
         broadcast({ type: "world:update", snapshot });
         return json(res, 201, { ok: true, constructionId: id, snapshot });
-      } catch (error) {
-        return json(res, 400, { error: error.message || "Invalid JSON" });
-      }
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
   }
