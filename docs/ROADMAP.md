@@ -47,7 +47,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add AI country economic development, housing expansion, and personality-based army recruitment.
 - [x] Let AI evaluate player diplomacy proposals using its personality and shared-enemy context.
 - [x] Let AI prioritize city fortifications during war.
-- [x] Add autonomous AI land offensives, target selection, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment.
+- [x] Add autonomous AI land offensives, target selection, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment, and province target scoring based on garrisons and fortifications.
 - [ ] Expand tactical battlefield decisions and strategic war goals.
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 - [x] Add intercity road construction with distance-based resource costs and completion timers.
@@ -76,7 +76,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 ## Phase 4 — Persistent world simulation
 - [x] Make AI countries develop their economies, recruit armies, expand housing, and build naval infrastructure.
 - [x] Add AI wartime recruitment, city fortification, diplomatic decisions, and naval patrol behavior.
-- [x] Add autonomous AI land offensives, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment.
+- [x] Add autonomous AI land offensives, tactical retreats, frontier reinforcement, capital defense, regrouping, coordinated target assignment, and weakly defended province prioritization.
 - [ ] Expand strategic war goals and tactical combat decisions.
 - [ ] Add production, construction, and research progression.
 - [x] Add player-to-player diplomacy proposals and acceptance/rejection.
