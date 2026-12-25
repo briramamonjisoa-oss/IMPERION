@@ -486,7 +486,7 @@ resize();requestAnimationFrame(loop);
   const army=(snapshot.units||[]).filter(g=>g.country_code===selectedCountry);
   const queues=(snapshot.recruitment||[]).filter(q=>q.country_code===selectedCountry&&!q.completed);
   $('formationOrder').disabled=!selectedCountry||!army.some(g=>g.quantity>0&&g.unit_type!=='villager');
-   $('armyStatus').textContent=army.length?army.map(g=>g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+' · '+Math.round(g.x)+','+Math.round(g.y)).join(' | '):'Aucune unité recrutée.';
+   $('armyStatus').textContent=army.length?army.map(g=>g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+' · moral '+Math.round(g.morale??100)+'% · '+Math.round(g.x)+','+Math.round(g.y)).join(' | '):'Aucune unité recrutée.';
   if(queues.length)$('armyStatus').textContent+=' · Formation : '+queues.map(q=>q.quantity+' × '+q.unit_type).join(', ');
   renderDiplomacy(snapshot);
   renderTrade(snapshot);
