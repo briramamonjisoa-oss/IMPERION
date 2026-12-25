@@ -1056,9 +1056,16 @@ function advanceWorld() {
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(attackerLoss,attackerMoraleAfter,attacker.id);
       if(defender)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(defenderLoss,defenderMoraleAfter,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
+      const siegeMultiplier=attacker.unit_type==="siege"?(attackerSpecial==="bombard"?3.2:2.2):attackerSpecial==="bombard"?2.4:.35;
+      const structureDamage=[];
       for(const fortification of fortifications){
-        const wear=Math.max(1,Math.floor(attackPower/Math.max(1,fortificationDefense)*3));
-        db.prepare("UPDATE buildings SET durability=MAX(0,durability-?) WHERE id=?").run(wear,fortification.id);
+        const baseDefense=BUILDINGS[fortification.building_type]?.defense||8;
+        const wear=Math.max(1,Math.floor((attackPower/Math.max(1,baseDefense+fortificationDefense*.35))*siegeMultiplier));
+        const before=fortification.durability,after=Math.max(0,before-wear);
+        db.prepare("UPDATE buildings SET durability=? WHERE id=?").run(after,fortification.id);
+        structureDamage.push({buildingId:fortification.id,buildingType:fortification.building_type,damage:before-after,durability:after,destroyed:after===0});
+        if(after===0)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('building.destroyed',?,?)")
+          .run(JSON.stringify({buildingId:fortification.id,territoryId:battle.territory_id,countryCode:battle.defender_country,attackerCountry:battle.attacker_country}),timestamp);
       }
       for(const garrison of defendingGarrisons){
         if(garrisonCasualties<=0)break;
@@ -1067,7 +1074,7 @@ function advanceWorld() {
         db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
         garrisonCasualties-=losses;
       }
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus}),timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus,structureDamage}),timestamp);
       const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
       const defenderRemaining=(defender?.quantity||0)-defenderLoss;
       if(attacker.quantity-attackerLoss<=0||(defenderRemaining<=0&&garrisonRemaining<=0)){
