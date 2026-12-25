@@ -113,3 +113,10 @@ A validated Copernicus grid supplied through `IMPERION_ELEVATION_GRID` takes pre
 The server includes a schematic set of selected major river corridors (Amazon, Nile, Congo, Mississippi, Danube, Rhine, Volga, Ganges, Yangtze, Mekong and others). A route segment crossing one of these schematic lines receives a movement-cost penalty; rivers are not impassable and no bridge/ford is implied. This is a coarse gameplay approximation only: the route grid is 2.5°, the river geometry is hand-authored and simplified, and exact crossings may be misplaced. Replace it with HydroRIVERS-derived geometry before relying on it for geographic accuracy.
 
 Mountain-pass corridors are not yet represented as verified route choices. The current mountain approximation only shapes broad ridge costs; it cannot reliably identify real passes or valleys.
+
+
+## Strategic bridges and mountain corridors
+
+The approximate hydrography module now includes a very small set of schematic crossing corridors. A river crossing near one of these corridors receives a much smaller penalty than an unassisted crossing; this models the strategic benefit of a bridge corridor, but does not create an owned/buildable bridge asset and does not guarantee that a physical bridge exists at that coordinate. Replace these placeholders with verified bridge locations or player-built bridge infrastructure before representing them as factual map features.
+
+Mountain passes remain an approximation in the relief layer; there is not yet a route graph that forces armies through named passes. The global 2.5° routing grid is too coarse to model individual passes safely.
