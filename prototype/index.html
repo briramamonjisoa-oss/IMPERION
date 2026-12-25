@@ -68,7 +68,7 @@ function drawWorldMap(){
   const isCapital=place.properties.ADM0CAP===1;
   ctx.beginPath();ctx.arc(p.x,p.y,isCapital?3.5:2,0,Math.PI*2);
   ctx.fillStyle=isCapital?'#ffe08a':'#d7e1d7';ctx.fill();
-  if(isCapital){ctx.strokeStyle='#27313a';ctx.lineWidth=1;ctx.stroke()}
+  if(isCapital){ctx.strokeStyle='#27313a';ctx.lineWidth=1;ctx.stroke();ctx.font='10px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff0c8';ctx.fillText(place.properties.NAME_FR||place.properties.NAME,p.x+5,p.y-4)}
  }
  ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('CARTE POLITIQUE · CAPITALES ET GRANDES VILLES · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
 }
