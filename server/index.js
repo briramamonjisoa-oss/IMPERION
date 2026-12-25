@@ -13,6 +13,13 @@ db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 
 db.exec(`
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER
+  );
   CREATE TABLE IF NOT EXISTS players (
     player_id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL UNIQUE,
@@ -882,6 +889,16 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
+function authenticatedPlayerId(req) {
+  const header = String(req.headers.authorization || "");
+  const match = header.match(/^Bearer ([A-Za-z0-9_-]{40,100})$/);
+  if (!match) return null;
+  const tokenHash = crypto.createHash("sha256").update(match[1]).digest("hex");
+  const session = db.prepare("SELECT player_id,expires_at,revoked_at FROM auth_sessions WHERE token_hash=?").get(tokenHash);
+  if (!session || session.revoked_at || session.expires_at <= Date.now()) return null;
+  return session.player_id;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   if (req.method === "GET" && url.pathname === "/api/health") {
@@ -890,13 +907,34 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
   }
+  if (req.method === "POST" && url.pathname === "/api/auth/guest") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const playerId = typeof input.playerId === "string" ? input.playerId : "";
+        if (!/^guest-[a-f0-9-]{36}$/i.test(playerId)) return json(res, 400, { error: "Identifiant de session invalide" });
+        const existing = db.prepare("SELECT player_id FROM players WHERE player_id=?").get(playerId);
+        if (!existing && db.prepare("SELECT 1 FROM auth_sessions WHERE player_id=? AND expires_at>? AND revoked_at IS NULL").get(playerId, Date.now())) {
+          return json(res, 409, { error: "Session déjà initialisée sur un autre appareil" });
+        }
+        const token = crypto.randomBytes(32).toString("base64url");
+        const now = Date.now();
+        db.prepare("INSERT INTO auth_sessions(token_hash,player_id,created_at,expires_at) VALUES(?,?,?,?)")
+          .run(crypto.createHash("sha256").update(token).digest("hex"), playerId, now, now + 30 * 24 * 60 * 60 * 1000);
+        return json(res, 201, { ok: true, token, expiresAt: now + 30 * 24 * 60 * 60 * 1000 });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/diplomacy") {
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const target=String(input.targetCountry||"");
         const allowed=["alliance","non_aggression","war"];
         if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
@@ -931,7 +969,7 @@ const server = http.createServer((req, res) => {
       try{
         const input=JSON.parse(body||"{}");
         if(typeof input.proposalId!=="string"||typeof input.accept!=="boolean")return json(res,400,{error:"Décision diplomatique invalide"});
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         if(!owner)return json(res,403,{error:"Joueur introuvable"});
         const proposal=db.prepare("SELECT * FROM diplomacy WHERE id=? AND status='pending'").get(input.proposalId);
         if(!proposal||proposal.to_country!==owner.country_code)return json(res,403,{error:"Proposition introuvable ou non destinée à votre pays"});
@@ -961,7 +999,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const target=String(input.targetCountry||"");
         const resources=["food","wood","stone","gold","iron","coal","oil"];
         const offer=Number(input.offerAmount),request=Number(input.requestAmount);
@@ -994,7 +1032,7 @@ const server = http.createServer((req, res) => {
       try{
         const input=JSON.parse(body||"{}");
         if(typeof input.tradeId!=="string"||typeof input.accept!=="boolean")return json(res,400,{error:"Décision commerciale invalide"});
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         if(!owner)return json(res,403,{error:"Joueur introuvable"});
         const trade=db.prepare("SELECT * FROM trades WHERE id=? AND status='pending'").get(input.tradeId);
         if(!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
@@ -1034,7 +1072,7 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
         const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.targetGroupId);
         if(!owner||!attacker||attacker.country_code!==owner.country_code)return json(res,403,{error:"Armée attaquante non autorisée"});
@@ -1069,7 +1107,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const fleet=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=?").get(input.fleetId,owner?.country_code);
         const target=db.prepare("SELECT * FROM cities WHERE id=?").get(input.targetCityId);
         if(!owner||!fleet||!target)return json(res,403,{error:"Flotte ou port de destination invalide"});
@@ -1103,7 +1141,7 @@ const server = http.createServer((req, res) => {
     let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
     req.on("end",()=>{try{
       const input=JSON.parse(body||"{}");
-      const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+      const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
       const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship'").get(input.attackerFleetId,owner?.country_code);
       const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND ship_type='warship'").get(input.defenderFleetId);
       if(!owner||!attacker||!defender||defender.country_code===owner.country_code)return json(res,400,{error:"Flottes de guerre invalides"});
@@ -1130,7 +1168,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship'").get(input.attackerFleetId,owner?.country_code);
         const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(input.defenderFleetId);
         if(!owner||!attacker||!defender||defender.country_code===owner.country_code||defender.ship_type!=="warship")return json(res,400,{error:"Cibles navales invalides : seuls les navires de guerre peuvent engager un combat"});
@@ -1157,7 +1195,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner?.country_code);
         const shipType=String(input.shipType||"merchant_ship"),quantity=Number(input.quantity);
         const specs={merchant_ship:{wood:120,iron:20,gold:25},warship:{wood:180,iron:60,gold:50}};
@@ -1185,7 +1223,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const origin=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner?.country_code);
         const destination=db.prepare("SELECT * FROM cities WHERE id=?").get(input.toCityId);
         const resource=String(input.resource||""),amount=Number(input.amount);
@@ -1241,7 +1279,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const origin=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner?.country_code);
         const destination=db.prepare("SELECT * FROM cities WHERE id=?").get(input.toCityId);
         const resource=String(input.resource||"");
@@ -1278,7 +1316,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{
       try{
         const input=JSON.parse(body||"{}");
-        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         if(!owner)return json(res,403,{error:"Joueur non autorisé"});
         const from=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner.country_code);
         const to=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.toCityId,owner.country_code);
@@ -1316,7 +1354,7 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input = JSON.parse(body || "{}");
-        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
         const territory = db.prepare("SELECT * FROM territory_control WHERE territory_id=?").get(input.territoryId);
         const quantity = Math.floor(Number(input.quantity));
@@ -1347,7 +1385,7 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input = JSON.parse(body || "{}");
-        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const garrison = db.prepare("SELECT * FROM garrisons WHERE id=?").get(input.garrisonId);
         const quantity = Math.floor(Number(input.quantity));
         if (!owner || !garrison || garrison.owner_country !== owner.country_code)
@@ -1374,7 +1412,7 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input = JSON.parse(body || "{}");
-        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
         const x = Number(input.x), y = Number(input.y);
         if (!owner || !group || group.country_code !== owner.country_code)
@@ -1401,7 +1439,7 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input = JSON.parse(body || "{}");
-        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const spec = UNITS[input.unitType];
         const quantity = Math.max(1, Math.min(20, Math.floor(Number(input.quantity) || 1)));
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou unité inconnue" });
@@ -1439,14 +1477,14 @@ const server = http.createServer((req, res) => {
       try {
         const input = JSON.parse(body || "{}");
         const country = countries.find(c => c.code === input.countryCode);
-        if (!country || typeof input.playerId !== "string" || input.playerId.length < 8 || input.playerId.length > 80) {
-          return json(res, 400, { error: "playerId or countryCode invalid" });
-        }
-        const existing = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const playerId = authenticatedPlayerId(req);
+        if (!playerId) return json(res, 401, { error: "Session expirée ou invalide. Reconnectez-vous." });
+        if (!country) return json(res, 400, { error: "countryCode invalid" });
+        const existing = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
         if (existing) return json(res, 409, { error: "This demo player already has a country", countryCode: existing.country_code });
         try {
           db.prepare("INSERT INTO players(player_id,country_code,created_at) VALUES(?,?,?)")
-            .run(input.playerId, country.code, Date.now());
+            .run(playerId, country.code, Date.now());
           ensureEconomy(country.code);
           ensurePopulation(country.code);
         } catch (error) {
@@ -1468,7 +1506,7 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input = JSON.parse(body || "{}");
-        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const spec = BUILDINGS[input.buildingType];
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou bâtiment inconnu" });
         let territoryId=null;
