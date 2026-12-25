@@ -960,6 +960,24 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/api/health") {
     return json(res, 200, { ok: true, service: "imperion-dev-server", mode: "local-development" });
   }
+  if (req.method === "GET" && url.pathname === "/api/events") {
+    const afterId = Number(url.searchParams.get("afterId") || 0);
+    const requestedLimit = Number(url.searchParams.get("limit") || 100);
+    if (!Number.isSafeInteger(afterId) || afterId < 0 ||
+        !Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200) {
+      return json(res, 400, { error: "Curseur ou limite d'événements invalide." });
+    }
+    const events = db.prepare("SELECT id,type,payload,created_at FROM events WHERE id>? ORDER BY id ASC LIMIT ?")
+      .all(afterId, requestedLimit).map(event => ({
+        ...event,
+        payload: JSON.parse(event.payload)
+      }));
+    return json(res, 200, {
+      events,
+      nextAfterId: events.length ? events[events.length - 1].id : afterId,
+      hasMore: events.length === requestedLimit
+    });
+  }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
   }
@@ -1595,6 +1613,8 @@ const server = http.createServer((req, res) => {
             .run(playerId, country.code, Date.now());
           ensureEconomy(country.code);
           ensurePopulation(country.code);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run("country.claimed", JSON.stringify({ playerId, countryCode: country.code }), Date.now());
         } catch (error) {
           if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Country already claimed" });
           throw error;
