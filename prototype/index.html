@@ -271,7 +271,8 @@ resize();requestAnimationFrame(loop);
   $('navalAttack').disabled=!me||!attackFleet.value||!enemyFleet.value;
   const activeNaval=(snapshot.navalBattles||[]).filter(b=>b.status==='active'&&(b.attacker_country===selectedCountry||b.defender_country===selectedCountry));
   const sailing=(snapshot.navalOrders||[]).filter(o=>o.country_code===selectedCountry);
-  $('navalStatus').textContent=(sailing.length?sailing.length+' flotte(s) en mer. ':'')+(activeNaval.length?activeNaval.length+' bataille(s) navale(s) en cours. ':'')||'Les flottes attendent leurs ordres.';
+  const pirateEncounters=(snapshot.seaEncounters||[]).filter(e=>e.status==='active'&&(snapshot.shipments||[]).some(sh=>sh.id===e.shipment_id&&sh.from_country===selectedCountry));
+  $('navalStatus').textContent=(sailing.length?sailing.length+' flotte(s) en mer. ':'')+(activeNaval.length?activeNaval.length+' bataille(s) navale(s) en cours. ':'')+(pirateEncounters.length?pirateEncounters.length+' convoi(s) attaqué(s) par des pirates IA. ':'')||'Les flottes attendent leurs ordres.';
   const cityById=new Map(cities.map(city=>[city.id,city]));
   $('roadStatus').textContent=roads.length?roads.map(road=>(cityById.get(road.from_city_id)?.name||'Ville')+' ↔ '+(cityById.get(road.to_city_id)?.name||'Ville')+' · '+(road.completed?'Route commerciale active':'Construction en cours')).join(' | '):'Aucune route. Construisez au moins deux villes pour ouvrir un axe commercial.';
 
