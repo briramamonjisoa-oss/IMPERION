@@ -93,4 +93,5 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 Build in small testable increments. The browser prototype is not the online game; do not describe the world as persistent or multiplayer until server authority, persistence, and synchronization are implemented and tested.
 
 - [x] Give AI countries autonomous city, port, shipyard, and warship development.
-- [ ] Add AI fleet patrol routes, threat assessment, and tactical naval responses.
+- [x] Add autonomous AI naval patrol interception against enemy warships sailing within defensive range during an active war.
+- [ ] Add strategic patrol routes, threat assessment beyond port defense, and tactical naval formations.
