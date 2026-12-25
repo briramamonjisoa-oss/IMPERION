@@ -54,3 +54,28 @@ Required attribution for adapted GLO-90 data:
 ## Current implementation status
 
 This document records the selected data sources and implementation contract only. The repository does not yet contain Copernicus elevation tiles or HydroSHEDS river data, and the live pathfinder still uses its provisional procedural terrain multiplier. No claim is made that real elevation or river barriers are active in gameplay.
+
+
+## First elevation pilot importer
+
+A first offline preprocessing tool is available at `tools/build-elevation-grid.py`.
+
+It accepts one or more adjacent Copernicus GLO-90 GeoTIFF tiles in EPSG:4326 and produces a versioned JSON grid in metres. It intentionally limits each run to a 30° x 30° area and defaults to 0.05° output spacing (roughly 5.5 km north-south), suitable for an initial strategic prototype, not tactical battlefield simulation.
+
+Install its optional Python dependencies:
+
+```bash
+python -m pip install rasterio numpy
+```
+
+After obtaining the official Copernicus GLO-90 GeoTIFF tiles covering the Alps pilot area (5°E–11°E, 43°N–48°N), place them in `data/source/copernicus-glo90/` and run:
+
+```bash
+python tools/build-elevation-grid.py --input "data/source/copernicus-glo90/*.tif" --bounds 5 43 11 48 --resolution 0.05 --output data/terrain/alps-elevation-v1.json
+```
+
+The script does not download data, commit large source rasters, alter the live pathfinder, or activate elevation costs. The resulting pilot grid must be inspected for valid coverage and no-data cells before a Node.js sampler and route-cost integration are implemented.
+
+## Hydrography refinement
+
+For strategic river barriers, prefer the HydroRIVERS vector product (major river reaches with catchment area >=10 km² or estimated average flow >=0.1 m³/s) over treating every drainage pixel as an impassable river. Its global dataset is large (about 618 MB in geodatabase form), so the production pipeline should extract only the relevant region and simplify it for the game grid. HydroSHEDS v1 has limited high-resolution coverage north of 60°N; this limitation must be accounted for in future polar-region routing.
