@@ -29,7 +29,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],worldPlayers=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],worldPlayers=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -63,7 +63,14 @@ function drawWorldMap(){
   for(const polygon of polygons)for(const ring of polygon){ring.forEach((coord,i)=>{const p=projectGeo(coord[0],coord[1]);if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y)});ctx.closePath()}
   ctx.fillStyle=code===selected?'#c79d4b':ownerByCountry.has(code)?'#8b594d':'#536b68';ctx.strokeStyle=code===selected?'#ffe09a':ownerByCountry.has(code)?'#e0a18d':'#a6b8ad';ctx.lineWidth=code===selected?2.2:ownerByCountry.has(code)?1.25:0.75;ctx.fill();ctx.stroke();
  }
- ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('CARTE POLITIQUE DU MONDE · OR : VOTRE SÉLECTION · ROUGE : PAYS OCCUPÉ',18,Math.max(34,H-22));
+ for(const place of geoPlaces){
+  const p=projectGeo(place.properties.LONGITUDE,place.properties.LATITUDE);
+  const isCapital=place.properties.ADM0CAP===1;
+  ctx.beginPath();ctx.arc(p.x,p.y,isCapital?3.5:2,0,Math.PI*2);
+  ctx.fillStyle=isCapital?'#ffe08a':'#d7e1d7';ctx.fill();
+  if(isCapital){ctx.strokeStyle='#27313a';ctx.lineWidth=1;ctx.stroke()}
+ }
+ ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('CARTE POLITIQUE · CAPITALES ET GRANDES VILLES · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
 }
 function draw(){ctx.clearRect(0,0,W,H);if(mapMode){drawWorldMap();return}let a=world(0,0),b=world(W,H);for(let y=Math.max(0,Math.floor(a.y/tile)-1);y<Math.min(rows,Math.ceil(b.y/tile)+1);y++)for(let x=Math.max(0,Math.floor(a.x/tile)-1);x<Math.min(cols,Math.ceil(b.x/tile)+1);x++)drawTile(x,y,map[y][x]);
 let v=screen(village.x,village.y),u=screen(unit.x,unit.y),s=tile*zoom;
@@ -92,7 +99,8 @@ canvas.addEventListener('wheel',e=>{e.preventDefault();let old=zoom;zoom=Math.ma
 cam.x=cols*tile/2;cam.y=rows*tile/2;
 $('worldMapToggle').addEventListener('click',()=>{mapMode=!mapMode;$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays pour le sélectionner.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
 fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON indisponible');return r.json()}).then(data=>{geoFeatures=data.features||[];draw()}).catch(()=>{$('status').textContent='Carte mondiale indisponible : vérifiez le fichier géographique.'});
-window.imperionView={setPlayers(players){worldPlayers=players||[];draw()},refresh(){updateTerritoryInfo();draw()}};
+fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
+window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},refresh(){updateTerritoryInfo();draw()}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
