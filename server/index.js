@@ -65,6 +65,16 @@ db.exec(`
     housing_capacity INTEGER NOT NULL DEFAULT 5000,
     last_tick_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS unit_groups (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
+    y REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS recruitment (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL, started_at INTEGER NOT NULL,
+    completes_at INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0
+  );
 `);
 
 const now = Date.now();
@@ -94,6 +104,13 @@ const BUILDINGS = {
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
   town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000 }
 };
+const UNITS = {
+  villager: { label: "Villageois", cost: { food: 50 }, population: 1, duration: 20 },
+  infantry: { label: "Fantassin", cost: { food: 60, gold: 15 }, population: 1, duration: 30 },
+  archer: { label: "Archer", cost: { food: 45, wood: 25, gold: 10 }, population: 1, duration: 35 },
+  cavalry: { label: "Cavalier", cost: { food: 80, gold: 35 }, population: 2, duration: 50 },
+  scout: { label: "Éclaireur", cost: { food: 35, gold: 10 }, population: 1, duration: 20 }
+};
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
 }
@@ -107,6 +124,13 @@ function advanceWorld() {
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
   db.prepare("UPDATE construction SET completed=1 WHERE completed=0 AND completes_at<=?").run(timestamp);
+  const ready=db.prepare("SELECT * FROM recruitment WHERE completed=0 AND completes_at<=?").all(timestamp);
+  for(const order of ready){
+    const group=db.prepare("SELECT id FROM unit_groups WHERE country_code=? AND unit_type=? ORDER BY created_at LIMIT 1").get(order.country_code,order.unit_type);
+    if(group) db.prepare("UPDATE unit_groups SET quantity=quantity+? WHERE id=?").run(order.quantity,group.id);
+    else db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,created_at) VALUES(?,?,?,?,?)").run(crypto.randomUUID(),order.country_code,order.unit_type,order.quantity,timestamp);
+    db.prepare("UPDATE recruitment SET completed=1 WHERE id=?").run(order.id);
+  }
   for (const player of db.prepare("SELECT country_code FROM players").all()) {
     ensureEconomy(player.country_code);
     ensurePopulation(player.country_code);
@@ -143,7 +167,9 @@ function getSnapshot() {
   const builds = db.prepare("SELECT id,country_code,building_type,started_at,completes_at,completed FROM construction ORDER BY started_at").all();
   const economies=db.prepare("SELECT * FROM country_economy ORDER BY country_code").all();
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
-  return { world, players, construction: builds, economies, populations, buildings: BUILDINGS, serverTime: Date.now() };
+  const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
+  const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
+  return { world, players, construction: builds, economies, populations, units, recruitment, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -158,6 +184,39 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
+  }
+  if (req.method === "POST" && url.pathname === "/api/recruit") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(input.playerId);
+        const spec = UNITS[input.unitType];
+        const quantity = Math.max(1, Math.min(20, Math.floor(Number(input.quantity) || 1)));
+        if (!owner || !spec) return json(res, 400, { error: "Joueur ou unité inconnue" });
+        ensureEconomy(owner.country_code); ensurePopulation(owner.country_code);
+        const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        const population = db.prepare("SELECT * FROM country_population WHERE country_code=?").get(owner.country_code);
+        if (population.population < spec.population * quantity) return json(res, 409, { error: "Population insuffisante" });
+        for (const [resource, cost] of Object.entries(spec.cost)) {
+          if (economy[resource] < cost * quantity) return json(res, 409, { error: "Ressources insuffisantes : " + resource });
+        }
+        const id=crypto.randomUUID(), startedAt=Date.now();
+        db.transaction(() => {
+          for (const [resource,cost] of Object.entries(spec.cost))
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost*quantity,owner.country_code);
+          db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(spec.population*quantity,owner.country_code);
+          db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?,?,?,?,?)")
+            .run(id,owner.country_code,input.unitType,quantity,startedAt,startedAt+spec.duration*quantity*1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run("recruitment.started",JSON.stringify({id,countryCode:owner.country_code,unitType:input.unitType,quantity}),startedAt);
+        })();
+        const snapshot=advanceWorld(); broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,recruitmentId:id,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
   }
   if (req.method === "GET" && url.pathname === "/api/countries") {
     const claimed = new Set(db.prepare("SELECT country_code FROM players").all().map(x => x.country_code));
