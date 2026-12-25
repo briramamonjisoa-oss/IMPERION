@@ -233,6 +233,11 @@ db.exec(`
 `);
 
 
+const diplomacyColumns = db.prepare("PRAGMA table_info(diplomacy)").all().map(column => column.name);
+if (!diplomacyColumns.includes("resolved_at")) {
+  db.exec("ALTER TABLE diplomacy ADD COLUMN resolved_at INTEGER");
+}
+
 const orderColumns = db.prepare("PRAGMA table_info(unit_orders)").all().map(column => column.name);
 if (!orderColumns.includes("last_update_at")) {
   db.exec("ALTER TABLE unit_orders ADD COLUMN last_update_at INTEGER NOT NULL DEFAULT 0");
@@ -856,7 +861,7 @@ function getSnapshot() {
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const battles=db.prepare("SELECT * FROM battles ORDER BY started_at DESC LIMIT 100").all();
-  const relations=db.prepare("SELECT * FROM diplomacy WHERE status='active' ORDER BY created_at DESC").all();
+  const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
