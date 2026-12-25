@@ -42,6 +42,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add initial resource economy and storage (basic rates only).
 - [x] Add persistent villager gathering orders for food, wood, and stone in controlled provinces (server-side timed production).
 - [x] Assign villager groups to active construction sites; assigned workers accelerate server-side construction progress.
+- [x] Display active construction sites and animated assigned-builder markers on the world map; add prototype controls to assign and stop builder groups.
 - [x] Add building queues, basic buildings, and unit recruitment queues.
 - [x] Add server-side unit movement orders.
 - [x] Add first-pass A* land routing against the real-world coastline mask; army movement follows stored waypoints and pays a provisional rough-terrain movement cost.
