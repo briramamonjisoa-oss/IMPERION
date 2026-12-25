@@ -284,6 +284,30 @@ function advanceAI(timestamp) {
   const brains=db.prepare("SELECT * FROM ai_countries").all();
   for(const ai of brains){
     if(timestamp-ai.last_action_at<60_000)continue;
+    const pendingTrades=db.prepare("SELECT * FROM trades WHERE to_country=? AND status='pending' ORDER BY created_at").all(ai.country_code);
+    for(const trade of pendingTrades){
+      ensureEconomy(ai.country_code,timestamp);
+      const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
+      const lowStock=stock[trade.offer_resource]<300;
+      const fairOffer=trade.offer_amount>=Math.ceil(trade.request_amount*.75);
+      const accept=stock[trade.request_resource]>=trade.request_amount&&(lowStock||fairOffer);
+      db.transaction(()=>{
+        if(accept){
+          db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+?,"+trade.request_resource+"="+trade.request_resource+"-? WHERE country_code=?")
+            .run(trade.offer_amount,trade.request_amount,ai.country_code);
+          ensureEconomy(trade.from_country,timestamp);
+          db.prepare("UPDATE country_economy SET "+trade.request_resource+"="+trade.request_resource+"+? WHERE country_code=?")
+            .run(trade.request_amount,trade.from_country);
+        }else{
+          ensureEconomy(trade.from_country,timestamp);
+          db.prepare("UPDATE country_economy SET "+trade.offer_resource+"="+trade.offer_resource+"+? WHERE country_code=?")
+            .run(trade.offer_amount,trade.from_country);
+        }
+        db.prepare("UPDATE trades SET status=?,resolved_at=? WHERE id=?").run(accept?"accepted":"rejected",timestamp,trade.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('trade.ai_resolved',?,?)")
+          .run(JSON.stringify({tradeId:trade.id,countryCode:ai.country_code,accepted:accept}),timestamp);
+      })();
+    }
     const owner=db.prepare("SELECT 1 FROM players WHERE country_code=?").get(ai.country_code);
     if(owner){db.prepare("DELETE FROM ai_countries WHERE country_code=?").run(ai.country_code);continue;}
     ensureEconomy(ai.country_code,timestamp);ensurePopulation(ai.country_code,timestamp);
