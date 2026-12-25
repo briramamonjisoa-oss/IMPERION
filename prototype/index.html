@@ -56,7 +56,9 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="sailFleet" disabled>Déplacer la flotte</button>
 <select id="attackFleet"><option value="">Votre flotte de guerre</option></select>
 <select id="enemyFleet"><option value="">Flotte ennemie</option></select>
-<button id="navalAttack" disabled>Engager bataille navale</button>
+<button id="navalAttack" disabled>Engager bataille navale au port</button>
+<select id="interceptFleet"><option value="">Flotte ennemie en mer</option></select>
+<button id="interceptButton" disabled>Intercepter en pleine mer</button>
 <div class="statusline" id="navalStatus">Les flottes attendent leurs ordres.</div>
 </div>
 <div class="online"><h2>ARMÉE ET RECRUTEMENT</h2>
@@ -76,7 +78,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[];
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[];
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -113,6 +115,7 @@ function drawWorldMap(){
  }
  // Internal administrative boundaries: provinces/states from Natural Earth 1:50m.
  for(const province of provinceFeatures){const p=province.properties;if(p.iso_a2!==selected&&selected)continue;const g=province.geometry;if(!g)continue;const control=worldTerritories.find(t=>t.territory_id===p.adm1_code);const conquered=control&&control.owner_country!==p.iso_a2;const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];ctx.beginPath();for(const poly of polys)for(const ring of poly){ring.forEach((coord,i)=>{const q=projectGeo(coord[0],coord[1]);if(i===0)ctx.moveTo(q.x,q.y);else ctx.lineTo(q.x,q.y)});ctx.closePath()}if(conquered){ctx.fillStyle='#a45f70';ctx.globalAlpha=.72;ctx.fill();ctx.globalAlpha=1}ctx.strokeStyle=conquered?'#ffd0d8':p.iso_a2===selected?'#fff0c8':'#8fa19b';ctx.lineWidth=conquered?1.5:p.iso_a2===selected?1.3:0.45;ctx.stroke()}
+ for(const fleet of worldFleetPositions){if(!fleet.inTransit||!Number.isFinite(fleet.lon)||!Number.isFinite(fleet.lat))continue;const q=projectGeo(fleet.lon,fleet.lat);ctx.save();ctx.translate(q.x,q.y);ctx.fillStyle=fleet.countryCode===($('countrySelect')?.value||'')?'#8fe0ff':'#ff9b83';ctx.strokeStyle='#10212a';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(7,7);ctx.lineTo(-7,7);ctx.closePath();ctx.fill();ctx.stroke();ctx.font='10px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff';ctx.fillText('⚓ '+fleet.quantity,9,3);ctx.restore()}
  for(const node of resourceNodes){const p=projectGeo(node.lon,node.lat);ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fillStyle='#f0c45b';ctx.fill();ctx.strokeStyle='#342817';ctx.lineWidth=1;ctx.stroke()}
  for(const place of geoPlaces){
   const p=projectGeo(place.properties.LONGITUDE,place.properties.LATITUDE);
@@ -177,6 +180,7 @@ resize();requestAnimationFrame(loop);
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
+  worldFleetPositions=snapshot.fleetPositions||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
@@ -269,6 +273,12 @@ resize();requestAnimationFrame(loop);
   enemyFleet.innerHTML='<option value="">Flotte ennemie</option>'+enemyFleets.map(f=>'<option value="'+f.id+'">'+f.country_code+' · '+f.quantity+' navire(s)</option>').join('');
   if(enemyFleets.some(f=>f.id===oldEnemy))enemyFleet.value=oldEnemy;
   $('navalAttack').disabled=!me||!attackFleet.value||!enemyFleet.value;
+  const movingEnemyIds=new Set((snapshot.navalOrders||[]).map(o=>o.fleet_id));
+  const interceptTargets=enemyFleets.filter(f=>movingEnemyIds.has(f.id));
+  const interceptFleet=$('interceptFleet'),oldIntercept=interceptFleet.value;
+  interceptFleet.innerHTML='<option value="">Flotte ennemie en mer</option>'+interceptTargets.map(f=>'<option value="'+f.id+'">'+f.country_code+' · '+f.quantity+' navire(s) en mer</option>').join('');
+  if(interceptTargets.some(f=>f.id===oldIntercept))interceptFleet.value=oldIntercept;
+  $('interceptButton').disabled=!me||!attackFleet.value||!interceptFleet.value;
   const activeNaval=(snapshot.navalBattles||[]).filter(b=>b.status==='active'&&(b.attacker_country===selectedCountry||b.defender_country===selectedCountry));
   const sailing=(snapshot.navalOrders||[]).filter(o=>o.country_code===selectedCountry);
   const pirateEncounters=(snapshot.seaEncounters||[]).filter(e=>e.status==='active'&&(snapshot.shipments||[]).some(sh=>sh.id===e.shipment_id&&sh.from_country===selectedCountry));
@@ -320,8 +330,9 @@ resize();requestAnimationFrame(loop);
  });
  $('fleetCity').addEventListener('change',()=>{$('buildFleet').disabled=!selectedCountry||!$('fleetCity').value});
  const refreshNavalActions=()=>{$('sailFleet').disabled=!selectedCountry||!$('moveFleet').value||!$('fleetDestination').value;$('navalAttack').disabled=!selectedCountry||!$('attackFleet').value||!$('enemyFleet').value};
- ['moveFleet','fleetDestination','attackFleet','enemyFleet'].forEach(id=>$(id).addEventListener('change',refreshNavalActions));
+ ['moveFleet','fleetDestination','attackFleet','enemyFleet','interceptFleet'].forEach(id=>$(id).addEventListener('change',refreshNavalActions));
  $('sailFleet').addEventListener('click',async()=>{try{const result=await api('/api/naval/move',{method:'POST',body:JSON.stringify({playerId,fleetId:$('moveFleet').value,targetCityId:$('fleetDestination').value})});renderWorld(result.snapshot);status('Flotte en route vers le port choisi.')}catch(e){status(e.message)}});
+ $('interceptButton').addEventListener('click',async()=>{try{const result=await api('/api/naval/intercept',{method:'POST',body:JSON.stringify({playerId,attackerFleetId:$('attackFleet').value,defenderFleetId:$('interceptFleet').value})});renderWorld(result.snapshot);status('Interception en pleine mer ! La bataille est engagée.')}catch(e){status(e.message)}});
  $('navalAttack').addEventListener('click',async()=>{try{const result=await api('/api/naval/attack',{method:'POST',body:JSON.stringify({playerId,attackerFleetId:$('attackFleet').value,defenderFleetId:$('enemyFleet').value})});renderWorld(result.snapshot);status('Bataille navale engagée. Les rounds sont résolus par le serveur.')}catch(e){status(e.message)}});
  ['seaFrom','seaTo','seaAmount','seaEscort'].forEach(id=>$(id).addEventListener('change',refreshShipButton));
  $('dispatchShip').addEventListener('click',async()=>{
