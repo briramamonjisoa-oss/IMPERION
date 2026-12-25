@@ -3,7 +3,6 @@
 Persistent online play is a core requirement, not a late optional multiplayer feature. Build the authoritative online foundation before expanding into large amounts of content.
 
 
-- [x] Patrouilles navales coordonnées : les flottes de guerre IA stationnées dans un même port partent ensemble vers la même destination, avec un événement de formation et un trajet synchronisé.
 ## Phase 0 — Confirmed vision
 - [x] Create the private GitHub repository.
 - [x] Establish 2D strategy with dimensional terrain relief.
@@ -37,6 +36,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Validate all important player actions on the server.
 
 ## Phase 3 — First complete gameplay loop
+- [x] Include port coordinates as the first and last waypoint in sea routes so fleet markers travel from and to the port instead of jumping between port and ocean-grid nodes.
 - [x] Add country and province control records (prototype scope; full ownership rules remain).
 - [x] Add initial resource economy and storage (basic rates only).
 - [ ] Implement worker orders, gathering, and terrain-aware construction.
@@ -99,4 +99,4 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add autonomous AI warship patrol routes between operational ports in their own territory.
 - [x] Add automatic assignment of an available warship from the departure port to protect a merchant shipment.
 - [x] Score enemy warship presence near friendly ports and prioritize threatened ports for AI patrol routing.
-- [ ] Add tactical naval formations and coordinated multi-fleet defense.
+- [x] Add coordinated AI naval patrol formations from the same port (shared target and synchronized departure).
