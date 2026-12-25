@@ -48,3 +48,17 @@ test("missing elevation coverage falls back to provisional terrain cost",()=>{
   assert.equal(router.elevationEnabled,true);
   assert.ok(Math.abs(router.routeCost(route)-routeCost(route))<1e-8);
 });
+
+const {createApproximatePassSampler}=require("../server/approximate-passes");
+
+test("approximate mountain pass corridor reduces rough-terrain surcharge",()=>{
+  const passes=createApproximatePassSampler();
+  const router=createLandRouter([landFeature],{passSampler:passes});
+  const ordinary=router.segmentFactor({x:0,y:0},{x:1,y:0});
+  const pass=router.segmentFactor({x:6.9,y:45.2},{x:7.0,y:45.2});
+  assert.equal(router.passApproximationEnabled,true);
+  assert.ok(pass>=1);
+  assert.equal(passes.approximate,true);
+  assert.ok(passes.costFactor({x:6.9,y:45.2},{x:7.0,y:45.2})<1);
+  assert.equal(passes.costFactor({x:30,y:0},{x:31,y:0}),1);
+});
