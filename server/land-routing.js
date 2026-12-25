@@ -116,7 +116,7 @@ function positionAtCost(route,cost){
   let remaining=Math.max(0,cost);
   for(let i=1;i<route.length;i++){
     const a=route[i-1],b=route[i],dx=((b.x-a.x+540)%360)-180;
-    const d=distance(a,b),mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    const d=distance(a,b),mid=midpoint(a,b);
     const segmentCost=d*terrainFactor(mid);
     if(remaining<=segmentCost||i===route.length-1){
       const t=segmentCost?Math.min(1,remaining/segmentCost):1;
