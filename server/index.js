@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Database = require("better-sqlite3");
 const { WebSocketServer, WebSocket } = require("ws");
-const { createLandRouter, routeCost, positionAtCost } = require("./land-routing");
+const { createLandRouter } = require("./land-routing");
+const { createElevationSampler } = require("./elevation-grid");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -293,7 +294,18 @@ const provinces = provinceGeo.features.map(feature => ({
 })).filter(province => province.id && province.countryCode && province.countryCode !== "-99");
 const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
 const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
-const landRouter = createLandRouter(geography.features);
+let elevationSampler = null;
+const elevationGridPath = process.env.IMPERION_ELEVATION_GRID;
+if (elevationGridPath) {
+  try {
+    const gridPath = path.isAbsolute(elevationGridPath) ? elevationGridPath : path.join(ROOT, elevationGridPath);
+    elevationSampler = createElevationSampler(JSON.parse(fs.readFileSync(gridPath, "utf8")));
+    console.log(`Loaded IMPERION elevation grid: ${gridPath}`);
+  } catch (error) {
+    console.error(`Could not load IMPERION_ELEVATION_GRID; using provisional terrain costs: ${error.message}`);
+  }
+}
+const landRouter = createLandRouter(geography.features, { elevationSampler });
 const countries = geography.features
   .map(feature => ({
     code: feature.properties["ISO3166-1-Alpha-2"],
@@ -1027,13 +1039,13 @@ function advanceWorld() {
       order.path_progress=0;
     }
     if(route.length>1){
-      const total=routeCost(route),nextProgress=(Number(order.path_progress)||0)+travel;
+      const total=landRouter.routeCost(route),nextProgress=(Number(order.path_progress)||0)+travel;
       if(nextProgress>=total){
         db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(order.target_x,order.target_y,group.id);
         db.prepare("UPDATE unit_orders SET status='arrived',last_update_at=?,path_progress=? WHERE id=?").run(timestamp,total,order.id);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run("unit.arrived",JSON.stringify({groupId:group.id,countryCode:group.country_code,x:order.target_x,y:order.target_y}),timestamp);
       }else if(travel>0){
-        const position=positionAtCost(route,nextProgress);
+        const position=landRouter.positionAtCost(route,nextProgress);
         db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(position.x,position.y,group.id);
         db.prepare("UPDATE unit_orders SET last_update_at=?,path_progress=? WHERE id=?").run(timestamp,nextProgress,order.id);
       }
