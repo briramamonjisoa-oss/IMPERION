@@ -458,6 +458,26 @@ function advanceWorld() {
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
+  const aiWarships=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0").all();
+  const sailingEnemies=db.prepare("SELECT f.* FROM naval_fleets f JOIN naval_orders o ON o.fleet_id=f.id AND o.status='sailing' WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0").all();
+  for(const patrol of aiWarships){
+    if(db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(patrol.id))continue;
+    const patrolPosition=fleetPosition(patrol,timestamp);if(!patrolPosition)continue;
+    for(const enemy of sailingEnemies){
+      if(enemy.country_code===patrol.country_code)continue;
+      const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(patrol.country_code,enemy.country_code,enemy.country_code,patrol.country_code);
+      if(relation?.relation!=="war")continue;
+      if(db.prepare("SELECT 1 FROM naval_battles WHERE status='active' AND ((attacker_fleet_id=? AND defender_fleet_id=?) OR (attacker_fleet_id=? AND defender_fleet_id=?))").get(patrol.id,enemy.id,enemy.id,patrol.id))continue;
+      const enemyPosition=fleetPosition(enemy,timestamp);if(!enemyPosition)continue;
+      const distance=Math.hypot((patrolPosition.lon-enemyPosition.lon)*Math.cos((patrolPosition.lat+enemyPosition.lat)*Math.PI/360),patrolPosition.lat-enemyPosition.lat);
+      if(distance>3)continue;
+      const battleId=crypto.randomUUID();
+      db.prepare("UPDATE naval_orders SET status='intercepted' WHERE fleet_id=? AND status='sailing'").run(enemy.id);
+      db.prepare("INSERT INTO naval_battles(id,attacker_fleet_id,defender_fleet_id,attacker_country,defender_country,started_at) VALUES(?,?,?,?,?,?)").run(battleId,patrol.id,enemy.id,patrol.country_code,enemy.country_code,timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_interception',?,?)").run(JSON.stringify({battleId,aiCountry:patrol.country_code,enemyCountry:enemy.country_code,aiFleetId:patrol.id,enemyFleetId:enemy.id}),timestamp);
+      break;
+    }
+  }
   const dueFleetOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' AND arrives_at<=?").all(timestamp);
   for(const order of dueFleetOrders){
     const target=db.prepare("SELECT id,country_code FROM cities WHERE id=?").get(order.target_city_id);
