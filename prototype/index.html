@@ -92,6 +92,7 @@ canvas.addEventListener('wheel',e=>{e.preventDefault();let old=zoom;zoom=Math.ma
 cam.x=cols*tile/2;cam.y=rows*tile/2;
 $('worldMapToggle').addEventListener('click',()=>{mapMode=!mapMode;$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays pour le sélectionner.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
 fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON indisponible');return r.json()}).then(data=>{geoFeatures=data.features||[];draw()}).catch(()=>{$('status').textContent='Carte mondiale indisponible : vérifiez le fichier géographique.'});
+window.imperionView={setPlayers(players){worldPlayers=players||[];draw()},refresh(){updateTerritoryInfo();draw()}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
@@ -107,13 +108,13 @@ resize();requestAnimationFrame(loop);
  function updateTerritoryInfo(){
   const code=$('countrySelect').value;
   const option=[...$('countrySelect').options].find(o=>o.value===code);
-  const owner=worldPlayers.find(p=>p.country_code===code);
+  const owner=(window.imperionViewPlayers||[]).find(p=>p.country_code===code);
   $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · Code '+code;
  }
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
-  worldPlayers=snapshot.players||[];updateTerritoryInfo();draw();
+  window.imperionView.setPlayers(snapshot.players||[]);updateTerritoryInfo();draw();
   const me=snapshot.players.find(p=>p.player_id===playerId);
   if(me){selectedCountry=me.country_code;$('countrySelect').value=me.country_code;$('countrySelect').disabled=true;$('claimCountry').disabled=true;$('myCountry').textContent='Pays contrôlé : '+me.country_code;$('buildFarm').disabled=false}
   else{$('myCountry').textContent='Aucun pays attribué.';$('buildFarm').disabled=true}
