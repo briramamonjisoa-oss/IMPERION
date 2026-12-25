@@ -156,3 +156,6 @@ Build in small testable increments. The browser prototype is not the online game
 
 
 - [x] Connect the abstract urban battle inset to actual territory buildings: the server snapshot exposes buildings from the active battle territory during city entry, including owner, type, level, and durability. The tactical inset marks those existing structures and shows remaining durability or ruin state; this is a schematic overlay and does not invent independent city buildings or claim a real street layout. Destruction remains driven by the existing siege/building durability simulation.
+
+
+- [x] Add authenticated urban building interaction: select a structure in the tactical inset to inspect its owner, type, level, and durability; an engaged friendly group can issue an attack against an enemy building (server applies unit-type-scaled durability damage) or register a defend order for a friendly building. Orders are validated against the active battle, city-entry phase, player's country, engaged group, and battle territory. The current defend action is recorded as an order/event; defensive combat bonuses are a later balancing step.
