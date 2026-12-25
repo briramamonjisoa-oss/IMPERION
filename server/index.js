@@ -1767,7 +1767,7 @@ const server = http.createServer((req, res) => {
         const timestamp=Date.now();
         db.prepare("INSERT INTO battle_urban_building_orders(battle_id,building_id,group_id,country_code,action,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(battle_id,building_id,group_id) DO UPDATE SET action=excluded.action,updated_at=excluded.updated_at").run(battle.id,building.id,group.id,owner.country_code,action,timestamp);
         if(action==="attack"&&building.durability>0){
-          const damage=Math.min(building.durability,Math.max(1,Math.floor(group.quantity*({infantry:1.2,archer:.45,cavalry:.7,siege:3,scout:.25,villager:.1}[group.unit_type]||.5)));
+          const damage=Math.min(building.durability,Math.max(1,Math.floor(group.quantity*(({infantry:1.2,archer:.45,cavalry:.7,siege:3,scout:.25,villager:.1}[group.unit_type])||.5))));
           db.prepare("UPDATE buildings SET durability=MAX(0,durability-?) WHERE id=?").run(damage,building.id);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_building_damaged',?,?)").run(JSON.stringify({battleId:battle.id,buildingId:building.id,buildingType:building.building_type,groupId:group.id,countryCode:owner.country_code,damage,durability:Math.max(0,building.durability-damage),destroyed:building.durability-damage<=0}),timestamp);
         }else{
