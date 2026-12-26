@@ -552,6 +552,11 @@ db.exec(`
     deputy_name TEXT NOT NULL, seat_number INTEGER NOT NULL, elected_at INTEGER NOT NULL,
     UNIQUE(country_code,seat_number)
   );
+  CREATE TABLE IF NOT EXISTS government_ministries (
+    country_code TEXT NOT NULL, ministry_key TEXT NOT NULL, ministry_name TEXT NOT NULL,
+    minister_name TEXT, deputy_id TEXT, appointed_at INTEGER,
+    PRIMARY KEY(country_code,ministry_key), UNIQUE(country_code,deputy_id)
+  );
 
 `);
 
@@ -1475,6 +1480,17 @@ function advanceWorld() {
             .run(crypto.randomUUID(),election.country_code,allocation.party_id,allocation.candidate_name+" · député n°"+(seat+1),seatNumber++,timestamp);
         }
       }
+      const ministryCatalog=[
+        ["interior","Intérieur"],["defense","Défense"],["foreign_affairs","Affaires étrangères"],
+        ["finance","Finances"],["justice","Justice"],["education","Éducation"],
+        ["health","Santé"],["agriculture","Agriculture"],["infrastructure","Infrastructures"],
+        ["environment","Environnement"],["economy","Économie"],["culture","Culture"]
+      ];
+      db.prepare("DELETE FROM government_ministries WHERE country_code=?").run(election.country_code);
+      for(const [ministryKey,ministryName] of ministryCatalog){
+        db.prepare("INSERT INTO government_ministries(country_code,ministry_key,ministry_name) VALUES(?,?,?)")
+          .run(election.country_code,ministryKey,ministryName);
+      }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.parliament_formed',?,?)")
         .run(JSON.stringify({countryCode:election.country_code,electionId:election.id,seats:100,parties:allocations.map(item=>({partyId:item.party_id,seats:item.seats}))}),timestamp);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.national_election',?,?)")
@@ -2369,6 +2385,7 @@ function getSnapshot() {
   const nationalParliaments=db.prepare("SELECT * FROM national_parliaments ORDER BY country_code").all();
   const parliamentSeats=db.prepare("SELECT ps.*,p.name AS party_name FROM parliament_seats ps JOIN political_parties p ON p.id=ps.party_id ORDER BY ps.country_code,ps.seats DESC").all();
   const parliamentDeputies=db.prepare("SELECT * FROM parliament_deputies ORDER BY country_code,seat_number").all();
+  const governmentMinistries=db.prepare("SELECT * FROM government_ministries ORDER BY country_code,ministry_name").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2384,7 +2401,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, governmentMinistries, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3754,6 +3771,31 @@ const server = http.createServer((req, res) => {
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/government/minister") {
+    let body=""; req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour nommer un ministre."});
+      const ministryKey=String(input.ministryKey||"");
+      const deputyId=String(input.deputyId||"");
+      const ministry=db.prepare("SELECT * FROM government_ministries WHERE country_code=? AND ministry_key=?").get(owner.country_code,ministryKey);
+      if(!ministry)return json(res,404,{error:"Ministère introuvable. Une élection nationale doit d’abord avoir eu lieu."});
+      const deputy=db.prepare("SELECT * FROM parliament_deputies WHERE id=? AND country_code=?").get(deputyId,owner.country_code);
+      if(!deputy)return json(res,400,{error:"Le ministre doit être choisi parmi les députés de votre Parlement."});
+      if(!db.prepare("SELECT 1 FROM national_governments WHERE country_code=?").get(owner.country_code))return json(res,409,{error:"Aucun gouvernement élu ne peut nommer de ministres."});
+      const already=db.prepare("SELECT ministry_name FROM government_ministries WHERE country_code=? AND deputy_id=? AND ministry_key<>?").get(owner.country_code,deputyId,ministryKey);
+      if(already)return json(res,409,{error:"Ce député dirige déjà le ministère : "+already.ministry_name+"."});
+      db.prepare("UPDATE government_ministries SET deputy_id=NULL,minister_name=NULL,appointed_at=NULL WHERE country_code=? AND ministry_key=?").run(owner.country_code,ministryKey);
+      db.prepare("UPDATE government_ministries SET deputy_id=?,minister_name=?,appointed_at=? WHERE country_code=? AND ministry_key=?")
+        .run(deputy.id,deputy.deputy_name,Date.now(),owner.country_code,ministryKey);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('government.minister_appointed',?,?)")
+        .run(JSON.stringify({countryCode:owner.country_code,ministryKey,ministryName:ministry.ministry_name,ministerName:deputy.deputy_name,deputyId:deputy.id}),Date.now());
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+      return json(res,200,{ok:true,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}});
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/politics/party") {
