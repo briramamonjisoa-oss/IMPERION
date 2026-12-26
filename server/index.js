@@ -1294,11 +1294,16 @@ function advanceWorld() {
       const remainingFighters=resistanceForce.fighters-fighterLoss;
       const remainingGarrison=garrison-garrisonLoss;
       db.transaction(()=>{
-        if(remainingGarrison>0){
-          db.prepare("UPDATE garrisons SET quantity=? WHERE territory_id=? AND owner_country=? AND unit_type=(SELECT unit_type FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY quantity DESC LIMIT 1)")
-            .run(remainingGarrison,occupation.territory_id,occupation.occupying_country,occupation.territory_id,occupation.occupying_country);
-        }else{
-          db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(occupation.territory_id,occupation.occupying_country);
+        let lossesToApply=garrisonLoss;
+        const garrisonRows=db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY quantity DESC")
+          .all(occupation.territory_id,occupation.occupying_country);
+        for(const row of garrisonRows){
+          if(lossesToApply<=0)break;
+          const loss=Math.min(row.quantity,lossesToApply);
+          const remaining=row.quantity-loss;
+          if(remaining>0)db.prepare("UPDATE garrisons SET quantity=? WHERE id=?").run(remaining,row.id);
+          else db.prepare("DELETE FROM garrisons WHERE id=?").run(row.id);
+          lossesToApply-=loss;
         }
         db.prepare("UPDATE resistance_forces SET fighters=?,morale=MAX(0,MIN(100,morale+?)),last_battle_at=?,updated_at=? WHERE territory_id=?")
           .run(remainingFighters,remainingGarrison===0?8:-Math.max(1,fighterLoss),timestamp,timestamp,occupation.territory_id);
@@ -1316,7 +1321,7 @@ function advanceWorld() {
         .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country,fighters:resistanceForce.fighters}),timestamp);
       stability=Math.min(stability,15);
     }
-    if(garrison===0&&stability<=20&&revoltMatures&&resistanceStrength>=50&&resistanceForce?.fighters>0){
+    if(currentGarrison===0&&stability<=20&&revoltMatures&&resistanceStrength>=50&&resistanceForce?.fighters>0){
       db.prepare("UPDATE territory_control SET owner_country=? WHERE territory_id=? AND owner_country=?")
         .run(occupation.former_owner,occupation.territory_id,occupation.occupying_country);
       db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-10) WHERE territory_id=?")
