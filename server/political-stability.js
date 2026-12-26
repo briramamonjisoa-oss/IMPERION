@@ -28,4 +28,15 @@ function resolveCivilWarFront(governmentStrength, rebelStrength) {
   return { governmentLosses: losses(government, 0.03), rebelLosses: losses(rebels, 0.03), controller: null, status: "contested" };
 }
 
-module.exports = { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront };
+function assessPeaceOffer(treatyType,reparationsAmount,recipientResource,proposerStrength,recipientStrength) {
+  const amount=Number(reparationsAmount);
+  const resource=Number(recipientResource);
+  const proposer=Math.max(0,Number(proposerStrength)||0);
+  const recipient=Math.max(0,Number(recipientStrength)||0);
+  if(!["armistice","capitulation"].includes(treatyType)||!Number.isFinite(amount)||!Number.isFinite(resource)||amount<0||resource<0)return false;
+  const affordable=amount===0||(resource>=amount&&amount<=Math.max(25,Math.floor(resource*0.1)));
+  if(treatyType==="armistice")return affordable;
+  return affordable&&proposer>recipient*1.25;
+}
+
+module.exports = { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront, assessPeaceOffer };
