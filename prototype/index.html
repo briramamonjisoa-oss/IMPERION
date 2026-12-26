@@ -553,7 +553,7 @@ fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
 fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();window.imperionView?.refresh()}).catch(()=>{});
 fetch('/data/strategic-resources.json').then(r=>r.json()).then(data=>{resourceNodes=data.resources||[];draw()}).catch(()=>{});
-window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},setTerritories(territories){worldTerritories=territories||[];draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
+window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},setTerritories(territories){worldTerritories=territories||[];draw()},getTerritoryName(id){const feature=provinceFeatures.find(p=>p.properties?.adm1_code===id);return feature?.properties?.name_fr||feature?.properties?.name||id},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
@@ -617,6 +617,7 @@ resize();requestAnimationFrame(loop);
  });
  let selectedCountry=null;
  function status(s){$('networkStatus').textContent=s}
+ function provinceLabel(id){return String(window.imperionView?.getTerritoryName(id)||id).replace(/[&<>\"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[char]))}
  function updateTerritoryInfo(){
   const code=$('countrySelect').value;
   const option=[...$('countrySelect').options].find(o=>o.value===code);
@@ -726,7 +727,7 @@ resize();requestAnimationFrame(loop);
   const ai=snapshot.aiPlayers||[];
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
-  fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+t.territory_id+'</option>').join('');
+  fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===oldFortTerritory))fortSelect.value=oldFortTerritory;
   const fortificationTypes=['palisade','stone_wall','watchtower','fortress','town_center','port','shipyard'];
   const selectedBuild=$('buildingSelect').value;
@@ -739,11 +740,11 @@ resize();requestAnimationFrame(loop);
   if(army.some(g=>g.id===previousGroup&&g.quantity>0))groupSelect.value=previousGroup;
   $('garrisonDeploy').disabled=!me||!territorySelect.value||!groupSelect.value;
   const guards=(snapshot.garrisons||[]).filter(g=>g.owner_country===selectedCountry);
-  $('garrisonStatus').textContent=guards.length?guards.map(g=>g.territory_id+': '+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)).join(' · '):'Aucune garnison déployée.';
+  $('garrisonStatus').textContent=guards.length?guards.map(g=>provinceLabel(g.territory_id)+': '+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)).join(' · '):'Aucune garnison déployée.';
   const activeBattles=(snapshot.battles||[]).filter(b=>b.status==='active'&&(b.attacker_country===selectedCountry||b.defender_country===selectedCountry));
-  if(activeBattles.length)$('garrisonStatus').textContent+=' · Assauts en cours : '+activeBattles.map(b=>b.territory_id||'frontière inconnue').join(', ');
+  if(activeBattles.length)$('garrisonStatus').textContent+=' · Assauts en cours : '+activeBattles.map(b=>b.territory_id?provinceLabel(b.territory_id):'frontière inconnue').join(', ');
   const recentCaptures=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry);
-  if(recentCaptures.length)$('garrisonStatus').textContent+=' · Provinces reprises : '+recentCaptures.slice(-4).map(t=>t.territory_id).join(', ');
+  if(recentCaptures.length)$('garrisonStatus').textContent+=' · Provinces reprises : '+recentCaptures.slice(-4).map(t=>provinceLabel(t.territory_id)).join(', ');
   if(ai.some(country=>country.country_code===selectedCountry))$('myCountry').textContent='Pays contrôlé par l’intelligence artificielle.';
   const conquered=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry).length;
   if(selectedCountry)$('myCountry').textContent+=' · Provinces conquises : '+conquered;
