@@ -4606,7 +4606,7 @@ const server = http.createServer((req, res) => {
       try{
         const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const mission=db.prepare("SELECT p.* FROM peacekeeping_missions p JOIN organization_members m ON m.organization_id=p.organization_id WHERE p.id=? AND m.country_code=?").get(input.missionId,owner?.country_code||"");
-        if(!owner||!mission||mission.status!=="authorized")return json(res,403,{error:"Seule une mission autorisée par vote peut être déployée."});
+        if(!owner||!mission||!["authorized","deployed"].includes(mission.status))return json(res,403,{error:"Seule une mission autorisée par vote peut être déployée."});
         const now=Date.now(),gold=Number(input.goldContribution||0);
         if(!Number.isInteger(gold)||gold<0||gold>100000)return json(res,400,{error:"Contribution financière invalide."});
         if(gold>0){
@@ -4625,7 +4625,9 @@ const server = http.createServer((req, res) => {
   if(req.method==="GET"&&url.pathname==="/api/diplomacy/peacekeeping"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
-    const missions=db.prepare("SELECT p.*,o.name AS organization_name,COUNT(DISTINCT v.country_code) AS votes,COALESCE(SUM(DISTINCT c.gold_contributed),0) AS contributed_gold FROM peacekeeping_missions p JOIN organization_members m ON m.organization_id=p.organization_id AND m.country_code=? JOIN international_organizations o ON o.id=p.organization_id LEFT JOIN peacekeeping_mission_votes v ON v.mission_id=p.id LEFT JOIN peacekeeping_contributions c ON c.mission_id=p.id GROUP BY p.id ORDER BY p.created_at DESC LIMIT 100").all(owner.country_code);
+    const now=Date.now();
+    db.prepare("UPDATE peacekeeping_missions SET status='completed' WHERE status='deployed' AND created_at+duration_days*86400000<=?").run(now);
+    const missions=db.prepare("SELECT p.*,o.name AS organization_name,(SELECT COUNT(*) FROM peacekeeping_mission_votes v WHERE v.mission_id=p.id) AS votes,(SELECT COALESCE(SUM(c.gold_contributed),0) FROM peacekeeping_contributions c WHERE c.mission_id=p.id) AS contributed_gold FROM peacekeeping_missions p JOIN organization_members m ON m.organization_id=p.organization_id AND m.country_code=? JOIN international_organizations o ON o.id=p.organization_id ORDER BY p.created_at DESC LIMIT 100").all(owner.country_code);
     const vetoes=db.prepare("SELECT organization_id,country_code,granted_at FROM organization_veto_rights WHERE country_code=?").all(owner.country_code);
     return json(res,200,{ok:true,missions,vetoes});
   }
