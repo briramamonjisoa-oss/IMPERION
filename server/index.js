@@ -473,6 +473,15 @@ db.exec(`
     administration_level INTEGER NOT NULL DEFAULT 1 CHECK(administration_level BETWEEN 1 AND 5),
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS resistance_movements (
+    territory_id TEXT PRIMARY KEY,
+    former_owner TEXT NOT NULL,
+    occupying_country TEXT NOT NULL,
+    strength INTEGER NOT NULL DEFAULT 0 CHECK(strength BETWEEN 0 AND 100),
+    supporters INTEGER NOT NULL DEFAULT 0 CHECK(supporters >= 0),
+    last_supported_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
 `);
 
 
@@ -1246,7 +1255,9 @@ function advanceWorld() {
         const roll=(seed*31+hourSlot*17)%100;
         const policyRisk={autonomy:0.65,integration:0.85,military:1.15}[governance.policy]||1;
         const administrationRisk=Math.max(0.5,1-(governance.administration_level-1)*0.1);
-        const revoltChance=Math.max(1,Math.round((garrison>=5?5:garrison>0?15:35)*policyRisk*administrationRisk));
+        const resistance=db.prepare("SELECT strength FROM resistance_movements WHERE territory_id=? AND former_owner=?").get(occupation.territory_id,occupation.former_owner);
+        const resistanceBonus=Math.min(25,Math.floor((resistance?.strength||0)/4));
+        const revoltChance=Math.max(1,Math.round((garrison>=5?5:garrison>0?15:35)*policyRisk*administrationRisk)+resistanceBonus);
         if(roll<revoltChance){
           const loss= Math.min(stability,8+(roll%13));
           stability=Math.max(0,stability-loss);
@@ -1263,7 +1274,8 @@ function advanceWorld() {
       .get(occupation.territory_id);
     const revoltMatures=latestUnresolvedRevolt&&timestamp-latestUnresolvedRevolt.started_at>=6*3_600_000;
     // A revolt can restore the former owner only after six hours without an occupying garrison.
-    if(garrison===0&&stability<=5&&revoltMatures){
+    const resistanceStrength=db.prepare("SELECT strength FROM resistance_movements WHERE territory_id=? AND former_owner=?").get(occupation.territory_id,occupation.former_owner)?.strength||0;
+    if(garrison===0&&stability<=20&&revoltMatures&&resistanceStrength>=50){
       db.prepare("UPDATE territory_control SET owner_country=? WHERE territory_id=? AND owner_country=?")
         .run(occupation.former_owner,occupation.territory_id,occupation.occupying_country);
       db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-10) WHERE territory_id=?")
@@ -1275,6 +1287,7 @@ function advanceWorld() {
       db.prepare("UPDATE territory_revolts SET resolved_at=? WHERE territory_id=? AND resolved_at IS NULL")
         .run(timestamp,occupation.territory_id);
       db.prepare("DELETE FROM territory_governance WHERE territory_id=?").run(occupation.territory_id);
+      db.prepare("DELETE FROM resistance_movements WHERE territory_id=?").run(occupation.territory_id);
       db.prepare("DELETE FROM territory_occupations WHERE territory_id=?").run(occupation.territory_id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.liberated',?,?)")
         .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country,revoltId:latestUnresolvedRevolt.id}),timestamp);
@@ -1705,6 +1718,8 @@ function advanceWorld() {
             const abandoned=db.prepare("SELECT id,unit_type,quantity FROM garrisons WHERE territory_id=? AND owner_country=?").all(battle.territory_id,battle.defender_country);
             db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(battle.territory_id,battle.defender_country);
             db.prepare("INSERT INTO territory_occupations(territory_id,former_owner,occupying_country,stability,started_at,last_tick_at,integrated_at) VALUES(?,?,?,20,?,?,NULL) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,stability=20,started_at=excluded.started_at,last_tick_at=excluded.last_tick_at,integrated_at=NULL")
+              .run(battle.territory_id,battle.defender_country,battle.attacker_country,timestamp,timestamp);
+            db.prepare("INSERT INTO resistance_movements(territory_id,former_owner,occupying_country,strength,supporters,last_supported_at,updated_at) VALUES(?,?,?,0,0,?,?) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,strength=0,supporters=0,last_supported_at=excluded.last_supported_at,updated_at=excluded.updated_at")
               .run(battle.territory_id,battle.defender_country,battle.attacker_country,timestamp,timestamp);
             db.prepare("INSERT INTO territory_governance(territory_id,country_code,policy,administration_level,updated_at) VALUES(?,?,'autonomy',1,?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,policy='autonomy',administration_level=1,updated_at=excluded.updated_at")
               .run(battle.territory_id,battle.attacker_country,timestamp);
@@ -2160,6 +2175,7 @@ function getSnapshot() {
   const territoryOccupations=db.prepare("SELECT * FROM territory_occupations ORDER BY started_at DESC").all();
   const territoryRevolts=db.prepare("SELECT * FROM territory_revolts ORDER BY started_at DESC LIMIT 100").all();
   const territoryGovernance=db.prepare("SELECT * FROM territory_governance ORDER BY territory_id").all();
+  const resistanceMovements=db.prepare("SELECT * FROM resistance_movements ORDER BY updated_at DESC").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2175,7 +2191,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3543,6 +3559,38 @@ const server = http.createServer((req, res) => {
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/resistance/support") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,403,{error:"Connectez-vous pour soutenir un mouvement de libération."});
+        const movement=db.prepare("SELECT * FROM resistance_movements WHERE territory_id=? AND former_owner=?").get(input.territoryId,owner.country_code);
+        const occupation=db.prepare("SELECT * FROM territory_occupations WHERE territory_id=? AND former_owner=?").get(input.territoryId,owner.country_code);
+        if(!movement||!occupation)return json(res,403,{error:"Ce territoire n'est pas occupé par un autre pays ou ne relève pas de votre ancien territoire."});
+        const support=Math.max(1,Math.min(3,Number(input.support)||1));
+        if(!Number.isInteger(support))return json(res,400,{error:"Niveau de soutien invalide."});
+        const costs={gold: support*100,wood:support*50};
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,cost] of Object.entries(costs))if(economy[resource]<cost)return json(res,409,{error:"Ressources insuffisantes : "+resource,required:costs});
+        const now=Date.now();
+        const strength=Math.min(100,movement.strength+support*10);
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET gold=gold-?,wood=wood-? WHERE country_code=?").run(costs.gold,costs.wood,owner.country_code);
+          db.prepare("UPDATE resistance_movements SET strength=?,supporters=supporters+?,last_supported_at=?,updated_at=? WHERE territory_id=? AND former_owner=?")
+            .run(strength,support,now,now,input.territoryId,owner.country_code);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('resistance.supported',?,?)")
+            .run(JSON.stringify({territoryId:input.territoryId,formerOwner:owner.country_code,strength,support,costs}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,strength,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
