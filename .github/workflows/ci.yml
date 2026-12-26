@@ -2,9 +2,11 @@ name: IMPERION checks
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feature/**"
+      - "fix/**"
   pull_request:
-    branches: [main]
 
 jobs:
   test:
@@ -20,5 +22,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Verify protected geographic and gameplay data
         run: npm run check:data
+      - name: Check server JavaScript syntax
+        run: node --check server/index.js
+      - name: Check protected-data verifier syntax
+        run: node --check tools/check-protected-data.js
       - name: Run automated tests
         run: npm test
