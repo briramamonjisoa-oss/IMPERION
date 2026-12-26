@@ -32,6 +32,9 @@ namespace Imperion.Client
         private readonly List<GameObject> mapObjects = new List<GameObject>();
         private readonly List<GameObject> markers = new List<GameObject>();
         private readonly List<Material> countryMaterials = new List<Material>();
+        private readonly Dictionary<GameObject, UnitGroupInfo> armyMarkers = new Dictionary<GameObject, UnitGroupInfo>();
+        private readonly List<Material> markerMaterials = new List<Material>();
+        private UnitGroupInfo selectedArmy;
         private Material lineMaterial;
         private Material fillMaterial;
         private GameObject reliefObject;
@@ -351,6 +354,7 @@ namespace Imperion.Client
             if (snapshot == null) return;
             foreach (var marker in markers) if (marker != null) Destroy(marker);
             markers.Clear();
+            armyMarkers.Clear();
 
             if (snapshot.cities != null)
                 foreach (var city in snapshot.cities)
@@ -362,7 +366,10 @@ namespace Imperion.Client
 
             if (snapshot.units != null)
                 foreach (var unit in snapshot.units)
-                    CreateMarker("Army_" + unit.id, new Vector2(unit.x, unit.y), new Color(0.96f, 0.96f, 0.96f), markerScale);
+                    var ownCountry = GetPlayerCountryCode();
+                    var armyColor = unit.country_code == ownCountry ? new Color(0.18f, 0.88f, 0.95f) : new Color(0.82f, 0.34f, 0.32f);
+                    var armyMarker = CreateMarker("Army_" + unit.id, new Vector2(unit.x, unit.y), armyColor, markerScale);
+                    armyMarkers[armyMarker] = unit;
         }
 
         private MapPoint FindProvinceCenter(string territoryId)
@@ -374,7 +381,7 @@ namespace Imperion.Client
 
         private readonly Dictionary<string, MapPoint> provinceCenters = new Dictionary<string, MapPoint>();
 
-        private void CreateMarker(string label, Vector2 position, Color color, float size)
+        private GameObject CreateMarker(string label, Vector2 position, Color color, float size)
         {
             var marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             marker.name = label;
@@ -382,11 +389,37 @@ namespace Imperion.Client
             marker.transform.localPosition = new Vector3(position.x * mapScale, position.y * mapScale, -0.25f);
             marker.transform.localScale = Vector3.one * size;
             var renderer = marker.GetComponent<Renderer>();
-            renderer.sharedMaterial = new Material(Shader.Find("Sprites/Default"));
-            renderer.sharedMaterial.color = color;
+            var markerMaterial = new Material(Shader.Find("Sprites/Default"));
+            markerMaterial.color = color;
+            renderer.sharedMaterial = markerMaterial;
+            markerMaterials.Add(markerMaterial);
             var collider = marker.GetComponent<Collider>();
             if (collider != null) Destroy(collider);
             markers.Add(marker);
+            return marker;
+        }
+
+        private string GetPlayerCountryCode()
+        {
+            var playerId = PlayerPrefs.GetString("imperion.session.player_id", "");
+            if (session == null || session.CurrentWorld == null || session.CurrentWorld.players == null) return null;
+            foreach (var player in session.CurrentWorld.players)
+                if (player.player_id == playerId) return player.country_code;
+            return null;
+        }
+
+        private bool TryGetMapPoint(Vector3 screenPosition, out Vector2 mapPoint)
+        {
+            var ray = mapCamera.ScreenPointToRay(screenPosition);
+            var plane = new Plane(Vector3.forward, Vector3.zero);
+            if (plane.Raycast(ray, out float distance))
+            {
+                var point = ray.GetPoint(distance);
+                mapPoint = new Vector2(point.x / mapScale, point.y / mapScale);
+                return true;
+            }
+            mapPoint = Vector2.zero;
+            return false;
         }
 
         private void Update()
@@ -396,9 +429,11 @@ namespace Imperion.Client
             if (Mathf.Abs(scroll) > 0.01f)
                 mapCamera.orthographicSize = Mathf.Clamp(mapCamera.orthographicSize - scroll * 0.8f, 2.2f, 22f);
 
-            if (Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2))
+            if (Input.GetMouseButtonDown(2))
             { panning = true; lastPanPosition = Input.mousePosition; }
-            if (Input.GetMouseButtonUp(1) || Input.GetMouseButtonUp(2)) panning = false;
+            if (Input.GetMouseButtonUp(2)) panning = false;
+            if (Input.GetMouseButtonDown(1) && selectedArmy != null && TryGetMapPoint(Input.mousePosition, out var destination))
+                _ = IssueMoveOrderAsync(selectedArmy.id, destination.x, destination.y);
             if (panning)
             {
                 var current = Input.mousePosition;
@@ -411,12 +446,32 @@ namespace Imperion.Client
             if (Input.GetMouseButtonDown(0) && !panning)
             {
                 var screen = Input.mousePosition;
-                var world = mapCamera.ScreenToWorldPoint(new Vector3(screen.x, screen.y, -mapCamera.transform.position.z));
-                var lon = world.x / mapScale;
-                var lat = world.y / mapScale;
-                selectedFeature = FindCountryAt(lon, lat);
-                SelectedCountryCode = selectedFeature != null ? selectedFeature.code : null;
-                if (selectedFeature != null) CountrySelected?.Invoke(selectedFeature.code, selectedFeature.name);
+                GameObject nearestMarker = null;
+                float nearestDistance = 26f;
+                foreach (var pair in armyMarkers)
+                {
+                    if (pair.Key == null) continue;
+                    var markerScreen = mapCamera.WorldToScreenPoint(pair.Key.transform.position);
+                    float distance = Vector2.Distance(new Vector2(screen.x, screen.y), new Vector2(markerScreen.x, markerScreen.y));
+                    if (distance < nearestDistance) { nearestDistance = distance; nearestMarker = pair.Key; }
+                }
+                if (nearestMarker != null)
+                {
+                    var candidate = armyMarkers[nearestMarker];
+                    if (candidate.country_code == GetPlayerCountryCode())
+                    {
+                        selectedArmy = candidate;
+                        status = "Armée sélectionnée : " + candidate.unit_type + " — " + candidate.quantity + " unités.";
+                    }
+                    else status = "Cette armée appartient à un autre pays.";
+                }
+                else if (TryGetMapPoint(screen, out var mapPoint))
+                {
+                    selectedArmy = null;
+                    selectedFeature = FindCountryAt(mapPoint.x, mapPoint.y);
+                    SelectedCountryCode = selectedFeature != null ? selectedFeature.code : null;
+                    if (selectedFeature != null) CountrySelected?.Invoke(selectedFeature.code, selectedFeature.name);
+                }
             }
         }
 
@@ -472,8 +527,25 @@ namespace Imperion.Client
                 else if (alreadyOwned) GUILayout.Label("Vous dirigez déjà ce pays.");
                 else GUILayout.Label("Ce pays n'est pas disponible.");
             }
-            GUILayout.Label("Molette : zoom  |  Clic droit / milieu : déplacer");
+            if (selectedArmy != null)
+            {
+                GUILayout.Space(8);
+                GUILayout.Label("Armée : " + selectedArmy.unit_type + " (" + selectedArmy.quantity + ")");
+                GUILayout.Label("Clic droit : donner un ordre de déplacement dans vos provinces.");
+            }
+            GUILayout.Label("Molette : zoom  |  Bouton milieu : déplacer la carte");
             GUILayout.EndArea();
+        }
+
+        private async Task IssueMoveOrderAsync(string groupId, float x, float y)
+        {
+            try
+            {
+                status = "Calcul de l'itinéraire de l'armée…";
+                await session.MoveUnitAsync(groupId, x, y);
+                status = "Ordre envoyé. L'armée se déplace vers la destination.";
+            }
+            catch (Exception exception) { status = exception.Message; }
         }
 
         private async Task ClaimSelectedCountryAsync(string code)
@@ -497,6 +569,7 @@ namespace Imperion.Client
             if (reliefObject != null) Destroy(reliefObject);
             if (reliefMaterial != null) Destroy(reliefMaterial);
             foreach (var material in countryMaterials) if (material != null) Destroy(material);
+            foreach (var material in markerMaterials) if (material != null) Destroy(material);
         }
     }
 }
