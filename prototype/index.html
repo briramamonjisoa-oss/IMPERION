@@ -105,6 +105,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="nationalCandidateSelect"><option value="">Choisir un candidat</option></select>
 <button type="button" id="voteNationalCandidate" disabled>Voter pour ce candidat</button>
 <div id="politicsStatus" class="statusline" aria-live="polite">Les élections nationales durent 7 jours de jeu et reviennent tous les 90 jours.</div>
+<div class="statusline"><b>Assemblée nationale</b><div id="parliamentInfo">Le Parlement est constitué après chaque élection nationale.</div><div id="parliamentSeatsInfo"></div></div>
 </div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
@@ -1185,6 +1186,11 @@ resize();requestAnimationFrame(loop);
   $('voteNationalCandidate').disabled=!activeNationalElection||!candidateSelect.value;
   $('startNationalElection').disabled=!selectedCountry||!politicalParties.length||!!activeNationalElection;
   $('createPoliticalParty').disabled=!selectedCountry||!!ownParty;
+  const parliament=(snapshot.nationalParliaments||[]).find(p=>p.country_code===selectedCountry);
+  const seatRows=(snapshot.parliamentSeats||[]).filter(row=>row.country_code===selectedCountry);
+  const deputies=(snapshot.parliamentDeputies||[]).filter(row=>row.country_code===selectedCountry);
+  $('parliamentInfo').textContent=parliament?'100 sièges · Président de l’Assemblée : '+parliament.speaker_name+' · '+deputies.length+' députés élus':'Aucun Parlement constitué : il sera créé à la clôture de la première élection.';
+  $('parliamentSeatsInfo').textContent=seatRows.length?seatRows.map(row=>row.party_name+' : '+row.seats+' sièges').join(' · '):'Répartition des sièges indisponible.';
 
   const liberated=(snapshot.liberatedGovernments||[]).filter(item=>item.country_code===selectedCountry);
   const liberatedSelect=$('liberatedTerritory'),oldLiberated=liberatedSelect.value;
