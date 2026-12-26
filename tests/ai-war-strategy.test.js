@@ -4,7 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   calculateTerritoryDefenseScore,
-  scoreAIAttackTarget
+  scoreAIAttackTarget,
+  shouldCommitToEnemy
 } = require("../server/ai-war-strategy");
 
 test("territory defense score includes all fortification types", () => {
@@ -33,4 +34,12 @@ test("AI target scoring favors capitals but avoids heavily defended provinces", 
   const defended = scoreAIAttackTarget({ distance: 10, defenseScore: 80, isCapital: false });
   assert.equal(capital, 8.4);
   assert.equal(defended, 19.6);
+});
+
+test("AI coordinates enough groups against a stronger enemy without excessive overcommitment", () => {
+  assert.equal(shouldCommitToEnemy(0, 100), true);
+  assert.equal(shouldCommitToEnemy(100, 100), true);
+  assert.equal(shouldCommitToEnemy(124, 100), true);
+  assert.equal(shouldCommitToEnemy(125, 100), false);
+  assert.equal(shouldCommitToEnemy(0, 0), false);
 });
