@@ -69,6 +69,12 @@ namespace Imperion.Client
             StatusChanged?.Invoke("Pays sélectionné : " + result.country.name + " (" + result.country.code + ").");
         }
 
+        public async Task<MapFeatureCollection> GetMapLayerAsync(string layer)
+        {
+            if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
+            return await api.GetMapGeographyAsync(layer);
+        }
+
         public async Task RefreshWorldAsync()
         {
             if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
