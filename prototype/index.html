@@ -60,6 +60,19 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button type="button" data-province-upgrade="development">Développer province</button>
 </div>
 <div id="provinceUpgradeStatus" class="statusline" aria-live="polite">Sélectionnez une province pour lancer une amélioration.</div>
+<div id="occupationGovernanceControls" style="display:none;margin-top:10px">
+ <b>ADMINISTRATION DE LA PROVINCE OCCUPÉE</b>
+ <select id="occupationPolicy" aria-label="Politique de gouvernance">
+  <option value="autonomy">Autonomie locale</option>
+  <option value="integration">Intégration administrative</option>
+  <option value="military">Administration militaire</option>
+ </select>
+ <select id="occupationAdministrationLevel" aria-label="Niveau administratif">
+  <option value="1">Administration niveau 1</option><option value="2">Administration niveau 2</option><option value="3">Administration niveau 3</option><option value="4">Administration niveau 4</option><option value="5">Administration niveau 5</option>
+ </select>
+ <button type="button" id="saveOccupationGovernance">Appliquer la gouvernance</button>
+ <div id="occupationGovernanceStatus" class="statusline" aria-live="polite">Choisissez une politique et un niveau administratif.</div>
+</div>
 </div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
@@ -1071,6 +1084,12 @@ resize();requestAnimationFrame(loop);
    ?'<br>Dernier soulèvement : '+new Date(lastRevolt.started_at).toLocaleDateString('fr-FR')+' · Intensité '+lastRevolt.severity+'/5'
    :'';
   const governance=(snapshot.territoryGovernance||[]).find(item=>item.territory_id===province.territory_id);
+  const governanceControls=$('occupationGovernanceControls');
+  governanceControls.style.display=occupation?'block':'none';
+  if(occupation){
+   $('occupationPolicy').value=governance?.policy||'autonomy';
+   $('occupationAdministrationLevel').value=String(governance?.administration_level||1);
+  }
   const policyNames={autonomy:'Autonomie locale',integration:'Intégration administrative',military:'Administration militaire'};
   const occupationInfo=occupation
    ?'<hr><b>Occupation militaire</b><br>'+ (occupation.integrated_at?'Province intégrée':'Stabilité : '+occupation.stability+' / 100')+
@@ -1451,6 +1470,27 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
   finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
  }));
+ $('saveOccupationGovernance').addEventListener('click',async()=>{
+  const territoryId=$('provinceEconomySelect').value;
+  if(!territoryId){$('occupationGovernanceStatus').textContent='Choisissez une province.';return;}
+  const button=$('saveOccupationGovernance');button.disabled=true;
+  $('occupationGovernanceStatus').textContent='Mise à jour de la gouvernance…';
+  try{
+   const result=await api('/api/occupation/governance',{method:'POST',body:JSON.stringify({
+    territoryId,policy:$('occupationPolicy').value,administrationLevel:Number($('occupationAdministrationLevel').value)
+   })});
+   renderWorld(result.snapshot);
+   $('provinceEconomySelect').value=territoryId;
+   renderProvinceEconomy(result.snapshot,(result.snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry));
+   const costs=result.costs||{};
+   $('occupationGovernanceStatus').textContent='Gouvernance appliquée. Coût : '+Object.entries(costs).filter(([,v])=>v>0).map(([k,v])=>v+' '+k).join(', ');
+  }catch(error){$('occupationGovernanceStatus').textContent=error.message;}
+  finally{button.disabled=false;}
+ });
+ $('provinceEconomySelect').addEventListener('change',()=>{
+  const snapshot=window.lastImperionSnapshot;
+  if(snapshot)renderProvinceEconomy(snapshot,(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry));
+ });
  $('disasterRepairBuilding').addEventListener('change',()=>{$('repairDisasterBuilding').disabled=!$('disasterRepairBuilding').value});
  $('repairDisasterBuilding').addEventListener('click',async()=>{
   const buildingId=$('disasterRepairBuilding').value;
