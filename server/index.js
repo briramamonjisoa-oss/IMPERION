@@ -494,6 +494,18 @@ const BUILDINGS = {
   port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
   shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
 };
+function urbanBuildingGarrisonProfile(type){
+  const profiles={
+    watchtower:{capacity:12,allowed:["archer"],powerMultiplier:1.35,archerDamage:3},
+    palisade:{capacity:12,allowed:["infantry"],powerMultiplier:1.1,archerDamage:0},
+    stone_wall:{capacity:20,allowed:["infantry"],powerMultiplier:1.2,archerDamage:0},
+    curtain_wall:{capacity:24,allowed:["infantry"],powerMultiplier:1.25,archerDamage:0},
+    gatehouse:{capacity:16,allowed:["infantry"],powerMultiplier:1.3,archerDamage:0},
+    fortress:{capacity:50,allowed:["infantry","archer","cavalry","scout"],powerMultiplier:1.25,archerDamage:2},
+    bastion:{capacity:24,allowed:["infantry","archer"],powerMultiplier:1.3,archerDamage:4}
+  };
+  return profiles[type]||{capacity:0,allowed:[],powerMultiplier:1,archerDamage:0};
+}
 const UNITS = {
   villager: { label: "Villageois", cost: { food: 50 }, population: 1, duration: 20 },
   infantry: { label: "Fantassin", cost: { food: 60, gold: 15 }, population: 1, duration: 30 },
@@ -1137,7 +1149,17 @@ function advanceWorld() {
     const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
     const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
     const buildingGarrisons=db.prepare("SELECT * FROM battle_urban_building_garrisons WHERE battle_id=? AND country_code=?").all(battle.id,battle.defender_country);
-    const buildingGarrisonPower=buildingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
+    const buildingGarrisonPower=buildingGarrisons.reduce((total,garrison)=>{
+      const building=db.prepare("SELECT building_type FROM buildings WHERE id=? AND durability>0").get(garrison.building_id);
+      if(!building)return total;
+      const profile=urbanBuildingGarrisonProfile(building.building_type);
+      return total+(power[garrison.unit_type]||1)*garrison.quantity*profile.powerMultiplier;
+    },0);
+    const urbanGarrisonTowerDamage=buildingGarrisons.reduce((total,garrison)=>{
+      if(garrison.unit_type!=="archer")return total;
+      const building=db.prepare("SELECT building_type,durability FROM buildings WHERE id=? AND durability>0").get(garrison.building_id);
+      return building?total+urbanBuildingGarrisonProfile(building.building_type).archerDamage*(building.durability/100):total;
+    },0);
     const totalDefendPower=defendPower*urbanBuildingDefenseBonus+garrisonPower+buildingGarrisonPower+fortificationDefense;
     const urbanPositions=cityEntry?.status==="inside_city"
       ?db.prepare("SELECT group_id,country_code,current_node FROM battle_urban_positions WHERE battle_id=?").all(battle.id):[];
@@ -1149,7 +1171,7 @@ function advanceWorld() {
       ?(attacker.unit_type==="archer"?.55:.15):1;
     const urbanDefendFactor=cityEntry?.status==="inside_city"&&!urbanContact
       ?(defender?.unit_type==="archer"?.55:.15):1;
-    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2*urbanDefendFactor)+Math.floor(towerDamage)));
+    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2*urbanDefendFactor)+Math.floor(towerDamage+urbanGarrisonTowerDamage)));
     const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2*urbanAttackFactor))):0;
     const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
     const defenderMoraleAfter=defender?Math.max(0,defenderMorale-Math.ceil(defenderLoss/Math.max(1,defender.quantity)*65)-(attackPower>totalDefendPower?4:1)):0;
@@ -1815,6 +1837,12 @@ const server = http.createServer((req, res) => {
           return json(res,403,{error:"Garnison urbaine non autorisée ou bâtiment indisponible"});
         if(!Number.isInteger(quantity)||quantity<1||quantity>garrison.quantity)
           return json(res,400,{error:"Effectif de garnison invalide"});
+        const profile=urbanBuildingGarrisonProfile(building.building_type);
+        if(!profile.allowed.includes(garrison.unit_type))
+          return json(res,400,{error:"Cette structure n'accepte pas ce type d'unité"});
+        const stationed=db.prepare("SELECT COALESCE(SUM(quantity),0) AS total FROM battle_urban_building_garrisons WHERE battle_id=? AND building_id=?").get(battle.id,building.id).total;
+        if(stationed+quantity>profile.capacity)
+          return json(res,409,{error:"Capacité dépassée : "+profile.capacity+" soldats maximum dans cette structure"});
         const timestamp=Date.now();
         db.transaction(()=>{
           db.prepare("UPDATE garrisons SET quantity=quantity-? WHERE id=?").run(quantity,garrison.id);
