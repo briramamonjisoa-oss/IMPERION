@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome } = require("./battle-tactics");
+const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1088,7 +1088,7 @@ function advanceWorld() {
   for(const battle of activeBattles){
     const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.attacker_group_id);
     const defender=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(battle.defender_group_id);
-    const survivingGarrisonCount=battle.territory_id?db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id,battle.defender_country).n:0;
+    const survivingGarrisonCount=battle.territory_id?db.prepare("SELECT (SELECT COALESCE(SUM(quantity),0) FROM garrisons WHERE territory_id=? AND owner_country=?)+(SELECT COALESCE(SUM(quantity),0) FROM battle_urban_building_garrisons WHERE battle_id=? AND country_code=?) AS n").get(battle.territory_id,battle.defender_country,battle.id,battle.defender_country).n:0;
     if(!attacker||attacker.quantity<=0||(!defender&&survivingGarrisonCount<=0)){
       db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
       continue;
@@ -1176,7 +1176,7 @@ function advanceWorld() {
     });
     const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
     const defenderMoraleAfter=defender?Math.max(0,defenderMorale-Math.ceil(defenderLoss/Math.max(1,defender.quantity)*65)-(attackPower>totalDefendPower?4:1)):0;
-    let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
+    let garrisonCasualties=calculateGarrisonCasualties({fieldGarrisonCount:defendingGarrisons.reduce((n,g)=>n+g.quantity,0),buildingGarrisonCount:buildingGarrisons.reduce((n,g)=>n+g.quantity,0),attackPower,defendPower:totalDefendPower});
     db.transaction(()=>{
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(attackerLoss,attackerMoraleAfter,attacker.id);
       if(defender)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(defenderLoss,defenderMoraleAfter,defender.id);
@@ -1251,7 +1251,7 @@ function advanceWorld() {
             .run(JSON.stringify({battleId:battle.id,districtId,countryCode:presentCountry}),timestamp);
         }
       }
-      const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
+      const garrisonRemaining=db.prepare("SELECT (SELECT COALESCE(SUM(quantity),0) FROM garrisons WHERE territory_id=? AND owner_country=?)+(SELECT COALESCE(SUM(quantity),0) FROM battle_urban_building_garrisons WHERE battle_id=? AND country_code=?) AS n").get(battle.territory_id||"",battle.defender_country,battle.id,battle.defender_country).n;
       const defenderRemaining=(defender?.quantity||0)-defenderLoss;
       const outcome=evaluateBattleOutcome({
         attackerRemaining:attacker.quantity-attackerLoss,
