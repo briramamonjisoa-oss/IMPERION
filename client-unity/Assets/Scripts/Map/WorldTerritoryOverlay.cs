@@ -34,11 +34,13 @@ namespace Imperion.Client
             public Garrison[] garrisons;
             public Structure[] structures;
             public Battle[] battles;
+            public Construction[] construction;
         }
-        [Serializable] private sealed class City { public string territory_id; public string name; public int population; public int level; }
+        [Serializable] private sealed class City { public string territory_id; public string name; public int population; public int level; public int prosperity; public string era; }
         [Serializable] private sealed class Garrison { public string territory_id; public string owner_country; public string unit_type; public int quantity; }
         [Serializable] private sealed class Structure { public string territory_id; public string country_code; public string building_type; public int level; public int durability; }
         [Serializable] private sealed class Battle { public string territory_id; public string attacker_country; public string defender_country; public string status; }
+        [Serializable] private sealed class Construction { public string id; public string country_code; public string building_type; public string territory_id; public bool completed; public float progress; }
 
         [Header("Data")]
         [SerializeField] private string endpoint = "http://127.0.0.1:8787/api/map/territories";
@@ -256,13 +258,27 @@ namespace Imperion.Client
 
                 selectedGarrisons.Clear();
                 List<string> lines = new List<string>();
-                int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0;
+                int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0, defenseScore = 0, towerDamage = 0;
                 if (snapshot.cities != null) foreach (City city in snapshot.cities)
-                    if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add("Ville : " + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level); }
+                    if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add("Ville : " + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level + " · prospérité " + city.prosperity + "% · " + city.era); }
                 if (snapshot.garrisons != null) foreach (Garrison garrison in snapshot.garrisons)
                     if (garrison != null && garrison.territory_id == feature.id) { garrisonCount++; troopCount += garrison.quantity; selectedGarrisons.Add(garrison); lines.Add("Garnison " + garrison.owner_country + " : " + garrison.unit_type + " ×" + garrison.quantity); }
                 if (snapshot.structures != null) foreach (Structure building in snapshot.structures)
-                    if (building != null && building.territory_id == feature.id) { buildingCount++; lines.Add("Bâtiment : " + building.building_type + " · niv. " + building.level + " · intégrité " + building.durability + "%"); }
+                    if (building != null && building.territory_id == feature.id) {
+                        buildingCount++;
+                        int baseDefense = building.building_type == "fortress" ? 80 : building.building_type == "stone_wall" ? 35 :
+                            building.building_type == "curtain_wall" ? 55 : building.building_type == "gatehouse" ? 45 :
+                            building.building_type == "watchtower" ? 20 : building.building_type == "palisade" ? 15 :
+                            building.building_type == "bastion" ? 65 : 0;
+                        int towerPower = building.building_type == "fortress" ? 5 : building.building_type == "bastion" ? 4 :
+                            (building.building_type == "watchtower" || building.building_type == "gatehouse") ? 2 : 0;
+                        defenseScore += Mathf.RoundToInt(baseDefense * building.durability / 100f);
+                        towerDamage += Mathf.RoundToInt(towerPower * building.durability / 100f);
+                        lines.Add("Bâtiment : " + building.building_type + " · niv. " + building.level + " · intégrité " + building.durability + "%");
+                    }
+                if (snapshot.construction != null) foreach (Construction project in snapshot.construction)
+                    if (project != null && project.territory_id == feature.id && !project.completed)
+                        lines.Add("CHANTIER : " + project.building_type + " · " + Mathf.RoundToInt(Mathf.Clamp01(project.progress) * 100f) + "%");
                 if (snapshot.battles != null) foreach (Battle battle in snapshot.battles)
                     if (battle != null && battle.territory_id == feature.id && battle.status == "active") { activeBattles++; lines.Add("COMBAT : " + battle.attacker_country + " contre " + battle.defender_country); }
 
@@ -270,7 +286,8 @@ namespace Imperion.Client
                 lines.Insert(1, "Villes : " + cityCount + " · population : " + population.ToString("N0"));
                 lines.Insert(2, "Garnisons : " + garrisonCount + " · soldats : " + troopCount);
                 lines.Insert(3, "Bâtiments : " + buildingCount + " · combats actifs : " + activeBattles);
-                if (lines.Count == 4) lines.Add("Aucune unité en garnison ni combat actif recensé.");
+                lines.Insert(4, "Défense fortifiée : " + defenseScore + " · dégâts des tours : " + towerDamage + "/round");
+                if (lines.Count == 5) lines.Add("Aucune unité en garnison ni combat actif recensé.");
                 selectionDetails = string.Join("\n", lines);
             }
             loadingDetails = false;
