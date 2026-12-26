@@ -26,3 +26,15 @@ test("hold stance is more defensive than an unmodified attack stance",()=>{
   const attack=calculateTacticFactors({defenderTactic:"attack"}).defenderFactor;
   assert.ok(hold>attack);
 });
+
+test("defend and hold stances reduce casualties suffered by the selected side",()=>{
+  const attack=calculateTacticFactors({attackerTactic:"attack",defenderTactic:"attack"});
+  const defend=calculateTacticFactors({attackerTactic:"defend",defenderTactic:"defend"});
+  const hold=calculateTacticFactors({attackerTactic:"hold",defenderTactic:"hold"});
+  assert.equal(defend.attackerCasualtyFactor,0.8);
+  assert.equal(defend.defenderCasualtyFactor,0.8);
+  assert.equal(hold.attackerCasualtyFactor,0.9);
+  assert.equal(hold.defenderCasualtyFactor,0.9);
+  assert.equal(attack.attackerCasualtyFactor,1);
+  assert.equal(attack.defenderCasualtyFactor,1);
+});
