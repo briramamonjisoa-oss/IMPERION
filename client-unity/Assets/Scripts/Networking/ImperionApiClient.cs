@@ -121,6 +121,21 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> SendNavalBattleCommandAsync(string battleId, string fleetId, string stance)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/naval/battle-command",
+                JsonUtility.ToJson(new NavalBattleCommandRequest
+                {
+                    battleId = battleId,
+                    fleetId = fleetId,
+                    stance = stance
+                }),
+                true);
+        }
+
         public Task<string> SendUnitOrderAsync(string groupId, float x, float y)
         {
             EnsureSession();
@@ -301,5 +316,6 @@ namespace Imperion.Client
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
         [Serializable] private sealed class BattleReinforceRequest { public string battleId; public string groupId; }
         [Serializable] private sealed class NavalInterceptRequest { public string attackerFleetId; public string defenderFleetId; }
+        [Serializable] private sealed class NavalBattleCommandRequest { public string battleId; public string fleetId; public string stance; }
     }
 }
