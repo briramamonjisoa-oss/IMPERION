@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildCountryMap } = require("../server/world-map");
+const { buildCountryMap, buildCityMap } = require("../server/world-map");
 
 test("country map serializer keeps real names, ISO codes and polygon points", () => {
   const result = buildCountryMap({
@@ -45,5 +45,26 @@ test("country map serializer skips invalid geometries and non-finite coordinates
     ]
   });
 
+  assert.deepEqual(result.features, []);
+});
+
+test("city map serializer preserves real city names, country codes and capitals", () => {
+  const result = buildCityMap({ features: [
+    { properties: { NAME: "Paris", NAME_FR: "Paris", ISO_A2: "FR", ADM0NAME: "France", ADM0CAP: 1, POP_MAX: 11000000 }, geometry: { type: "Point", coordinates: [2.35, 48.86] } },
+    { properties: { NAME: "Lyon", NAME_FR: "Lyon", ISO_A2: "FR", ADM0NAME: "France", ADM0CAP: 0, POP_MAX: 500000 }, geometry: { type: "Point", coordinates: [4.83, 45.76] } }
+  ]});
+
+  assert.equal(result.features.length, 2);
+  assert.equal(result.features[0].name, "Paris");
+  assert.equal(result.features[0].isCapital, true);
+  assert.equal(result.features[1].isCapital, false);
+  assert.equal(result.features[1].countryCode, "FR");
+});
+
+test("city map serializer skips invalid or unassigned locations", () => {
+  const result = buildCityMap({ features: [
+    { properties: { NAME: "Unknown", ISO_A2: "-99" }, geometry: { type: "Point", coordinates: [1, 2] } },
+    { properties: { NAME: "Bad", ISO_A2: "FR" }, geometry: { type: "Point", coordinates: ["x", 2] } }
+  ]});
   assert.deepEqual(result.features, []);
 });
