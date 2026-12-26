@@ -3109,6 +3109,14 @@ const server = http.createServer((req, res) => {
     });return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/security/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const service=db.prepare("SELECT * FROM national_security_services WHERE country_code=?").get(owner.country_code)||{country_code:owner.country_code,level:0,alert_level:0};
+    const incidents=db.prepare("SELECT id,source_country,incident_type,status,created_at,resolved_at FROM security_incidents WHERE country_code=? ORDER BY created_at DESC LIMIT 100").all(owner.country_code);
+    const investigations=db.prepare("SELECT id,incident_id,action,outcome,gold_cost,created_at FROM security_investigations WHERE country_code=? ORDER BY created_at DESC LIMIT 100").all(owner.country_code);
+    return json(res,200,{ok:true,service,incidents,investigations});
+  }
   if(req.method==="POST"&&url.pathname==="/api/security/service"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
