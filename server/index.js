@@ -1112,7 +1112,7 @@ function advanceWorld() {
     const tacticFactors={attack:1.12,defend:.9,hold:.96};
     const specialAttackFactors={charge:1.5,volley:1.4,bombard:1.65};
     const attackerTacticFactor=(tacticFactors[attackerTactic]||1)*(specialAttackFactors[attackerSpecial]||1);
-    const defenderTacticFactor=(defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1)*(defenderSpecial==="brace"?.88:1);
+    const defenderTacticFactor=(defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1)*(defenderSpecial==="brace"?1.25:1);
     const cityEntry=db.prepare("SELECT * FROM battle_city_entries WHERE battle_id=?").get(battle.id);
     if(cityEntry?.status==="crossing"){
       const progress=Math.min(100,Number(cityEntry.progress||0)+20);
