@@ -12,7 +12,7 @@ const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
-const { calculateTerritoryDefenseScore, scoreAIAttackTarget } = require("./ai-war-strategy");
+const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy } = require("./ai-war-strategy");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -666,6 +666,7 @@ function advanceAI(timestamp) {
         .filter(enemy=>!db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(enemy.id,enemy.id)):[];
       const aiGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0").all(ai.country_code);
       const assignedEnemyGroups=new Set();
+      const committedEnemyStrength=new Map();
       for(const group of aiGroups){
         if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))continue;
         const capitalProvince=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(ai.country_code);
@@ -733,7 +734,10 @@ function advanceAI(timestamp) {
         if(!enemyGroups.length)continue;
         const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
         const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
-        const target=enemyGroups.filter(enemy=>!assignedEnemyGroups.has(enemy.id)).map(enemy=>{
+        const target=enemyGroups.filter(enemy=>{
+          const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
+          return shouldCommitToEnemy(committedEnemyStrength.get(enemy.id)||0,enemyStrength);
+        }).map(enemy=>{
           const distance=Math.hypot(group.x-enemy.x,group.y-enemy.y);
           const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
           const strengthPenalty=Math.max(0,enemyStrength-ownStrength)*0.08;
@@ -741,6 +745,7 @@ function advanceAI(timestamp) {
         }).sort((a,b)=>a.score-b.score)[0];
         if(!target)continue;
         assignedEnemyGroups.add(target.enemy.id);
+        committedEnemyStrength.set(target.enemy.id,(committedEnemyStrength.get(target.enemy.id)||0)+ownStrength);
         const enemyStrength=target.enemyStrength;
         const previousRetreat=db.prepare("SELECT * FROM unit_orders WHERE group_id=? AND order_type='retreat' ORDER BY issued_at DESC LIMIT 1").get(group.id);
         const regrouping=previousRetreat&&previousRetreat.status==='arrived'&&target.distance<=10&&ownStrength<enemyStrength*0.8;
