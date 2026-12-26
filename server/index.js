@@ -553,6 +553,12 @@ const BUILDINGS = {
   gatehouse: { label: "Porte fortifiée", cost: { wood: 100, stone: 180, gold: 35 }, duration: 210, production: {}, defense: 45, towerDamage: 2, requiresTerritory: true },
   curtain_wall: { label: "Rempart de ville", cost: { wood: 90, stone: 220, gold: 25 }, duration: 240, production: {}, defense: 55, requiresTerritory: true },
   bastion: { label: "Bastion", cost: { wood: 120, stone: 240, gold: 55, iron: 25 }, duration: 300, production: {}, defense: 65, towerDamage: 4, requiresTerritory: true },
+  fire_station: { label: "Caserne de pompiers", cost: { wood: 90, stone: 65, gold: 25 }, duration: 180, production: {}, requiresTerritory: true },
+  ambulance_depot: { label: "Centre médical et ambulances", cost: { wood: 100, stone: 85, gold: 40 }, duration: 210, production: {}, requiresTerritory: true },
+  flood_pump: { label: "Station de pompage anti-inondation", cost: { wood: 75, stone: 110, gold: 30 }, duration: 190, production: {}, requiresTerritory: true },
+  emergency_barracks: { label: "Caserne de protection civile", cost: { wood: 110, stone: 90, gold: 45 }, duration: 240, production: {}, requiresTerritory: true },
+  evacuation_center: { label: "Centre d'évacuation", cost: { wood: 85, stone: 75, gold: 30 }, duration: 180, production: {}, requiresTerritory: true },
+  command_center: { label: "Centre de commandement des secours", cost: { wood: 140, stone: 130, gold: 70 }, duration: 300, production: {}, requiresTerritory: true },
   port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
   shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
 };
@@ -944,12 +950,23 @@ function applyNaturalDisasters(timestamp){
   if(!targets.length)return;
   const pick=Math.abs(Math.sin(slot*11.71)*100000)%targets.length;
   const target=targets[Math.floor(pick)];
-  const damage=planned.severity*9;
+  const protection=db.prepare("SELECT building_type FROM buildings WHERE territory_id=?").all(target.territory_id).map(row=>row.building_type);
+  const has=type=>protection.includes(type);
+  let mitigation=0;
+  if(planned.type==='wildfire'&&has('fire_station'))mitigation+=25;
+  if(planned.type==='major_flood'&&has('flood_pump'))mitigation+=35;
+  if(['cyclone','major_flood','earthquake'].includes(planned.type)&&has('evacuation_center'))mitigation+=10;
+  if(has('emergency_barracks'))mitigation+=10;
+  if(has('command_center'))mitigation+=15;
+  if(['earthquake','volcanic_eruption','cyclone'].includes(planned.type)&&has('ambulance_depot'))mitigation+=5;
+  mitigation=Math.min(70,mitigation);
+  const damage=Math.max(0,Math.ceil(planned.severity*9*(100-mitigation)/100));
+  const prosperityLoss=Math.max(0,Math.ceil(planned.severity*3*(100-mitigation)/100));
   const disaster=db.transaction(()=>{
     db.prepare('INSERT INTO natural_disasters(id,disaster_type,territory_id,city_id,severity,started_at) VALUES(?,?,?,?,?,?)').run(disasterId,planned.type,target.territory_id,target.city_id,planned.severity,timestamp);
     db.prepare('UPDATE buildings SET durability=MAX(0,durability-?) WHERE territory_id=?').run(damage,target.territory_id);
-    db.prepare('UPDATE cities SET prosperity=MAX(0,prosperity-?) WHERE id=?').run(planned.severity*3,target.city_id);
-    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('natural_disaster',?,?)").run(JSON.stringify({disasterId,disasterType:planned.type,territoryId:target.territory_id,cityId:target.city_id,severity:planned.severity,damage}),timestamp);
+    db.prepare('UPDATE cities SET prosperity=MAX(0,prosperity-?) WHERE id=?').run(prosperityLoss,target.city_id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('natural_disaster',?,?)").run(JSON.stringify({disasterId,disasterType:planned.type,territoryId:target.territory_id,cityId:target.city_id,severity:planned.severity,damage,prosperityLoss,mitigation,protectionBuildings:protection}),timestamp);
   });
   disaster();
 }
