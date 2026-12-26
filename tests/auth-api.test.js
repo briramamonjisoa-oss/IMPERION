@@ -142,8 +142,11 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const missingArmyMove = await post("/api/units/move", { groupId: "missing", x: 2, y: 46 }, account.token);
   assert.equal(missingArmyMove.status, 403);
 
-  const provinceGeo = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", "admin1-50m.geojson"), "utf8"));
-  const frenchProvinces = provinceGeo.features.filter(feature => feature.properties && feature.properties.iso_a2 === "FR");
+  const countryGeo = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", "countries-110m.geojson"), "utf8"));
+  const france = countryGeo.features.find(feature => feature.properties && feature.properties["ISO3166-1-Alpha-2"] === "FR");
+  assert.ok(france, "expected France in the protected country geometry");
+  const countryPolygons = france.geometry.type === "Polygon" ? [france.geometry.coordinates] :
+    france.geometry.type === "MultiPolygon" ? france.geometry.coordinates : [];
   const inRing = (lon, lat, ring) => {
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -153,30 +156,25 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     return inside;
   };
   let movementStart = null, movementTarget = null;
-  for (const feature of frenchProvinces) {
-    const geometry = feature.geometry;
-    const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.type === "MultiPolygon" ? geometry.coordinates : [];
-    for (const polygon of polygons) {
-      if (!polygon.length) continue;
-      const ring = polygon[0];
-      const longitudes = ring.map(point => point[0]), latitudes = ring.map(point => point[1]);
-      const west = Math.min(...longitudes), east = Math.max(...longitudes);
-      const south = Math.min(...latitudes), north = Math.max(...latitudes);
-      for (let lat = south + 0.03; lat < north - 0.03 && !movementStart; lat += 0.08) {
-        for (let lon = west + 0.03; lon < east - 0.08; lon += 0.08) {
-          const targetLon = lon + 0.04;
-          if (!inRing(lon, lat, ring) || !inRing(targetLon, lat, ring)) continue;
-          let inHole = false;
-          for (let h = 1; h < polygon.length; h++)
-            if (inRing(lon, lat, polygon[h]) || inRing(targetLon, lat, polygon[h])) { inHole = true; break; }
-          if (!inHole) { movementStart = { x: lon, y: lat }; movementTarget = { x: targetLon, y: lat }; break; }
-        }
+  for (const polygon of countryPolygons) {
+    if (!polygon.length) continue;
+    const ring = polygon[0];
+    const longitudes = ring.map(point => point[0]), latitudes = ring.map(point => point[1]);
+    const west = Math.min(...longitudes), east = Math.max(...longitudes);
+    const south = Math.min(...latitudes), north = Math.max(...latitudes);
+    for (let lat = south + 0.03; lat < north - 0.03 && !movementStart; lat += 0.08) {
+      for (let lon = west + 0.03; lon < east - 0.08; lon += 0.08) {
+        const targetLon = lon + 0.04;
+        if (!inRing(lon, lat, ring) || !inRing(targetLon, lat, ring)) continue;
+        let inHole = false;
+        for (let h = 1; h < polygon.length; h++)
+          if (inRing(lon, lat, polygon[h]) || inRing(targetLon, lat, polygon[h])) { inHole = true; break; }
+        if (!inHole) { movementStart = { x: lon, y: lat }; movementTarget = { x: targetLon, y: lat }; break; }
       }
-      if (movementStart) break;
     }
     if (movementStart) break;
   }
-  assert.ok(movementStart, "expected an interior point in a French province");
+  assert.ok(movementStart, "expected an interior point in France");
   const testDb = new Database(path.join(tempDir, "test.sqlite"));
   const armyId = crypto.randomUUID();
   testDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
