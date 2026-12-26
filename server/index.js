@@ -162,6 +162,13 @@ db.exec(`
     created_at INTEGER NOT NULL,
     UNIQUE(city_id,district_type)
   );
+  CREATE TABLE IF NOT EXISTS city_district_buildings (
+    id TEXT PRIMARY KEY,
+    district_id TEXT NOT NULL,
+    building_type TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 10),
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS roads (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -1569,6 +1576,7 @@ function getSnapshot() {
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const cityDistricts=db.prepare("SELECT * FROM city_districts ORDER BY city_id,district_type").all();
+  const cityDistrictBuildings=db.prepare("SELECT * FROM city_district_buildings ORDER BY district_id,created_at").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
@@ -1576,7 +1584,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2545,6 +2553,49 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/city-district-building") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const playerId = authenticatedPlayerId(req);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        if (!owner) return json(res,403,{error:"Connectez-vous pour construire dans un quartier."});
+        const district = db.prepare("SELECT d.*,c.country_code,c.territory_id FROM city_districts d JOIN cities c ON c.id=d.city_id WHERE d.id=?").get(input.districtId);
+        if (!district || district.country_code !== owner.country_code) return json(res,403,{error:"Ce quartier n'appartient pas à votre pays."});
+        const control = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(district.territory_id);
+        if (!control || control.owner_country !== owner.country_code) return json(res,403,{error:"Vous devez contrôler la province de cette ville."});
+        const allowed = {
+          residential:["house"],
+          commercial:["market"],
+          industrial:["workshop"],
+          agricultural:["farm"]
+        };
+        const buildingType=String(input.buildingType||"");
+        if (!(allowed[district.district_type]||[]).includes(buildingType)) return json(res,400,{error:"Ce bâtiment ne correspond pas à ce type de quartier."});
+        const spec=BUILDINGS[buildingType];
+        if (!spec) return json(res,400,{error:"Bâtiment inconnu."});
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for (const [resource,cost] of Object.entries(spec.cost)) {
+          if (Number(economy[resource]||0)<cost) return json(res,409,{error:"Ressources insuffisantes : "+resource,required:spec.cost});
+        }
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          for (const [resource,cost] of Object.entries(spec.cost))
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,owner.country_code);
+          db.prepare("INSERT INTO city_district_buildings(id,district_id,building_type,created_at) VALUES(?,?,?,?)").run(id,district.id,buildingType,now);
+          if(buildingType==="house") db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+1) WHERE id=?").run(district.city_id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.district_building_constructed',?,?)")
+            .run(JSON.stringify({buildingId:id,districtId:district.id,cityId:district.city_id,countryCode:owner.country_code,buildingType}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,buildingId:id,buildingType,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/city-district-upgrade") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
