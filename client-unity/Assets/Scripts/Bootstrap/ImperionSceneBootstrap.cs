@@ -38,6 +38,9 @@ namespace Imperion.Client
             if (mapCamera.GetComponent<WorldSnapshotOverlay>() == null)
                 mapCamera.gameObject.AddComponent<WorldSnapshotOverlay>();
 
+            if (mapCamera.GetComponent<WorldCityOverlay>() == null)
+                mapCamera.gameObject.AddComponent<WorldCityOverlay>();
+
             Debug.Log("IMPERION strategic map scene initialized. Start the Node.js server before loading country outlines.");
         }
     }
