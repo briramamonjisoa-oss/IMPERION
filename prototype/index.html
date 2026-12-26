@@ -112,6 +112,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="governmentDeputySelect" aria-label="Choisir un député"><option value="">Choisir un député</option></select>
 <button type="button" id="appointMinister" disabled>Nommer ce ministre</button>
 <div id="governmentStatus" aria-live="polite"></div></div>
+<div class="statusline"><b>Budget national et finances publiques</b>
+<div id="financeInfo" aria-live="polite">La situation budgétaire sera disponible après la formation du gouvernement.</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><select id="budgetMinistry"><option value="">Choisir un ministère</option></select><input id="budgetPercent" type="number" min="0" max="100" step="1" value="5" aria-label="Part des recettes fiscales en pourcentage"><button id="saveMinistryBudget" type="button" disabled>Affecter le budget</button></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><select id="investmentTerritory"><option value="">Province à développer</option></select><input id="investmentAmount" type="number" min="100" step="100" value="1000" aria-label="Montant de l’investissement"><button id="makePublicInvestment" type="button" disabled>Investir</button></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><input id="debtAmount" type="number" min="100" step="100" value="1000" aria-label="Montant de l’opération sur la dette"><button id="borrowPublicFunds" type="button">Emprunter</button><button id="repayPublicDebt" type="button">Rembourser</button></div>
+<div id="financeStatus" aria-live="polite"></div></div>
 <div class="statusline"><b>Propositions de loi et votes parlementaires</b>
 <input id="lawTitle" maxlength="100" placeholder="Titre de la proposition de loi" style="width:100%;box-sizing:border-box;margin:5px 0;padding:8px;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px">
 <select id="lawCategory"><option value="institutions">Institutions</option><option value="economy">Économie</option><option value="social">Social</option><option value="security">Sécurité</option><option value="environment">Environnement</option></select>
@@ -1219,6 +1225,22 @@ resize();requestAnimationFrame(loop);
   $('appointMinister').disabled=!ministries.length||!deputySelect.value||!ministrySelect.value||!governmentDeputies.length;
   $('governmentMinistrySelect').disabled=!ministries.length||!governmentDeputies.length;
   $('governmentDeputySelect').disabled=!ministries.length||!governmentDeputies.length;
+  const fiscal=(snapshot.fiscalAccounts||[]).find(a=>a.country_code===selectedCountry);
+  const allocations=(snapshot.ministryBudgets||[]).filter(a=>a.country_code===selectedCountry);
+  const countryEconomy=(snapshot.economies||[]).find(e=>e.country_code===selectedCountry);
+  const treasuryGold=countryEconomy?.gold||0;
+  $('financeInfo').textContent=fiscal?'Trésorerie : '+Number(treasuryGold).toLocaleString('fr-FR')+' or · Recettes fiscales cumulées : '+Number(fiscal.tax_revenue_total).toLocaleString('fr-FR')+' · Dépenses cumulées : '+Number(fiscal.expenditure_total).toLocaleString('fr-FR')+' · Dette publique : '+Number(fiscal.debt).toLocaleString('fr-FR')+' · Recettes du cycle : '+Number(fiscal.daily_tax_revenue).toLocaleString('fr-FR')+' or.':'Aucun compte budgétaire actif pour ce pays.';
+  const budgetSelect=$('budgetMinistry'),oldBudget=budgetSelect.value;
+  budgetSelect.innerHTML='<option value="">Choisir un ministère</option>'+ministries.map(m=>'<option value="'+m.ministry_key+'">'+m.ministry_name+'</option>').join('');
+  if(ministries.some(m=>m.ministry_key===oldBudget))budgetSelect.value=oldBudget;
+  const provinces=(snapshot.provinceEconomies||[]).filter(p=>(snapshot.territories||[]).some(t=>t.id===p.territory_id&&t.owner_country===selectedCountry));
+  const investSelect=$('investmentTerritory'),oldInvest=investSelect.value;
+  investSelect.innerHTML='<option value="">Province à développer</option>'+provinces.filter(p=>p.development<100).map(p=>'<option value="'+p.territory_id+'">'+p.territory_id+' · développement '+p.development+'/100</option>').join('');
+  if(provinces.some(p=>p.territory_id===oldInvest&&p.development<100))investSelect.value=oldInvest;
+  $('saveMinistryBudget').disabled=!nationalGovernment||!budgetSelect.value;
+  $('makePublicInvestment').disabled=!nationalGovernment||!investSelect.value||treasuryGold<100;
+  const totalAllocated=allocations.reduce((sum,a)=>sum+a.budget_percent,0);
+  $('financeInfo').textContent+=' · Budgets ministériels affectés : '+totalAllocated.toFixed(1)+' % des recettes.';
   const laws=(snapshot.nationalLaws||[]).filter(l=>l.country_code===selectedCountry);
   const debatingLaws=laws.filter(l=>l.status==='debating');
   const lawSelect=$('lawVoteSelect'),oldLaw=lawSelect.value;
@@ -1593,6 +1615,24 @@ $('recruitButton').addEventListener('click',async()=>{
   try{const result=await api('/api/government/minister',{method:'POST',body:JSON.stringify({ministryKey:$('governmentMinistrySelect').value,deputyId:$('governmentDeputySelect').value})});renderWorld(result.snapshot);$('governmentStatus').textContent='Ministre nommé. Le cabinet a été mis à jour.';}
   catch(error){$('governmentStatus').textContent=error.message;button.disabled=false;}
  });
+ $('budgetMinistry').addEventListener('change',()=>{const snap=window.lastImperionSnapshot;if(snap)renderWorld(snap)});
+ $('saveMinistryBudget').addEventListener('click',async()=>{
+  $('financeStatus').textContent='Mise à jour du budget…';
+  try{const result=await api('/api/finance/budget',{method:'POST',body:JSON.stringify({ministryKey:$('budgetMinistry').value,budgetPercent:Number($('budgetPercent').value)})});renderWorld(result.snapshot);$('financeStatus').textContent='Budget ministériel enregistré.';}
+  catch(error){$('financeStatus').textContent=error.message;}
+ });
+ $('makePublicInvestment').addEventListener('click',async()=>{
+  $('financeStatus').textContent='Investissement en cours…';
+  try{const result=await api('/api/finance/invest',{method:'POST',body:JSON.stringify({territoryId:$('investmentTerritory').value,amount:Number($('investmentAmount').value)})});renderWorld(result.snapshot);$('financeStatus').textContent='Investissement réalisé. Développement amélioré de '+result.developmentGain+' points.';}
+  catch(error){$('financeStatus').textContent=error.message;}
+ });
+ async function publicDebtAction(action){
+  $('financeStatus').textContent=action==='borrow'?'Emprunt en cours…':'Remboursement en cours…';
+  try{const result=await api('/api/finance/debt',{method:'POST',body:JSON.stringify({action,amount:Number($('debtAmount').value)})});renderWorld(result.snapshot);$('financeStatus').textContent=action==='borrow'?'Emprunt enregistré.':'Remboursement effectué.';}
+  catch(error){$('financeStatus').textContent=error.message;}
+ }
+ $('borrowPublicFunds').addEventListener('click',()=>publicDebtAction('borrow'));
+ $('repayPublicDebt').addEventListener('click',()=>publicDebtAction('repay'));
  $('lawVoteSelect').addEventListener('change',()=>{const snap=window.lastImperionSnapshot;if(snap)renderWorld(snap)});
  $('proposeNationalLaw').addEventListener('click',async()=>{
   $('lawsStatus').textContent='Dépôt de la proposition…';
