@@ -9,6 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
+const { calculateTacticFactors } = require("./battle-tactics");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1109,10 +1110,7 @@ function advanceWorld() {
     const defenderTactic=defender?db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.order_type||"defend":"defend";
     const attackerSpecial=db.prepare("SELECT ability FROM battle_special_orders WHERE group_id=? AND battle_id=?").get(attacker.id,battle.id)?.ability;
     const defenderSpecial=defender?db.prepare("SELECT ability FROM battle_special_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.ability:null;
-    const tacticFactors={attack:1.12,defend:.9,hold:.96};
-    const specialAttackFactors={charge:1.5,volley:1.4,bombard:1.65};
-    const attackerTacticFactor=(tacticFactors[attackerTactic]||1)*(specialAttackFactors[attackerSpecial]||1);
-    const defenderTacticFactor=(defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1)*(defenderSpecial==="brace"?1.25:1);
+    const {attackerFactor:attackerTacticFactor,defenderFactor:defenderTacticFactor}=calculateTacticFactors({attackerTactic,defenderTactic,attackerSpecial,defenderSpecial});
     const cityEntry=db.prepare("SELECT * FROM battle_city_entries WHERE battle_id=?").get(battle.id);
     if(cityEntry?.status==="crossing"){
       const progress=Math.min(100,Number(cityEntry.progress||0)+20);
