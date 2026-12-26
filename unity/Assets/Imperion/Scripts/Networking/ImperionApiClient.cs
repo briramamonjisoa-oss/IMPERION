@@ -57,6 +57,12 @@ namespace Imperion.Client
             return await SendAsync<WorldSnapshot>("GET", "/api/world", null, false);
         }
 
+        public async Task<MoveUnitResult> MoveUnitAsync(string groupId, float x, float y)
+        {
+            return await SendAsync<MoveUnitResult>("POST", "/api/units/move",
+                JsonUtility.ToJson(new MoveUnitRequest { groupId = groupId, x = x, y = y }), true);
+        }
+
         public async Task<ClaimResult> ClaimCountryAsync(string countryCode)
         {
             return await SendAsync<ClaimResult>("POST", "/api/claim-country",
@@ -104,5 +110,6 @@ namespace Imperion.Client
 
         [Serializable] private sealed class GuestRequest { public string playerId; }
         [Serializable] private sealed class ClaimRequest { public string countryCode; }
+        [Serializable] private sealed class MoveUnitRequest { public string groupId; public float x, y; }
     }
 }
