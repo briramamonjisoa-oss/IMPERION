@@ -287,8 +287,10 @@ namespace Imperion.Client
                         continue;
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(garrison.unit_type + " ×" + garrison.quantity, GUILayout.Width(190f));
-                    if (GUILayout.Button(releasingGarrison ? "..." : "Libérer 1", GUILayout.Width(110f)) && !releasingGarrison)
-                        _ = ReleaseGarrisonAsync(garrison.id);
+                    if (GUILayout.Button(releasingGarrison ? "..." : "Libérer 1", GUILayout.Width(82f)) && !releasingGarrison)
+                        _ = ReleaseGarrisonAsync(garrison.id, 1);
+                    if (GUILayout.Button("Tout libérer", GUILayout.Width(100f)) && !releasingGarrison)
+                        _ = ReleaseGarrisonAsync(garrison.id, garrison.quantity);
                     GUILayout.EndHorizontal();
                 }
             }
@@ -296,15 +298,17 @@ namespace Imperion.Client
             GUILayout.EndArea();
         }
 
-        private async Task ReleaseGarrisonAsync(string garrisonId)
+        private async Task ReleaseGarrisonAsync(string garrisonId, int quantity)
         {
             if (api == null || !api.IsAuthenticated || releasingGarrison) return;
             releasingGarrison = true;
             garrisonActionMessage = "Libération de l'unité…";
             try
             {
-                await api.ReleaseGarrisonAsync(garrisonId, 1);
-                garrisonActionMessage = "Une unité a été libérée au centre de la province.";
+                await api.ReleaseGarrisonAsync(garrisonId, quantity);
+                garrisonActionMessage = quantity == 1
+                    ? "Une unité a été libérée au centre de la province."
+                    : quantity + " unités ont été libérées au centre de la province.";
                 if (selectedTerritory != null)
                     StartCoroutine(LoadTerritoryDetails(selectedTerritory));
             }
