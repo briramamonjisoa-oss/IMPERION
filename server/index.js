@@ -523,6 +523,31 @@ db.exec(`
     founder_country TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS diplomatic_trade_agreements (
+    id TEXT PRIMARY KEY,
+    proposer_country TEXT NOT NULL,
+    partner_country TEXT NOT NULL,
+    proposer_role TEXT NOT NULL CHECK(proposer_role IN ('exporter','importer')),
+    resource TEXT NOT NULL CHECK(resource IN ('food','wood','stone','iron','coal','oil')),
+    unit_price INTEGER NOT NULL CHECK(unit_price BETWEEN 1 AND 100000),
+    daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 100000),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','rejected','cancelled','expired')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS diplomatic_trade_transactions (
+    id TEXT PRIMARY KEY,
+    agreement_id TEXT NOT NULL,
+    seller_country TEXT NOT NULL,
+    buyer_country TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    unit_price INTEGER NOT NULL,
+    total_gold INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS organization_members (
     organization_id TEXT NOT NULL,
     country_code TEXT NOT NULL,
@@ -3137,6 +3162,96 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,side,quantity,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Intervention militaire impossible."});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/diplomacy/trade-agreements"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    db.prepare("UPDATE diplomatic_trade_agreements SET status='expired' WHERE status='active' AND expires_at<=? AND (proposer_country=? OR partner_country=?)").run(now,country,country);
+    const agreements=db.prepare("SELECT * FROM diplomatic_trade_agreements WHERE proposer_country=? OR partner_country=? ORDER BY created_at DESC LIMIT 100").all(country,country);
+    const transactions=db.prepare("SELECT * FROM diplomatic_trade_transactions WHERE seller_country=? OR buyer_country=? ORDER BY created_at DESC LIMIT 100").all(country,country);
+    return json(res,200,{ok:true,agreements,transactions});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/trade-agreement/propose"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||"");
+        const role=input.role||"exporter";
+        const resource=input.resource;
+        const price=Number(input.unitPrice),limit=Number(input.dailyLimit);
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!exists||target===owner.country_code||!["exporter","importer"].includes(role)||!["food","wood","stone","iron","coal","oil"].includes(resource)||!Number.isInteger(price)||price<1||price>100000||!Number.isInteger(limit)||limit<1||limit>100000)
+          return json(res,400,{error:"Proposition commerciale invalide."});
+        const war=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1").get(owner.country_code,target,target,owner.country_code);
+        if(war)return json(res,409,{error:"Un accord commercial est impossible entre pays en guerre."});
+        const pending=db.prepare("SELECT 1 FROM diplomatic_trade_agreements WHERE status='pending' AND proposer_country=? AND partner_country=? AND resource=?").get(owner.country_code,target,resource);
+        if(pending)return json(res,409,{error:"Une proposition similaire est déjà en attente."});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.prepare("INSERT INTO diplomatic_trade_agreements(id,proposer_country,partner_country,proposer_role,resource,unit_price,daily_limit,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'pending',?,?)").run(id,owner.country_code,target,role,resource,price,limit,now,now+30*24*60*60*1000);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.trade_agreement_proposed',?,?)").run(JSON.stringify({agreementId:id,from:owner.country_code,to:target,resource,role}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,agreementId:id,expiresAt:now+30*24*60*60*1000,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Proposition commerciale impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/trade-agreement/resolve"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        if(typeof input.agreementId!=="string"||typeof input.accept!=="boolean")return json(res,400,{error:"Décision commerciale invalide."});
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const agreement=db.prepare("SELECT * FROM diplomatic_trade_agreements WHERE id=? AND status='pending'").get(input.agreementId);
+        if(!owner||!agreement||agreement.partner_country!==owner.country_code)return json(res,403,{error:"Proposition introuvable ou non destinée à votre pays."});
+        const now=Date.now();
+        db.prepare("UPDATE diplomatic_trade_agreements SET status=?,resolved_at=? WHERE id=? AND status='pending'").run(input.accept?"active":"rejected",now,agreement.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(input.accept?"diplomacy.trade_agreement_accepted":"diplomacy.trade_agreement_rejected",JSON.stringify({agreementId:agreement.id,by:owner.country_code}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,accepted:input.accept,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Décision commerciale impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/trade-agreement/execute"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const quantity=Number(input.quantity),agreement=db.prepare("SELECT * FROM diplomatic_trade_agreements WHERE id=? AND status='active'").get(String(input.agreementId||""));
+        if(!owner||!agreement||!Number.isInteger(quantity)||quantity<1||quantity>100000)return json(res,400,{error:"Transaction commerciale invalide."});
+        const country=owner.country_code;
+        if(country!==agreement.proposer_country&&country!==agreement.partner_country)return json(res,403,{error:"Vous ne participez pas à cet accord."});
+        if(agreement.expires_at<=Date.now()){db.prepare("UPDATE diplomatic_trade_agreements SET status='expired' WHERE id=?").run(agreement.id);return json(res,409,{error:"Cet accord commercial a expiré."});}
+        const seller=agreement.proposer_role==="exporter"?agreement.proposer_country:agreement.partner_country;
+        const buyer=seller===agreement.proposer_country?agreement.partner_country:agreement.proposer_country;
+        if(country!==seller)return json(res,403,{error:"Seul le pays exportateur peut exécuter une livraison."});
+        const now=Date.now(),since=now-24*60*60*1000;
+        const used=db.prepare("SELECT COALESCE(SUM(quantity),0) AS total FROM diplomatic_trade_transactions WHERE agreement_id=? AND created_at>=?").get(agreement.id,since).total;
+        if(used+quantity>agreement.daily_limit)return json(res,409,{error:"Le quota journalier de cet accord serait dépassé.",remaining:Math.max(0,agreement.daily_limit-used)});
+        ensureEconomy(seller);ensureEconomy(buyer);
+        const sellerStock=db.prepare("SELECT "+agreement.resource+" AS amount FROM country_economy WHERE country_code=?").get(seller).amount;
+        const totalGold=quantity*agreement.unit_price;
+        const buyerGold=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(buyer).gold;
+        if(sellerStock<quantity)return json(res,409,{error:"Stock exportable insuffisant."});
+        if(buyerGold<totalGold)return json(res,409,{error:"Trésorerie de l'importateur insuffisante."});
+        const txId=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET "+agreement.resource+"="+agreement.resource+"-? WHERE country_code=?").run(quantity,seller);
+          db.prepare("UPDATE country_economy SET "+agreement.resource+"="+agreement.resource+"+?,gold=gold-? WHERE country_code=?").run(quantity,totalGold,buyer);
+          db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(totalGold,seller);
+          db.prepare("INSERT INTO diplomatic_trade_transactions(id,agreement_id,seller_country,buyer_country,resource,quantity,unit_price,total_gold,created_at) VALUES(?,?,?,?,?,?,?,?,?)").run(txId,agreement.id,seller,buyer,agreement.resource,quantity,agreement.unit_price,totalGold,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.trade_executed',?,?)").run(JSON.stringify({agreementId:agreement.id,seller,buyer,resource:agreement.resource,quantity,totalGold}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,transactionId:txId,seller,buyer,resource:agreement.resource,quantity,totalGold,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Livraison commerciale impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/aid"){
