@@ -315,6 +315,26 @@ db.exec(`
     last_action_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS international_organizations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    founder_country TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS organization_members (
+    organization_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    joined_at INTEGER NOT NULL,
+    PRIMARY KEY(organization_id,country_code)
+  );
+  CREATE TABLE IF NOT EXISTS organization_sanctions (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active'
+  );
   CREATE TABLE IF NOT EXISTS diplomacy (
     id TEXT PRIMARY KEY,
     from_country TEXT NOT NULL,
@@ -1804,6 +1824,9 @@ function getSnapshot() {
   const battleUrbanBuildingOrders=db.prepare("SELECT battle_id,building_id,group_id,country_code,action,updated_at FROM battle_urban_building_orders").all();
   const battleUrbanBuildingGarrisons=db.prepare("SELECT battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at FROM battle_urban_building_garrisons").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
+  const internationalOrganizations=db.prepare("SELECT * FROM international_organizations ORDER BY created_at").all();
+  const organizationMembers=db.prepare("SELECT * FROM organization_members ORDER BY organization_id,country_code").all();
+  const organizationSanctions=db.prepare("SELECT * FROM organization_sanctions WHERE status='active' AND expires_at>? ORDER BY created_at DESC").all(Date.now());
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
@@ -1821,7 +1844,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -1998,7 +2021,7 @@ const server = http.createServer((req, res) => {
         const input=JSON.parse(body||"{}");
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const target=String(input.targetCountry||"");
-        const allowed=["alliance","non_aggression","war"];
+        const allowed=["alliance","non_aggression","war","peace"];
         if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
           return json(res,400,{error:"Demande diplomatique invalide"});
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
@@ -2018,7 +2041,7 @@ const server = http.createServer((req, res) => {
         const atWarWithSender=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
         const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
           .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
-        const accepted=input.relation==="war"||(
+        const accepted=input.relation==="war"||input.relation==="peace"||(
           input.relation==="non_aggression"&&!atWarWithSender&&personality!=="military"
         )||(
           input.relation==="alliance"&&!atWarWithSender&&(personality!=="military"||sharedEnemy)
@@ -2069,6 +2092,64 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,accepted:input.accept,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const name=String(input.name||"").trim().slice(0,60);
+        if(!owner||name.length<3)return json(res,400,{error:"Nom d'organisation invalide ou connexion requise."});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("INSERT INTO international_organizations(id,name,founder_country,created_at) VALUES(?,?,?,?)").run(id,name,owner.country_code,now);
+          db.prepare("INSERT INTO organization_members(organization_id,country_code,joined_at) VALUES(?,?,?)").run(id,owner.country_code,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.organization_founded',?,?)").run(JSON.stringify({organizationId:id,name,founder:owner.country_code}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,organizationId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Impossible de créer l'organisation."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/invite"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT * FROM international_organizations WHERE id=?").get(input.organizationId);
+        const target=String(input.targetCountry||"");
+        const targetPlayer=db.prepare("SELECT 1 FROM players WHERE country_code=?").get(target);
+        if(!owner||!organization||organization.founder_country!==owner.country_code||!targetPlayer||target===owner.country_code)
+          return json(res,403,{error:"Seul le fondateur peut inviter un pays joueur."});
+        db.prepare("INSERT OR IGNORE INTO organization_members(organization_id,country_code,joined_at) VALUES(?,?,?)").run(organization.id,target,Date.now());
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invitation impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/sanctions"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT o.* FROM international_organizations o JOIN organization_members m ON m.organization_id=o.id WHERE o.id=? AND m.country_code=?").get(input.organizationId,owner?.country_code||"");
+        const target=String(input.targetCountry||"");
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!organization||!exists||target===owner.country_code)return json(res,403,{error:"Organisation ou pays cible invalide."});
+        const now=Date.now(),days=Math.max(1,Math.min(30,Number(input.durationDays)||7));
+        db.prepare("INSERT INTO organization_sanctions(id,organization_id,target_country,created_at,expires_at,status) VALUES(?,?,?,?,?,'active')").run(crypto.randomUUID(),organization.id,target,now,now+days*86400000);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.collective_sanctions',?,?)").run(JSON.stringify({organizationId:organization.id,target,durationDays:days}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Sanction collective impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/trade/embargo"){
