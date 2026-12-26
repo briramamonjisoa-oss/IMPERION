@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { calculateTacticFactors } = require("./battle-tactics");
+const { calculateTacticFactors, calculateBattleCasualties } = require("./battle-tactics");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
