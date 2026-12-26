@@ -243,6 +243,41 @@ function drawCityScene(){
   cityRoad(x-w*.32,y+h*.28,x+w*.32,y+h*.28,modernRoad?5:4);
   cityRoad(x-w*.32,y-h*.28,x-w*.32,y+h*.28,modernRoad?5:4);
  });
+ // Transports urbains animés sur les axes principaux (illustration de gameplay).
+ const transportTime=(performance.now()/1000);
+ const transportStyle=modernRoad?( /futur/.test(cityEra)?'future':'modern' ):medievalRoad?'medieval':'ancient';
+ function drawTransport(x,y,angle,type,scale=1){
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale);
+  if(type==='ancient'||type==='medieval'){
+   // Charrette tirée par un cheval.
+   ctx.fillStyle='#59402c';ctx.fillRect(-10,-4,12,7);
+   ctx.strokeStyle='#c5a16d';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-10,1);ctx.lineTo(-18,1);ctx.stroke();
+   ctx.fillStyle='#8a6544';ctx.beginPath();ctx.ellipse(1,0,6,3.5,0,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#35291f';ctx.beginPath();ctx.arc(-3,4,2.2,0,Math.PI*2);ctx.arc(7,4,2.2,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#b88b5a';ctx.fillRect(-9,-7,10,3);
+  }else if(type==='modern'){
+   ctx.fillStyle='#26343b';ctx.fillRect(-12,-5,24,10);
+   ctx.fillStyle='#d5dfe0';ctx.fillRect(-7,-4,13,4);
+   ctx.fillStyle='#e7c56e';ctx.fillRect(9,-3,2,2);ctx.fillRect(9,2,2,2);
+   ctx.fillStyle='#151a1c';ctx.beginPath();[-7,7].forEach(wx=>{ctx.arc(wx,-5,2,0,Math.PI*2);ctx.arc(wx,5,2,0,Math.PI*2)});ctx.fill();
+  }else{
+   ctx.fillStyle='#4b78a0';ctx.beginPath();ctx.moveTo(-13,0);ctx.lineTo(-7,-5);ctx.lineTo(8,-5);ctx.lineTo(14,0);ctx.lineTo(8,5);ctx.lineTo(-7,5);ctx.closePath();ctx.fill();
+   ctx.strokeStyle='#8fe7ef';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-7,7);ctx.lineTo(8,7);ctx.stroke();
+   ctx.fillStyle='#d8fbff';ctx.fillRect(-4,-2,9,4);
+  }
+  ctx.restore();
+ }
+ const roadFlow=transportTime*.055;
+ for(let n=0;n<3;n++){
+  const p=((roadFlow+n/3)%1);
+  const x=W*(.16+p*.68),y=H*.5+(n-1)*7;
+  drawTransport(x,y,0,transportStyle,n===1?1.05:.82);
+ }
+ for(let n=0;n<2;n++){
+  const p=((roadFlow*.72+n/2)%1);
+  const y=H*(.18+p*.64),x=W*.5+(n?7:-7);
+  drawTransport(x,y,Math.PI/2,transportStyle,.78);
+ }
  const colors={residential:['#806b55','#d9c39b','#9b5942','RÉSIDENTIEL'],commercial:['#527783','#d8d0b4','#527f9a','COMMERCIAL'],industrial:['#665d59','#aaa39a','#766d68','INDUSTRIEL'],agricultural:['#657b54','#c8bb8d','#8a9d57','AGRICOLE']};
  const districtBuildings=window.lastImperionSnapshot?.cityDistrictBuildings||[];
  citySceneLayout().forEach(({district,x,y,w,h})=>{
