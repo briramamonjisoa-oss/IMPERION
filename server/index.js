@@ -12,6 +12,7 @@ const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
+const { calculateNavalCasualties } = require("./naval-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -230,6 +231,13 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'active',
     attacker_losses INTEGER NOT NULL DEFAULT 0,
     defender_losses INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS naval_battle_orders (
+    fleet_id TEXT PRIMARY KEY,
+    battle_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    stance TEXT NOT NULL CHECK(stance IN ('aggressive','balanced','defensive','evasive')),
+    updated_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
@@ -999,8 +1007,11 @@ function advanceWorld() {
     if(timestamp-lastRound<15000)continue;
     const attackerPower=attacker.quantity*(attacker.ship_type==='warship'?8:2)*(attacker.health/100);
     const defenderPower=defender.quantity*(defender.ship_type==='warship'?8:2)*(defender.health/100);
-    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(defenderPower/Math.max(1,attackerPower)*Math.random()*2)));
-    const defenderLoss=Math.min(defender.quantity,Math.max(0,Math.floor(attackerPower/Math.max(1,defenderPower)*Math.random()*2)));
+    const attackerOrder=db.prepare("SELECT stance FROM naval_battle_orders WHERE fleet_id=? AND battle_id=?").get(attacker.id,battle.id);
+    const defenderOrder=db.prepare("SELECT stance FROM naval_battle_orders WHERE fleet_id=? AND battle_id=?").get(defender.id,battle.id);
+    const casualties=calculateNavalCasualties(attackerPower,defenderPower,attackerOrder?.stance||"balanced",defenderOrder?.stance||"balanced");
+    const attackerLoss=Math.min(attacker.quantity,casualties.attackerLoss);
+    const defenderLoss=Math.min(defender.quantity,casualties.defenderLoss);
     db.transaction(()=>{
       db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(attackerLoss,attackerLoss*8,battle.attacker_fleet_id);
       db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(defenderLoss,defenderLoss*8,battle.defender_fleet_id);
@@ -1538,8 +1549,9 @@ function getSnapshot() {
   const fleetPositions=fleets.map(fleet=>({fleetId:fleet.id,countryCode:fleet.country_code,shipType:fleet.ship_type,quantity:fleet.quantity,...(fleetPosition(fleet)||{})}));
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
+  const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2190,6 +2202,26 @@ const server = http.createServer((req, res) => {
       db.prepare("INSERT INTO naval_battles(id,attacker_fleet_id,defender_fleet_id,attacker_country,defender_country,started_at) VALUES(?,?,?,?,?,?)").run(id,attacker.id,defender.id,owner.country_code,defender.country_code,now);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.open_water_interception',?,?)").run(JSON.stringify({battleId:id,attackerFleetId:attacker.id,defenderFleetId:defender.id}),now);
       const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,battleId:id,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}});return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/naval/battle-command"){
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      const battle=db.prepare("SELECT * FROM naval_battles WHERE id=? AND status='active'").get(input.battleId);
+      const fleet=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=?").get(input.fleetId,owner?.country_code);
+      const allowed=["aggressive","balanced","defensive","evasive"];
+      if(!owner||!battle||!fleet||!allowed.includes(input.stance))return json(res,400,{error:"Ordre naval ou flotte invalide"});
+      if(!((battle.attacker_fleet_id===fleet.id&&battle.attacker_country===owner.country_code)||(battle.defender_fleet_id===fleet.id&&battle.defender_country===owner.country_code)))
+        return json(res,403,{error:"Cette flotte ne participe pas à votre bataille navale"});
+      const now=Date.now();
+      db.prepare("INSERT INTO naval_battle_orders(fleet_id,battle_id,country_code,stance,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(fleet_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,stance=excluded.stance,updated_at=excluded.updated_at")
+        .run(fleet.id,battle.id,owner.country_code,input.stance,now);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_stance',?,?)")
+        .run(JSON.stringify({battleId:battle.id,fleetId:fleet.id,countryCode:owner.country_code,stance:input.stance}),now);
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+      return json(res,200,{ok:true,battleId:battle.id,fleetId:fleet.id,stance:input.stance,snapshot});
     }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}});return;
   }
   if(req.method==="POST"&&url.pathname==="/api/naval/attack"){
