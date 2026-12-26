@@ -142,6 +142,46 @@ db.exec(`
     contested INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
     PRIMARY KEY(battle_id,district_id)
   );
+  CREATE TABLE IF NOT EXISTS private_companies (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sector TEXT NOT NULL CHECK(sector IN ('agriculture','industry','energy','transport','technology','finance','retail')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','insolvent','closed')),
+    share_count INTEGER NOT NULL DEFAULT 1000 CHECK(share_count BETWEEN 100 AND 100000000),
+    share_price INTEGER NOT NULL DEFAULT 10 CHECK(share_price > 0),
+    cash_reserves INTEGER NOT NULL DEFAULT 0 CHECK(cash_reserves >= 0),
+    daily_revenue INTEGER NOT NULL DEFAULT 0 CHECK(daily_revenue >= 0),
+    daily_expenses INTEGER NOT NULL DEFAULT 0 CHECK(daily_expenses >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS company_shareholders (
+    company_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    shares INTEGER NOT NULL DEFAULT 0 CHECK(shares >= 0),
+    invested_gold INTEGER NOT NULL DEFAULT 0 CHECK(invested_gold >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(company_id,country_code)
+  );
+  CREATE TABLE IF NOT EXISTS company_transactions (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    actor_country TEXT NOT NULL,
+    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('share_purchase','share_sale','capital_injection','dividend','operating_cycle','bankruptcy')),
+    shares INTEGER NOT NULL DEFAULT 0,
+    amount INTEGER NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS foreign_investments (
+    id TEXT PRIMARY KEY,
+    investor_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK(amount > 0),
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS national_currencies (
     country_code TEXT PRIMARY KEY,
     currency_name TEXT NOT NULL,
@@ -5479,6 +5519,118 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"caravan",snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/business/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code;
+    const companies=db.prepare("SELECT c.*,COALESCE(h.shares,0) AS owned_shares,(SELECT SUM(shares) FROM company_shareholders x WHERE x.company_id=c.id) AS issued_shares FROM private_companies c LEFT JOIN company_shareholders h ON h.company_id=c.id AND h.country_code=? WHERE c.country_code=? OR EXISTS(SELECT 1 FROM company_shareholders x WHERE x.company_id=c.id AND x.country_code=?) ORDER BY c.created_at DESC LIMIT 100").all(country,country,country);
+    const investments=db.prepare("SELECT i.*,c.name AS company_name,c.sector,c.status AS company_status,c.share_price FROM foreign_investments i JOIN private_companies c ON c.id=i.company_id WHERE i.investor_country=? ORDER BY i.created_at DESC LIMIT 50").all(country);
+    const transactions=db.prepare("SELECT t.*,c.name AS company_name FROM company_transactions t JOIN private_companies c ON c.id=t.company_id WHERE t.actor_country=? OR c.country_code=? ORDER BY t.created_at DESC LIMIT 50").all(country,country);
+    return json(res,200,{ok:true,countryCode:country,companies,investments,transactions});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/business/company"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const name=String(input.name||"").trim().slice(0,80),sector=input.sector;
+        if(name.length<3||!["agriculture","industry","energy","transport","technology","finance","retail"].includes(sector))return json(res,400,{error:"Nom ou secteur d'entreprise invalide."});
+        const now=Date.now(),cost=1000;
+        ensureEconomy(owner.country_code,now);
+        const duplicate=db.prepare("SELECT 1 FROM private_companies WHERE country_code=? AND name=? COLLATE NOCASE").get(owner.country_code,name);
+        if(duplicate)return json(res,409,{error:"Une entreprise porte déjà ce nom dans ce pays."});
+        const id=crypto.randomUUID();
+        db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+          if(debit.changes!==1)throw new Error("Il faut 1 000 pièces d'or pour créer une entreprise.");
+          db.prepare("INSERT INTO private_companies(id,country_code,name,sector,cash_reserves,daily_revenue,daily_expenses,created_at,updated_at) VALUES(?,?,?, ?,500,0,0,?,?)").run(id,owner.country_code,name,sector,now,now);
+          db.prepare("INSERT INTO company_shareholders(company_id,country_code,shares,invested_gold,updated_at) VALUES(?,?,1000,1000,?)").run(id,owner.country_code,now);
+          db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,shares,amount,details,created_at) VALUES(?,?,?,'capital_injection',1000,1000,'Capital initial',?)").run(crypto.randomUUID(),id,owner.country_code,now);
+        })();
+        return json(res,201,{ok:true,company:db.prepare("SELECT * FROM private_companies WHERE id=?").get(id)});
+      }catch(error){return json(res,400,{error:error.message||"Création d'entreprise impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/business/invest"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,company=db.prepare("SELECT * FROM private_companies WHERE id=? AND status='active'").get(input.companyId);
+        const shares=Number(input.shares);
+        if(!company||company.country_code===country||!Number.isInteger(shares)||shares<1||shares>company.share_count)return json(res,400,{error:"Investissement invalide ou entreprise non étrangère."});
+        const held=db.prepare("SELECT COALESCE(SUM(shares),0) AS total FROM company_shareholders WHERE company_id=?").get(company.id).total;
+        const available=Math.max(0,company.share_count-held);
+        if(shares>available)return json(res,409,{error:"Il ne reste pas assez d'actions disponibles.",availableShares:available});
+        const cost=shares*company.share_price,now=Date.now();
+        ensureEconomy(country,now);
+        db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,country,cost);
+          if(debit.changes!==1)throw new Error("Or insuffisant pour cet investissement.");
+          db.prepare("INSERT INTO company_shareholders(company_id,country_code,shares,invested_gold,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(company_id,country_code) DO UPDATE SET shares=shares+excluded.shares,invested_gold=invested_gold+excluded.invested_gold,updated_at=excluded.updated_at").run(company.id,country,shares,cost,now);
+          db.prepare("INSERT INTO foreign_investments(id,investor_country,target_country,company_id,amount,created_at) VALUES(?,?,?,?,?,?)").run(crypto.randomUUID(),country,company.country_code,company.id,cost,now);
+          db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,shares,amount,details,created_at) VALUES(?,?,?,'share_purchase',?,?,?,?)").run(crypto.randomUUID(),company.id,country,shares,cost,"Souscription d'actions étrangères",now);
+          db.prepare("UPDATE private_companies SET cash_reserves=cash_reserves+?,updated_at=? WHERE id=?").run(cost,now,company.id);
+        })();
+        return json(res,200,{ok:true,companyId:company.id,sharesPurchased:shares,cost,sharePrice:company.share_price});
+      }catch(error){return json(res,400,{error:error.message||"Investissement impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/business/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action,company=db.prepare("SELECT * FROM private_companies WHERE id=? AND country_code=?").get(input.companyId,country);
+        if(!company)return json(res,404,{error:"Entreprise introuvable ou non détenue par votre pays."});
+        if(action==="capital"){
+          const amount=Number(input.amount);
+          if(!Number.isInteger(amount)||amount<100||amount>100000)return json(res,400,{error:"Apport compris entre 100 et 100 000 pièces."});
+          ensureEconomy(country,now);
+          db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(amount,country,amount);
+            if(debit.changes!==1)throw new Error("Or insuffisant.");
+            db.prepare("UPDATE private_companies SET cash_reserves=cash_reserves+?,updated_at=? WHERE id=?").run(amount,now,company.id);
+            db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,amount,details,created_at) VALUES(?,?,?,'capital_injection',?,'Apport de capital',?)").run(crypto.randomUUID(),company.id,country,amount,now);
+          })();
+        }else if(action==="operate"){
+          if(company.status!=="active")return json(res,409,{error:"Cette entreprise n'est pas active."});
+          const sectorFactor={agriculture:1.0,industry:1.35,energy:1.5,transport:1.15,technology:1.7,finance:1.45,retail:1.1}[company.sector];
+          const revenue=Math.max(10,Math.floor((company.share_price*company.share_count/100)*0.035*sectorFactor));
+          const expenses=Math.max(5,Math.floor(revenue*0.68));
+          const balance=company.cash_reserves+revenue-expenses,net=revenue-expenses;
+          const status=balance<=0?"insolvent":"active";
+          db.transaction(()=>{
+            db.prepare("UPDATE private_companies SET cash_reserves=?,daily_revenue=?,daily_expenses=?,status=?,share_price=MAX(1,share_price+?),updated_at=? WHERE id=?").run(Math.max(0,balance),revenue,expenses,status,net>0?Math.max(1,Math.floor(net/Math.max(1,company.share_count/100))):-Math.max(1,Math.floor(Math.abs(net)/Math.max(1,company.share_count/100))),now,company.id);
+            db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,amount,details,created_at) VALUES(?,?,?,'operating_cycle',?,?,?)").run(crypto.randomUUID(),company.id,country,net,"Recettes "+revenue+" ; charges "+expenses,now);
+            if(status==="insolvent")db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,amount,details,created_at) VALUES(?,?,?,'bankruptcy',0,'Trésorerie épuisée : entreprise insolvable',?)").run(crypto.randomUUID(),company.id,country,now);
+          })();
+        }else if(action==="dividend"){
+          const amount=Number(input.amount);
+          if(!Number.isInteger(amount)||amount<1||amount>company.cash_reserves)return json(res,400,{error:"Dividende supérieur aux réserves disponibles."});
+          const holders=db.prepare("SELECT country_code,shares FROM company_shareholders WHERE company_id=? AND shares>0").all(company.id);
+          db.transaction(()=>{
+            for(const holder of holders){
+              const payout=Math.floor(amount*holder.shares/company.share_count);
+              if(payout>0){
+                ensureEconomy(holder.country_code,now);
+                db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(payout,holder.country_code);
+                db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,amount,details,created_at) VALUES(?,?,?,'dividend',?,?,?)").run(crypto.randomUUID(),company.id,holder.country_code,payout,"Versement de dividende",now);
+              }
+            }
+            db.prepare("UPDATE private_companies SET cash_reserves=cash_reserves-?,updated_at=? WHERE id=?").run(amount,now,company.id);
+          })();
+        }else return json(res,400,{error:"Action d'entreprise inconnue."});
+        return json(res,200,{ok:true,company:db.prepare("SELECT * FROM private_companies WHERE id=?").get(company.id)});
+      }catch(error){return json(res,400,{error:error.message||"Opération d'entreprise impossible."});}
     });return;
   }
   if(req.method==="GET"&&url.pathname==="/api/industry/status"){
