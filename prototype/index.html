@@ -31,6 +31,23 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="accountLogout" type="button" style="width:100%;margin-top:5px">Déconnexion</button>
 <div class="statusline" id="accountStatus">Créez un compte pour retrouver votre progression sur un autre appareil.</div>
 </div>
+<div class="online"><h2>GOUVERNEMENT NATIONAL</h2>
+<div id="nationalGovernmentInfo" class="statusline" aria-live="polite">Fiche institutionnelle de l'État sélectionné.</div>
+<label for="nationalGovernmentType">Forme de gouvernement</label>
+<select id="nationalGovernmentType">
+ <option value="presidential_republic">République présidentielle</option>
+ <option value="parliamentary_republic">République parlementaire</option>
+ <option value="constitutional_monarchy">Monarchie constitutionnelle</option>
+ <option value="absolute_monarchy">Monarchie absolue</option>
+ <option value="federation">Fédération</option>
+ <option value="one_party_state">État à parti unique</option>
+ <option value="transitional">Gouvernement de transition</option>
+</select>
+<input id="nationalHeadOfState" maxlength="80" placeholder="Chef de l'État" style="width:100%;margin:5px 0">
+<input id="nationalHeadOfGovernment" maxlength="80" placeholder="Chef du gouvernement" style="width:100%;margin:5px 0">
+<button id="saveNationalGovernment" disabled>Enregistrer les institutions nationales</button>
+<div id="nationalGovernmentStatus" class="statusline" aria-live="polite">Seul le pays associé à votre compte peut modifier son gouvernement.</div>
+</div>
 <div class="online"><h2>DIPLOMATIE INTERNATIONALE</h2>
 <select id="diplomacyTarget"><option value="">Choisir un pays</option></select>
 <select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option><option value="peace">Traité de paix</option></select>
@@ -1162,6 +1179,14 @@ resize();requestAnimationFrame(loop);
 
   if(!snapshot||!snapshot.world)return;
   window.lastImperionSnapshot=snapshot;
+  const nationalGovernment=(snapshot.countryGovernments||[]).find(item=>item.country_code===selectedCountry);
+  const ownCountry=(snapshot.players||[]).some(item=>item.country_code===selectedCountry&&item.player_id===playerId);
+  const governmentLabels={presidential_republic:"République présidentielle",parliamentary_republic:"République parlementaire",constitutional_monarchy:"Monarchie constitutionnelle",absolute_monarchy:"Monarchie absolue",federation:"Fédération",one_party_state:"État à parti unique",transitional:"Gouvernement de transition"};
+  $('nationalGovernmentInfo').textContent=nationalGovernment?'État : '+selectedCountry+' · '+(governmentLabels[nationalGovernment.government_type]||nationalGovernment.government_type)+' · Légitimité : '+nationalGovernment.legitimacy+'/100 · Stabilité : '+nationalGovernment.stability+'/100':'Sélectionnez un État.';
+  $('nationalGovernmentType').value=nationalGovernment?.government_type||'transitional';
+  $('nationalHeadOfState').value=nationalGovernment?.head_of_state||'';
+  $('nationalHeadOfGovernment').value=nationalGovernment?.head_of_government||'';
+  $('saveNationalGovernment').disabled=!nationalGovernment||!ownCountry;
   const liberated=(snapshot.liberatedGovernments||[]).filter(item=>item.country_code===selectedCountry);
   const liberatedSelect=$('liberatedTerritory'),oldLiberated=liberatedSelect.value;
   liberatedSelect.innerHTML='<option value="">Choisir une province libérée</option>'+liberated.map(item=>'<option value="'+item.territory_id+'">'+provinceLabel(item.territory_id)+'</option>').join('');
@@ -1423,6 +1448,13 @@ $('militaryTechnology').addEventListener('change',()=>{if(window.lastImperionSna
 $('scienceTechnology').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)});
 $('researchScience').addEventListener('click',async()=>{try{const result=await api('/api/science/research',{method:'POST',body:JSON.stringify({technology:$('scienceTechnology').value})});renderWorld(result.snapshot);$('scienceResearchStatus').textContent='Découverte terminée : '+result.technology+' · niveau '+result.level+'.';}catch(e){$('scienceResearchStatus').textContent=e.message;}});
 $('researchMilitary').addEventListener('click',async()=>{try{const result=await api('/api/military/research',{method:'POST',body:JSON.stringify({technology:$('militaryTechnology').value})});renderWorld(result.snapshot);$('militaryResearchStatus').textContent='Recherche terminée : niveau '+result.level+'.';}catch(e){$('militaryResearchStatus').textContent=e.message;}});
+$('saveNationalGovernment').addEventListener('click',async()=>{
+  $('saveNationalGovernment').disabled=true;$('nationalGovernmentStatus').textContent='Enregistrement des institutions…';
+  try{
+   const result=await api('/api/government/update',{method:'POST',body:JSON.stringify({governmentType:$('nationalGovernmentType').value,headOfState:$('nationalHeadOfState').value,headOfGovernment:$('nationalHeadOfGovernment').value})});
+   renderWorld(result.snapshot);$('nationalGovernmentStatus').textContent='Institutions nationales enregistrées.';
+  }catch(error){$('nationalGovernmentStatus').textContent=error.message;$('saveNationalGovernment').disabled=false;}
+ });
 $('diplomacyPropose').addEventListener('click',async()=>{
   try{const result=await api('/api/diplomacy',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('diplomacyTarget').value,relation:$('diplomacyRelation').value})});renderWorld(result.snapshot);status(result.pending?'Proposition diplomatique envoyée. En attente de la réponse du pays.':'Relation diplomatique établie avec la nation IA.')}
   catch(e){$('diplomacyStatus').textContent=e.message}

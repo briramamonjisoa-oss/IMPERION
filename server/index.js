@@ -38,6 +38,16 @@ db.exec(`
     country_code TEXT NOT NULL UNIQUE,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS country_governments (
+    country_code TEXT PRIMARY KEY,
+    government_type TEXT NOT NULL DEFAULT 'transitional' CHECK(government_type IN ('presidential_republic','parliamentary_republic','constitutional_monarchy','absolute_monarchy','federation','one_party_state','transitional')),
+    head_of_state TEXT NOT NULL DEFAULT '',
+    head_of_government TEXT NOT NULL DEFAULT '',
+    legitimacy INTEGER NOT NULL DEFAULT 50 CHECK(legitimacy BETWEEN 0 AND 100),
+    stability INTEGER NOT NULL DEFAULT 50 CHECK(stability BETWEEN 0 AND 100),
+    founded_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS world (
     world_id INTEGER PRIMARY KEY CHECK (world_id = 1),
     food INTEGER NOT NULL,
@@ -620,6 +630,12 @@ const seedTerritories = db.transaction(() => {
   }
 });
 seedTerritories();
+const seedCountryGovernments=db.transaction(()=>{
+  const now=Date.now();
+  const insert=db.prepare("INSERT OR IGNORE INTO country_governments(country_code,government_type,head_of_state,head_of_government,legitimacy,stability,founded_at,updated_at) VALUES(?,'transitional','','',50,50,?,?)");
+  for(const country of countries)insert.run(country.code,now,now);
+});
+seedCountryGovernments();
 
 const provinceCenterCache=new Map();
 function provinceCenter(territoryId){
@@ -2280,6 +2296,7 @@ function getSnapshot() {
   const territoryGovernance=db.prepare("SELECT * FROM territory_governance ORDER BY territory_id").all();
   const resistanceMovements=db.prepare("SELECT * FROM resistance_movements ORDER BY updated_at DESC").all();
   const resistanceForces=db.prepare("SELECT * FROM resistance_forces ORDER BY updated_at DESC").all();
+  const countryGovernments=db.prepare("SELECT * FROM country_governments ORDER BY country_code").all();
   const liberatedGovernments=db.prepare("SELECT * FROM liberated_governments ORDER BY updated_at DESC").all();
   const regionalCouncils=db.prepare("SELECT * FROM regional_councils ORDER BY territory_id").all();
   const regionalElections=db.prepare("SELECT * FROM regional_elections ORDER BY held_at DESC LIMIT 100").all();
@@ -2298,7 +2315,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, liberatedGovernments, regionalCouncils, regionalElections, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3666,6 +3683,33 @@ const server = http.createServer((req, res) => {
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/government/update") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const playerId=authenticatedPlayerId(req);
+        const owner=playerId?db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId):null;
+        if(!owner)return json(res,403,{error:"Connectez-vous pour administrer votre gouvernement national."});
+        const governmentType=String(input.governmentType||"");
+        const allowed=["presidential_republic","parliamentary_republic","constitutional_monarchy","absolute_monarchy","federation","one_party_state","transitional"];
+        if(!allowed.includes(governmentType))return json(res,400,{error:"Forme de gouvernement invalide."});
+        const headOfState=String(input.headOfState||"").trim().slice(0,80);
+        const headOfGovernment=String(input.headOfGovernment||"").trim().slice(0,80);
+        const current=db.prepare("SELECT * FROM country_governments WHERE country_code=?").get(owner.country_code);
+        if(!current)return json(res,404,{error:"Fiche gouvernementale introuvable pour cet État."});
+        const now=Date.now();
+        db.prepare("UPDATE country_governments SET government_type=?,head_of_state=?,head_of_government=?,updated_at=? WHERE country_code=?")
+          .run(governmentType,headOfState,headOfGovernment,now,owner.country_code);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('government.updated',?,?)")
+          .run(JSON.stringify({countryCode:owner.country_code,governmentType,headOfState,headOfGovernment}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
