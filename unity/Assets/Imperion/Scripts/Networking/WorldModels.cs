@@ -73,6 +73,15 @@ namespace Imperion.Client
         public float x, y;
     }
 
+    [Serializable] public sealed class MoveUnitResult
+    {
+        public bool ok;
+        public string orderId;
+        public string groupId;
+        public string targetTerritory;
+        public WorldSnapshot snapshot;
+    }
+
     [Serializable] public sealed class BattleInfo
     {
         public string id;
