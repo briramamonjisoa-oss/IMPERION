@@ -50,3 +50,8 @@ test("balanced forces create a contested front", () => {
 test("empty fronts are safely abandoned", () => {
   assert.deepEqual(resolveCivilWarFront(0, 0), { governmentLosses: 0, rebelLosses: 0, controller: null, status: "abandoned" });
 });
+
+test("a faction wins immediately when the opposing front has no forces", () => {
+  assert.deepEqual(resolveCivilWarFront(25, 0), { governmentLosses: 0, rebelLosses: 0, controller: "government", status: "government_victory" });
+  assert.deepEqual(resolveCivilWarFront(0, 25), { governmentLosses: 0, rebelLosses: 0, controller: "rebel", status: "rebel_victory" });
+});
