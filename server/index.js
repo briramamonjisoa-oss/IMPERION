@@ -6354,6 +6354,53 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Création du front impossible."});}
     });return;
   }
+  if(req.method==="POST"&&url.pathname==="/api/units/move"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const playerId=authenticatedPlayerId(req);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type<>'villager' AND quantity>0").get(input.groupId,owner.country_code);
+        if(!group)return json(res,403,{error:"Cette armée ne vous appartient pas."});
+        const x=Number(input.x),y=Number(input.y);
+        if(!Number.isFinite(x)||!Number.isFinite(y)||x < -180||x > 180||y < -90||y > 90)
+          return json(res,400,{error:"Coordonnées de destination invalides."});
+        const battle=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id);
+        if(battle)return json(res,409,{error:"Une armée engagée dans une bataille ne peut pas recevoir d'ordre de déplacement."});
+        let targetTerritory=null;
+        for(const feature of provinceGeo.features){
+          const geometry=feature.geometry,properties=feature.properties||{};
+          if(!geometry||!properties.adm1_code)continue;
+          const control=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(properties.adm1_code);
+          if(!control||control.owner_country!==owner.country_code)continue;
+          const polygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
+          let inside=false;
+          for(const polygon of polygons){
+            if(!polygon||!polygon.length||!pointInRing(x,y,polygon[0]))continue;
+            let hole=false;
+            for(let h=1;h<polygon.length;h++)if(pointInRing(x,y,polygon[h])){hole=true;break;}
+            if(!hole){inside=true;break;}
+          }
+          if(inside){targetTerritory=properties.adm1_code;break;}
+        }
+        if(!targetTerritory)return json(res,409,{error:"Les déplacements directs sont limités à vos provinces contrôlées. Utilisez les campagnes militaires pour avancer en territoire ennemi."});
+        const route=landRouter.buildRoute({x:group.x,y:group.y},{x,y});
+        if(!route||!route.length)return json(res,409,{error:"Aucun itinéraire terrestre praticable vers cette destination."});
+        const now=Date.now(),orderId=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress,status) VALUES(?,?,?,'move',?,?,?,?,?,0,'moving')").run(orderId,group.id,owner.country_code,x,y,now,now,JSON.stringify(route));
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.unit_move_order',?,?)").run(JSON.stringify({orderId,groupId:group.id,countryCode:owner.country_code,targetTerritory,x,y}),now);
+        })();
+        const snapshot=advanceWorld();
+        broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,orderId,groupId:group.id,targetTerritory,target:{x,y},snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Ordre de déplacement impossible."});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/military/campaigns/order"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
