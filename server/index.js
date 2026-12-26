@@ -754,6 +754,39 @@ function advanceAI(timestamp) {
     }
     const owner=db.prepare("SELECT 1 FROM players WHERE country_code=?").get(ai.country_code);
     if(owner){db.prepare("DELETE FROM ai_countries WHERE country_code=?").run(ai.country_code);continue;}
+    // AI governments negotiate limited pacts with other AI states. They never
+    // create wars autonomously through this routine.
+    const aiNeighbours=db.prepare("SELECT country_code,personality FROM ai_countries WHERE country_code<>? ORDER BY country_code").all(ai.country_code);
+    const ownProvinces=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(ai.country_code);
+    const ownCenters=ownProvinces.map(row=>provinceCenter(row.territory_id)).filter(Boolean);
+    const diplomaticCandidates=aiNeighbours.map(candidate=>{
+      const existing=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1")
+        .get(ai.country_code,candidate.country_code,candidate.country_code,ai.country_code);
+      if(existing)return null;
+      const atWarWithCandidate=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
+        .get(ai.country_code,candidate.country_code,candidate.country_code,ai.country_code));
+      if(atWarWithCandidate)return null;
+      const candidateProvinces=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(candidate.country_code);
+      const candidateCenters=candidateProvinces.map(row=>provinceCenter(row.territory_id)).filter(Boolean);
+      let distance=Infinity;
+      for(const a of ownCenters)for(const b of candidateCenters){
+        const d=Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y);
+        if(d<distance)distance=d;
+      }
+      const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
+        .get(ai.country_code,ai.country_code,ai.country_code,ai.country_code,candidate.country_code,candidate.country_code));
+      return {candidate,distance,sharedEnemy};
+    }).filter(Boolean).sort((a,b)=>(b.sharedEnemy?1:0)-(a.sharedEnemy?1:0)||a.distance-b.distance);
+    const diplomaticTarget=diplomaticCandidates.find(item=>item.sharedEnemy||ai.personality!=="military");
+    if(diplomaticTarget&&diplomaticTarget.distance<90){
+      const relation=diplomaticTarget.sharedEnemy?"alliance":"non_aggression";
+      const now=timestamp;
+      const relationId=crypto.randomUUID();
+      db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'active',?)")
+        .run(relationId,ai.country_code,diplomaticTarget.candidate.country_code,relation,now);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_pact',?,?)")
+        .run(JSON.stringify({id:relationId,from:ai.country_code,to:diplomaticTarget.candidate.country_code,relation,sharedEnemy:diplomaticTarget.sharedEnemy}),now);
+    }
     ensureEconomy(ai.country_code,timestamp);ensurePopulation(ai.country_code,timestamp);
     const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
     const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(ai.country_code);
