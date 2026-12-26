@@ -2022,6 +2022,49 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
+  if(req.method==="POST"&&url.pathname==="/api/battle-reinforce"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.battleId);
+        const support=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if(!owner||!battle||!support||support.country_code!==owner.country_code)
+          return json(res,403,{error:"Bataille ou groupe de renfort non autorisé"});
+        const isAttacker=battle.attacker_country===owner.country_code;
+        if(!isAttacker&&battle.defender_country!==owner.country_code)
+          return json(res,403,{error:"Votre pays ne participe pas à cette bataille"});
+        const engagedId=isAttacker?battle.attacker_group_id:battle.defender_group_id;
+        const engaged=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(engagedId,owner.country_code);
+        if(!engaged)return json(res,409,{error:"Le groupe engagé n'est plus disponible"});
+        if(support.id===engaged.id)return json(res,409,{error:"Ce groupe combat déjà"});
+        if(support.unit_type!==engaged.unit_type)
+          return json(res,409,{error:"Les renforts doivent être du même type que le groupe engagé"});
+        if(support.quantity<1)return json(res,409,{error:"Aucun soldat disponible dans ce groupe"});
+        if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(support.id,support.id))
+          return json(res,409,{error:"Ce groupe est déjà engagé dans une autre bataille"});
+        if(db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(support.id)||
+           db.prepare("SELECT 1 FROM worker_orders WHERE group_id=?").get(support.id))
+          return json(res,409,{error:"Le groupe doit être libre de tout ordre avant de renforcer la bataille"});
+        const distance=Math.hypot(support.x-battle.x,support.y-battle.y);
+        if(distance>2.5)return json(res,409,{error:"Le groupe de renfort est trop éloigné du champ de bataille"});
+        const quantity=support.quantity,timestamp=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_groups SET quantity=quantity+? WHERE id=?").run(quantity,engaged.id);
+          db.prepare("DELETE FROM unit_groups WHERE id=?").run(support.id);
+          db.prepare("DELETE FROM battle_group_orders WHERE group_id=?").run(support.id);
+          db.prepare("DELETE FROM battle_special_orders WHERE group_id=?").run(support.id);
+          db.prepare("DELETE FROM battle_assault_orders WHERE group_id=?").run(support.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.reinforced',?,?)")
+            .run(JSON.stringify({battleId:battle.id,countryCode:owner.country_code,unitType:support.unit_type,quantity,engagedGroupId:engaged.id}),timestamp);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,reinforced:quantity,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if (req.method === "POST" && url.pathname === "/api/attack") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
