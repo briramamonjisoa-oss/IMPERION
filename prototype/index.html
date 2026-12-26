@@ -43,6 +43,13 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <div class="online"><h2>ÉCONOMIE PROVINCIALE</h2>
 <select id="provinceEconomySelect" aria-label="Choisir une province pour consulter son économie"><option value="">Choisir une province contrôlée</option></select>
 <div id="provinceEconomyInfo" class="statusline" aria-live="polite">Les données économiques locales apparaîtront ici.</div>
+<div class="controls" style="flex-wrap:wrap;margin-top:8px">
+<button type="button" data-province-upgrade="agriculture">Améliorer ferme</button>
+<button type="button" data-province-upgrade="forestry">Développer forêt</button>
+<button type="button" data-province-upgrade="mining">Améliorer mine</button>
+<button type="button" data-province-upgrade="development">Développer province</button>
+</div>
+<div id="provinceUpgradeStatus" class="statusline" aria-live="polite">Sélectionnez une province pour lancer une amélioration.</div>
 </div>
 <div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
 <select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
@@ -942,6 +949,20 @@ $('recruitButton').addEventListener('click',async()=>{
   catch(e){status(e.message)}
  });
  $('provinceEconomySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderProvinceEconomy(window.lastImperionSnapshot,(window.lastImperionSnapshot.territories||[]).filter(t=>t.owner_country===selectedCountry))});
+ document.querySelectorAll('[data-province-upgrade]').forEach(button=>button.addEventListener('click',async()=>{
+  const territoryId=$('provinceEconomySelect').value,upgradeType=button.dataset.provinceUpgrade;
+  if(!territoryId){$('provinceUpgradeStatus').textContent='Choisissez d’abord une province contrôlée.';return;}
+  document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=true);
+  $('provinceUpgradeStatus').textContent='Amélioration en cours…';
+  try{
+   const result=await api('/api/province-upgrade',{method:'POST',body:JSON.stringify({playerId,territoryId,upgradeType})});
+   renderWorld(result.snapshot);
+   $('provinceEconomySelect').value=territoryId;
+   renderProvinceEconomy(result.snapshot,(result.snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry));
+   $('provinceUpgradeStatus').textContent='Amélioration terminée. La prospérité provinciale a progressé.';
+  }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
+  finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
+ }));
  $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['palisade','stone_wall','watchtower','fortress','town_center'].includes($('buildingSelect').value)?'block':'none'});
  $('constructionProject').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
  $('constructionWorkerGroup').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
