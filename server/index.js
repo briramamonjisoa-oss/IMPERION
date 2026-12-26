@@ -518,6 +518,10 @@ const BUILDINGS = {
   market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500, requiresTerritory: true },
   town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000, requiresTerritory: true },
+  school: { label: "École", cost: { wood: 70, stone: 55, gold: 20 }, duration: 180, production: {}, requiresTerritory: true, cityHappiness: 2 },
+  hospital: { label: "Hôpital", cost: { wood: 90, stone: 80, gold: 35 }, duration: 240, production: {}, requiresTerritory: true, cityHappiness: 3 },
+  civic_hall: { label: "Administration urbaine", cost: { wood: 80, stone: 100, gold: 50 }, duration: 210, production: {}, requiresTerritory: true, cityHappiness: 1 },
+  workshop: { label: "Atelier artisanal", cost: { wood: 65, stone: 45, gold: 15 }, duration: 150, production: { gold: 1 }, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
@@ -1430,6 +1434,8 @@ function advanceWorld() {
       WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity
       FROM buildings WHERE territory_id=? AND durability>0`).get(city.territory_id).capacity;
     const capacity=5000+housing;
+    const civic=db.prepare("SELECT building_type,COUNT(*) AS count FROM buildings WHERE territory_id=? AND durability>0 AND building_type IN ('school','hospital','civic_hall') GROUP BY building_type").all(city.territory_id);
+    const civicBonus=civic.reduce((sum,row)=>sum+(BUILDINGS[row.building_type]?.cityHappiness||0)*row.count,0);
     const consumption=Math.ceil(city.population/1000)*2*hours;
     const fed=(economy?.food||0)>=consumption;
     if(consumption>0)db.prepare("UPDATE country_economy SET food=MAX(0,food-?) WHERE country_code=?").run(consumption,city.country_code);
@@ -1438,7 +1444,7 @@ function advanceWorld() {
     const growth=Math.min(rate*hours,room);
     const nextPopulation=city.population+growth;
     const nextLevel=nextPopulation>=100000?5:nextPopulation>=25000?4:nextPopulation>=5000?3:nextPopulation>=1500?2:1;
-    const nextHappiness=Math.max(10,Math.min(100,(city.happiness||65)+(fed?Math.min(2,hours):-Math.min(4,hours))-(room===0?Math.min(2,hours):0)));
+    const nextHappiness=Math.max(10,Math.min(100,(city.happiness||65)+(fed?Math.min(2,hours):-Math.min(4,hours))-(room===0?Math.min(2,hours):0)+Math.min(3,civicBonus)*Math.min(1,hours)));
     const prosperityChange=nextHappiness>=70?Math.min(2,hours):nextHappiness<40?-Math.min(3,hours):0;
     db.prepare("UPDATE cities SET population=?,level=?,happiness=?,prosperity=MAX(0,MIN(100,prosperity+?)),last_growth_at=? WHERE id=?")
       .run(nextPopulation,nextLevel,nextHappiness,prosperityChange,city.last_growth_at+hours*3_600_000,city.id);
