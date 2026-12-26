@@ -84,6 +84,8 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Let warship escorts fight pirates and protect convoy cargo, with possible escort losses.
 - [x] Add persistent fleet movement orders between operational ports.
 - [x] Add server-resolved naval battle rounds between warship fleets in the same port.
+- [x] Add four server-validated naval battle doctrines (aggressive, balanced, defensive, evasive) and apply their attack/defense modifiers to each battle round.
+- [x] Record naval battle outcomes, emit winner/draw events, and clear obsolete doctrine orders when a battle resolves.
 - [x] Add server-computed live positions and visible moving fleet markers on the world map.
 - [x] Add player-to-player open-water interception within a limited engagement range.
 - [x] Add coarse ocean-grid sea-lane routing around mapped land cells.
