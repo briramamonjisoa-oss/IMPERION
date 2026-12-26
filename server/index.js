@@ -528,7 +528,7 @@ db.exec(`
     proposer_country TEXT NOT NULL,
     partner_country TEXT NOT NULL,
     proposer_role TEXT NOT NULL CHECK(proposer_role IN ('exporter','importer')),
-    resource TEXT NOT NULL CHECK(resource IN ('food','wood','stone','gold','iron','coal','oil')),
+    resource TEXT NOT NULL CHECK(resource IN ('food','wood','stone','iron','coal','oil')),
     unit_price INTEGER NOT NULL CHECK(unit_price BETWEEN 1 AND 100000),
     daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 100000),
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','rejected','cancelled','expired')),
@@ -3185,7 +3185,7 @@ const server = http.createServer((req, res) => {
         const resource=input.resource;
         const price=Number(input.unitPrice),limit=Number(input.dailyLimit);
         const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
-        if(!owner||!exists||target===owner.country_code||!["exporter","importer"].includes(role)||!["food","wood","stone","gold","iron","coal","oil"].includes(resource)||!Number.isInteger(price)||price<1||price>100000||!Number.isInteger(limit)||limit<1||limit>100000)
+        if(!owner||!exists||target===owner.country_code||!["exporter","importer"].includes(role)||!["food","wood","stone","iron","coal","oil"].includes(resource)||!Number.isInteger(price)||price<1||price>100000||!Number.isInteger(limit)||limit<1||limit>100000)
           return json(res,400,{error:"Proposition commerciale invalide."});
         const war=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1").get(owner.country_code,target,target,owner.country_code);
         if(war)return json(res,409,{error:"Un accord commercial est impossible entre pays en guerre."});
