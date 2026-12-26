@@ -523,6 +523,33 @@ db.exec(`
     founder_country TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS world_summits (
+    id TEXT PRIMARY KEY,
+    host_country TEXT NOT NULL,
+    title TEXT NOT NULL,
+    agenda TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','active','completed','cancelled')),
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_summit_attendees (
+    summit_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    joined_at INTEGER NOT NULL,
+    PRIMARY KEY(summit_id,country_code)
+  );
+  CREATE TABLE IF NOT EXISTS diplomatic_crises (
+    id TEXT PRIMARY KEY,
+    initiator_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 3),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','deescalated','escalated','expired')),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+
   CREATE TABLE IF NOT EXISTS diplomatic_trade_agreements (
     id TEXT PRIMARY KEY,
     proposer_country TEXT NOT NULL,
@@ -4096,6 +4123,111 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,...operation,report:report?JSON.parse(report.report_data):null,reportExpiresAt:report?.expires_at||null,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Opération de renseignement impossible."});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/world/powers"){
+    const rows=db.prepare(`SELECT country_code FROM players UNION SELECT country_code FROM ai_countries UNION SELECT country_code FROM country_economy UNION SELECT country_code FROM country_population`).all();
+    const powers=rows.map(({country_code})=>{
+      const eco=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country_code)||{};
+      const pop=db.prepare("SELECT population FROM country_population WHERE country_code=?").get(country_code)?.population||0;
+      const military=db.prepare("SELECT COALESCE(SUM(quantity),0) AS units FROM unit_groups WHERE country_code=?").get(country_code).units;
+      const industry=db.prepare("SELECT COALESCE(electricity,0)+COALESCE(steel,0)*2+COALESCE(fuel,0)+COALESCE(machinery,0)*2 AS score FROM country_industry WHERE country_code=?").get(country_code)?.score||0;
+      const tech=db.prepare("SELECT COALESCE(SUM(level),0) AS score FROM military_technologies WHERE country_code=?").get(country_code).score+
+        db.prepare("SELECT COALESCE(SUM(level),0) AS score FROM scientific_research WHERE country_code=?").get(country_code).score;
+      const emb=db.prepare("SELECT COALESCE(SUM(level*20+influence),0) AS score FROM diplomatic_embassies WHERE sending_country=?").get(country_code).score;
+      const allies=db.prepare("SELECT COUNT(*) AS n FROM diplomacy WHERE status='active' AND relation='alliance' AND (from_country=? OR to_country=?)").get(country_code,country_code).n;
+      const economyScore=Math.max(0,(eco.food||0)+(eco.wood||0)+(eco.stone||0)+(eco.gold||0)*2+(eco.iron||0)*2+(eco.coal||0)+(eco.oil||0)*2);
+      const militaryScore=military*8+tech*18;
+      const diplomaticScore=emb+allies*35+db.prepare("SELECT COUNT(*) AS n FROM organization_members WHERE country_code=?").get(country_code).n*25;
+      const score=Math.round(Math.sqrt(Math.max(0,pop))*2+economyScore*.08+industry*.5+militaryScore+diplomaticScore);
+      return {countryCode:country_code,population:pop,score,economyScore:Math.round(economyScore),militaryScore:Math.round(militaryScore),diplomaticScore:Math.round(diplomaticScore)};
+    }).sort((a,b)=>b.score-a.score).map((item,index)=>({...item,rank:index+1,status:index<3?"Grande puissance mondiale":index<8?"Puissance régionale":"Puissance émergente"}));
+    return json(res,200,{ok:true,powers});
+  }
+  if(req.method==="GET"&&url.pathname==="/api/diplomacy/summits"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const now=Date.now();
+    db.prepare("UPDATE world_summits SET status='completed' WHERE status IN ('open','active') AND ends_at<=?").run(now);
+    const summits=db.prepare("SELECT s.*,COUNT(a.country_code) AS attendee_count,MAX(CASE WHEN a.country_code=? THEN 1 ELSE 0 END) AS joined FROM world_summits s LEFT JOIN world_summit_attendees a ON a.summit_id=s.id WHERE s.status IN ('open','active') OR s.host_country=? OR EXISTS(SELECT 1 FROM world_summit_attendees mine WHERE mine.summit_id=s.id AND mine.country_code=?) GROUP BY s.id ORDER BY s.starts_at LIMIT 100").all(owner.country_code,owner.country_code,owner.country_code);
+    const crises=db.prepare("SELECT * FROM diplomatic_crises WHERE status='active' AND (initiator_country=? OR target_country=?) ORDER BY created_at DESC").all(owner.country_code,owner.country_code);
+    return json(res,200,{ok:true,summits,crises});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/summit"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const title=String(input.title||"").trim().slice(0,100),agenda=String(input.agenda||"").trim().slice(0,1000);
+        const startsAt=Number(input.startsAt||Date.now()+60*60*1000),duration=Number(input.durationHours||24);
+        if(!owner||title.length<5||agenda.length<10||!Number.isFinite(startsAt)||startsAt<Date.now()||!Number.isInteger(duration)||duration<1||duration>168)return json(res,400,{error:"Sommet invalide : titre, ordre du jour et dates requis."});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("INSERT INTO world_summits(id,host_country,title,agenda,status,starts_at,ends_at,created_at) VALUES(?,?,?,?,'open',?,?,?)").run(id,owner.country_code,title,agenda,startsAt,startsAt+duration*3600000,now);
+          db.prepare("INSERT INTO world_summit_attendees(summit_id,country_code,joined_at) VALUES(?,?,?)").run(id,owner.country_code,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.world_summit_created',?,?)").run(JSON.stringify({summitId:id,host:owner.country_code,title}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,summitId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Création du sommet impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/summit/join"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const summit=db.prepare("SELECT * FROM world_summits WHERE id=? AND status='open' AND starts_at>? AND ends_at>?").get(input.summitId,Date.now()-1,Date.now());
+        if(!owner||!summit)return json(res,404,{error:"Sommet indisponible ou connexion requise."});
+        db.prepare("INSERT OR IGNORE INTO world_summit_attendees(summit_id,country_code,joined_at) VALUES(?,?,?)").run(summit.id,owner.country_code,Date.now());
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,summitId:summit.id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Inscription au sommet impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/crisis"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||""),subject=String(input.subject||"").trim().slice(0,180),severity=Number(input.severity||1);
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!exists||target===owner.country_code||subject.length<8||![1,2,3].includes(severity))return json(res,400,{error:"Crise diplomatique invalide."});
+        const active=db.prepare("SELECT COUNT(*) AS n FROM diplomatic_crises WHERE status='active' AND (initiator_country=? OR target_country=?)").get(owner.country_code,owner.country_code).n;
+        if(active>=3)return json(res,409,{error:"Votre pays est déjà impliqué dans trois crises actives."});
+        const goldCost=severity*150;ensureEconomy(owner.country_code);
+        const id=crypto.randomUUID(),now=Date.now();
+        const result=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(goldCost,owner.country_code,goldCost);
+        if(result.changes!==1)return json(res,409,{error:"Or insuffisant pour soutenir cette initiative diplomatique.",requiredGold:goldCost});
+        db.prepare("INSERT INTO diplomatic_crises(id,initiator_country,target_country,subject,severity,status,created_at) VALUES(?,?,?,?,?,'active',?)").run(id,owner.country_code,target,subject,severity,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.crisis_opened',?,?)").run(JSON.stringify({crisisId:id,from:owner.country_code,to:target,severity}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,crisisId:id,goldCost,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Ouverture de crise impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/crisis/respond"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const crisis=db.prepare("SELECT * FROM diplomatic_crises WHERE id=? AND status='active'").get(input.crisisId);
+        if(!owner||!crisis||crisis.target_country!==owner.country_code)return json(res,403,{error:"Crise introuvable ou accès refusé."});
+        if(!["deescalate","escalate"].includes(input.decision))return json(res,400,{error:"Décision attendue : deescalate ou escalate."});
+        const now=Date.now(),status=input.decision==="deescalate"?"deescalated":"escalated";
+        db.prepare("UPDATE diplomatic_crises SET status=?,resolved_at=? WHERE id=? AND status='active'").run(status,now,crisis.id);
+        if(status==="escalated"){
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.crisis_escalated',?,?)").run(JSON.stringify({crisisId:crisis.id,from:crisis.initiator_country,to:crisis.target_country,severity:Math.min(3,crisis.severity+1)}),now);
+        }else{
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.crisis_deescalated',?,?)").run(JSON.stringify({crisisId:crisis.id,by:owner.country_code}),now);
+        }
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,status,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Réponse à la crise impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/embassy"){
