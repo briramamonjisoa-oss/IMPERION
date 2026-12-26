@@ -31,15 +31,120 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="accountLogout" type="button" style="width:100%;margin-top:5px">Déconnexion</button>
 <div class="statusline" id="accountStatus">Créez un compte pour retrouver votre progression sur un autre appareil.</div>
 </div>
+<div class="online"><h2>GOUVERNEMENT NATIONAL</h2>
+<div id="nationalGovernmentInfo" class="statusline" aria-live="polite">Fiche institutionnelle de l'État sélectionné.</div>
+<label for="nationalGovernmentType">Forme de gouvernement</label>
+<select id="nationalGovernmentType">
+ <option value="presidential_republic">République présidentielle</option>
+ <option value="parliamentary_republic">République parlementaire</option>
+ <option value="constitutional_monarchy">Monarchie constitutionnelle</option>
+ <option value="absolute_monarchy">Monarchie absolue</option>
+ <option value="federation">Fédération</option>
+ <option value="one_party_state">État à parti unique</option>
+ <option value="transitional">Gouvernement de transition</option>
+</select>
+<input id="nationalHeadOfState" maxlength="80" placeholder="Chef de l'État" style="width:100%;margin:5px 0">
+<input id="nationalHeadOfGovernment" maxlength="80" placeholder="Chef du gouvernement" style="width:100%;margin:5px 0">
+<button id="saveNationalGovernment" disabled>Enregistrer les institutions nationales</button>
+<div id="nationalGovernmentStatus" class="statusline" aria-live="polite">Seul le pays associé à votre compte peut modifier son gouvernement.</div>
+</div>
 <div class="online"><h2>DIPLOMATIE INTERNATIONALE</h2>
 <select id="diplomacyTarget"><option value="">Choisir un pays</option></select>
-<select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option></select>
+<select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option><option value="peace">Traité de paix</option></select>
 <button id="diplomacyPropose" disabled>Envoyer la proposition</button>
 <div class="statusline" id="diplomacyStatus">Les propositions entre joueurs nécessitent leur accord.</div>
 <div id="diplomacyIncoming" class="statusline">Aucune proposition reçue.</div>
 <div id="diplomacyActive" class="statusline">Aucune relation diplomatique active.</div>
 </div>
-<div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div><div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
+<div class="online"><h2>ORGANISATIONS INTERNATIONALES</h2>
+<input id="organizationName" maxlength="60" placeholder="Nom de l'organisation" style="width:100%;margin:5px 0">
+<button id="createOrganization" disabled>Fonder une organisation</button>
+<select id="organizationSelect"><option value="">Mes organisations</option></select>
+<select id="organizationInviteTarget"><option value="">Pays joueur à inviter</option></select>
+<button id="inviteOrganizationMember" disabled>Inviter le pays sélectionné</button>
+<select id="organizationSanctionTarget"><option value="">Pays à sanctionner collectivement</option></select>
+<button id="organizationSanction" disabled>Appliquer des sanctions (7 jours)</button>
+<div id="organizationStatus" class="statusline">Les organisations peuvent coordonner leurs membres et appliquer des sanctions collectives.</div>
+</div>
+<div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div>
+<div class="online"><h2>ÉCONOMIE PROVINCIALE</h2>
+<select id="provinceEconomySelect" aria-label="Choisir une province pour consulter son économie"><option value="">Choisir une province contrôlée</option></select>
+<div id="provinceEconomyInfo" class="statusline" aria-live="polite">Les données économiques locales apparaîtront ici.</div>
+<div class="controls" style="flex-wrap:wrap;margin-top:8px">
+<button type="button" data-province-upgrade="agriculture">Améliorer ferme</button>
+<button type="button" data-province-upgrade="forestry">Développer forêt</button>
+<button type="button" data-province-upgrade="mining">Améliorer mine</button>
+<button type="button" data-province-upgrade="development">Développer province</button>
+</div>
+<div id="provinceUpgradeStatus" class="statusline" aria-live="polite">Sélectionnez une province pour lancer une amélioration.</div>
+<div id="territoryAdministrationControls" style="margin-top:12px;padding-top:10px;border-top:1px solid #34414b">
+ <b>ADMINISTRATION NATIONALE DE LA PROVINCE</b>
+ <div id="territoryAdministrationInfo" class="statusline">Administration provinciale.</div>
+ <select id="territoryAdministrationModel"><option value="centralized">Administration centralisée</option><option value="decentralized">Administration décentralisée</option><option value="autonomous">Autonomie régionale</option></select>
+ <select id="territoryAdministrationLevel"><option value="1">Niveau 1</option><option value="2">Niveau 2</option><option value="3">Niveau 3</option><option value="4">Niveau 4</option><option value="5">Niveau 5</option></select>
+ <input id="territoryGovernorName" maxlength="80" placeholder="Nom du gouverneur / administrateur" style="width:100%;margin:5px 0">
+ <button type="button" id="saveTerritoryAdministration">Enregistrer l'administration</button>
+ <div id="territoryAdministrationStatus" class="statusline">Amélioration : 60 or, 30 bois et 25 pierre par niveau.</div>
+</div>
+<div id="occupationGovernanceControls" style="display:none;margin-top:10px">
+ <b>ADMINISTRATION DE LA PROVINCE OCCUPÉE</b>
+ <select id="occupationPolicy" aria-label="Politique de gouvernance">
+  <option value="autonomy">Autonomie locale</option>
+  <option value="integration">Intégration administrative</option>
+  <option value="military">Administration militaire</option>
+ </select>
+ <select id="occupationAdministrationLevel" aria-label="Niveau administratif">
+  <option value="1">Administration niveau 1</option><option value="2">Administration niveau 2</option><option value="3">Administration niveau 3</option><option value="4">Administration niveau 4</option><option value="5">Administration niveau 5</option>
+ </select>
+ <button type="button" id="saveOccupationGovernance">Appliquer la gouvernance</button>
+ <div id="occupationGovernanceStatus" class="statusline" aria-live="polite">Choisissez une politique et un niveau administratif.</div>
+</div>
+</div>
+<div class="online"><h2>MOUVEMENTS DE LIBÉRATION</h2>
+<select id="resistanceTerritory" aria-label="Province occupée à soutenir"><option value="">Choisir un ancien territoire</option></select>
+<div id="resistanceInfo" class="statusline" aria-live="polite">Les territoires occupés de votre ancien pays apparaîtront ici.</div>
+<select id="resistanceSupportLevel" aria-label="Niveau de soutien"><option value="1">Soutien limité · 100 or, 50 bois</option><option value="2">Soutien renforcé · 200 or, 100 bois</option><option value="3">Soutien majeur · 300 or, 150 bois</option></select>
+<button type="button" id="supportResistance" disabled>Soutenir le mouvement</button>
+<div id="resistanceStatus" class="statusline" aria-live="polite">Le soutien augmente la capacité de résistance et le risque de soulèvement.</div>
+</div>
+<div class="online"><h2>RECONSTRUCTION APRÈS INDÉPENDANCE</h2>
+<select id="liberatedTerritory" aria-label="Province libérée"><option value="">Choisir une province libérée</option></select>
+<div id="liberatedGovernmentInfo" class="statusline" aria-live="polite">Les institutions et l'autonomie des provinces libérées apparaîtront ici.</div>
+<div class="controls" style="flex-wrap:wrap">
+ <button type="button" data-liberation-action="institutions">Développer les institutions</button>
+ <button type="button" data-liberation-action="infrastructure">Reconstruire les infrastructures</button>
+ <button type="button" data-liberation-action="autonomy">Renforcer l'autonomie locale</button>
+</div>
+<div id="liberatedReconstructionStatus" class="statusline" aria-live="polite">Chaque action consomme des ressources nationales.</div>
+</div>
+<div class="online"><h2>CONSEILS RÉGIONAUX ET ÉLECTIONS</h2>
+<div id="regionalCouncilInfo" class="statusline" aria-live="polite">Les conseils régionaux et leurs élections seront affichés ici.</div>
+<button type="button" id="establishRegionalCouncil" disabled>Établir un conseil régional · 180 or, 80 bois, 100 pierre</button>
+<div id="regionalCouncilStatus" class="statusline" aria-live="polite">Les élections régionales sont simulées tous les 30 jours de jeu.</div>
+</div>
+<div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
+<div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
+<select id="disasterRepairBuilding" aria-label="Bâtiment à réparer"><option value="">Choisir un bâtiment endommagé</option></select>
+<select id="disasterReliefWorkers" aria-label="Groupe de villageois pour les secours"><option value="">Mobiliser des villageois (facultatif)</option></select>
+<button id="repairDisasterBuilding" disabled>Réparer / reconstruire le bâtiment</button>
+<div id="disasterRepairStatus" class="statusline" aria-live="polite">Les hôpitaux et administrations locales réduisent le coût des réparations.</div>
+</div>
+<div class="online"><h2>RESSOURCES NATURELLES</h2>
+<div id="naturalResourcesInfo" class="statusline">Réserves, exploitation et renouvellement des ressources.</div>
+</div>
+<div class="online"><h2>POPULATION CIVILE</h2>
+<div id="demographyInfo" class="statusline">Naissances, migrations, emploi, santé et éducation seront calculés pour chaque ville.</div>
+</div>
+<div class="online"><h2>VILLES ET DÉMOGRAPHIE</h2>
+<select id="citySelect" aria-label="Choisir une ville"><option value="">Choisir une ville</option></select>
+<div id="cityInfo" class="statusline" aria-live="polite">Les villes de votre pays apparaîtront ici.</div>
+</div>
+<div class="online"><h2>ÂGES ET PROGRESSION HISTORIQUE</h2>
+<div id="eraStatus" class="statusline">Votre civilisation commence dans l'Antiquité.</div>
+<button id="advanceEra" disabled>Faire progresser la civilisation</button>
+<div id="eraCost" class="statusline">Les époques successives demandent des ressources et des recherches.</div>
+</div>
+<div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="school">École — bonheur</option><option value="hospital">Hôpital — bonheur</option><option value="civic_hall">Administration urbaine — bonheur</option><option value="trade_post">Comptoir commercial</option><option value="fire_station">Caserne de pompiers</option><option value="ambulance_depot">Centre médical et ambulances</option><option value="flood_pump">Station de pompage anti-inondation</option><option value="emergency_barracks">Caserne de protection civile</option><option value="evacuation_center">Centre d'évacuation</option><option value="command_center">Centre de commandement des secours</option><option value="workshop">Atelier artisanal — or</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="university">Université scientifique</option><option value="research_center">Centre de recherche</option><option value="barracks">Caserne militaire</option><option value="military_academy">Académie militaire</option><option value="armory">Arsenal</option><option value="foundry">Fonderie d’artillerie</option><option value="motor_works">Usine de véhicules</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
 <select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
 <select id="constructionWorkerGroup"><option value="">Groupe de villageois à affecter</option></select>
 <button id="assignConstructionWorkers" disabled>Affecter les ouvriers</button>
@@ -50,6 +155,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="roadTo"><option value="">Ville d'arrivée</option></select>
 <button id="buildRoad" disabled>Construire une route</button>
 <div class="statusline" id="roadStatus">Reliez vos villes pour développer le commerce.</div>
+</div>
+<div class="online"><h2>MARCHÉ MONDIAL</h2>
+<div id="worldMarketInfo" class="statusline">Prix mondiaux calculés selon les stocks connus.</div>
+<select id="embargoTarget"><option value="">Pays visé par un embargo</option></select>
+<button id="declareEmbargo" disabled>Déclarer un embargo de 7 jours</button>
+<div id="embargoStatus" class="statusline">Un embargo bloque les nouvelles offres et les échanges en attente entre les deux pays.</div>
 </div>
 <div class="online"><h2>OFFRES COMMERCIALES ENTRE NATIONS</h2>
 <select id="tradeTarget"><option value="">Pays destinataire</option></select>
@@ -109,6 +220,31 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
 <div class="statusline" id="formationStatus">Choisissez une formation, puis donnez un ordre sur la carte mondiale.</div>
+
+<div class="selection"><h2>SCIENCES ET DÉCOUVERTES</h2>
+<div id="scienceStatus" class="statusline">Construisez une université pour développer vos connaissances.</div>
+<select id="scienceTechnology"><option value="agriculture">Agriculture avancée</option><option value="medicine">Médecine</option><option value="mathematics">Mathématiques</option><option value="architecture">Architecture</option><option value="navigation">Navigation</option><option value="mechanics">Mécanique</option><option value="chemistry">Chimie</option><option value="electricity">Électricité</option><option value="computing">Informatique</option><option value="aerospace">Aérospatiale</option></select>
+<button id="researchScience" disabled>Financer la découverte</button>
+<div id="scienceResearchStatus" class="statusline">Les découvertes sont limitées par votre époque et votre niveau scientifique.</div>
+</div>
+<div class="selection"><h2>INDUSTRIE ET TECHNOLOGIES MILITAIRES</h2>
+<div id="militaryIndustryStatus" class="statusline">Stocks d'armes, d'armures, d'artillerie et de véhicules.</div>
+<select id="militaryTechnology"><option value="metallurgy">Métallurgie</option><option value="tactics">Tactiques militaires</option><option value="engineering">Ingénierie militaire</option></select>
+<button id="researchMilitary" disabled>Rechercher le niveau suivant</button>
+<div id="militaryResearchStatus" class="statusline">Une académie militaire est nécessaire pour les recherches.</div>
+</div>
+<div class="selection"><h2>ÉTAT-MAJOR ET LOGISTIQUE</h2>
+<input id="commanderName" maxlength="50" placeholder="Nom du général ou maréchal">
+<select id="commanderRank"><option value="general">Général · 180 or + 25 fer</option><option value="marshal">Maréchal · 400 or + 80 fer</option></select>
+<button id="appointCommander" disabled>Nommer le commandant</button>
+<select id="commanderSelect"><option value="">Choisir un commandant</option></select>
+<select id="commandGroupSelect"><option value="">Choisir un groupe militaire</option></select>
+<button id="assignCommander" disabled>Affecter le commandant</button>
+<select id="resupplyGroupSelect"><option value="">Groupe à ravitailler</option></select>
+<select id="resupplyDays"><option value="1">1 jour</option><option value="3" selected>3 jours</option><option value="5">5 jours</option><option value="7">7 jours</option></select>
+<button id="resupplyArmy" disabled>Ravitailler</button>
+<div id="militaryCommandStatus" class="statusline">Les généraux commandent jusqu'à 3 groupes; le maréchal jusqu'à 8. Le manque de nourriture réduit le moral.</div>
+</div>
 <div class="selection"><h2>GARNISONS ET FRONTIÈRES</h2>
 <select id="garrisonTerritory"><option value="">Choisir une province contrôlée</option></select>
 <select id="garrisonGroup"><option value="">Choisir un groupe militaire</option></select>
@@ -122,7 +258,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],worldBattleUrbanBuildingGarrisons=[],worldGarrisons=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],worldBattleUrbanBuildingGarrisons=[],worldGarrisons=[],worldCityDistricts=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -196,7 +332,188 @@ function drawTile(x,y,t){
  }
 }
 function projectGeo(lon,lat){return{x:W*(lon+180)/360,y:H*(90-lat)/180}}
+let selectedCitySceneId=null,selectedCityDistrictId=null;
+function citySceneLayout(){
+ const ds=worldCityDistricts.filter(d=>d.city_id===selectedCitySceneId);
+ const spots=[{x:W*.32,y:H*.30},{x:W*.68,y:H*.30},{x:W*.32,y:H*.70},{x:W*.68,y:H*.70}];
+ return ds.map((district,i)=>({district,x:spots[i].x,y:spots[i].y,w:W*.28,h:H*.25}));
+}
+// Météo et saisons visuelles du monde de jeu : cycle cosmétique local.
+function imperionWeatherState(){
+ const t=performance.now()/1000,phase=Math.floor(t/55)%5;
+ const season=Math.floor(t/220)%4;
+ return {kind:['clear','rain','fog','snow','storm'][phase],season:['printemps','été','automne','hiver'][season],time:t};
+}
+function drawWeatherOverlay(){
+ const weather=imperionWeatherState(),seasonTint=['#6c9d6330','#d8b45a18','#a66c3b28','#a9c8d833'][['printemps','été','automne','hiver'].indexOf(weather.season)];
+ ctx.save();
+ // Teinte saisonnière légère.
+ ctx.fillStyle=seasonTint;ctx.fillRect(0,0,W,H);
+ if(weather.kind==='fog'){
+  const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#d7e0dc22');grad.addColorStop(.5,'#d7e0dc66');grad.addColorStop(1,'#d7e0dc22');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#e6ece533';for(let n=0;n<4;n++){const y=(H*.18+n*H*.22+Math.sin(weather.time*.25+n)*12);ctx.fillRect(0,y,W,18);}
+ }
+ if(weather.kind==='rain'||weather.kind==='storm'){
+  ctx.strokeStyle=weather.kind==='storm'?'#c5d9e899':'#b9d5e866';ctx.lineWidth=1.2;
+  for(let n=0;n<115;n++){const x=(n*83+weather.time*145)%W,y=(n*47+weather.time*310)%H;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-5,y+13);ctx.stroke();}
+  if(weather.kind==='storm'&&Math.sin(weather.time*1.7)>0.985){ctx.fillStyle='#e7f2ff55';ctx.fillRect(0,0,W,H);}
+ }
+ if(weather.kind==='snow'){
+  ctx.fillStyle='#f4f8ffcc';for(let n=0;n<75;n++){const x=(n*97+Math.sin(weather.time+n)*13)%W,y=(n*59+weather.time*35*(1+(n%3)*.25))%H;ctx.beginPath();ctx.arc(x,y,1+(n%3)*.55,0,Math.PI*2);ctx.fill();}
+ }
+ ctx.restore();
+}
+function drawCityScene(){
+ const city=(window.imperionCities||[]).find(c=>c.id===selectedCitySceneId);
+ if(!city){selectedCitySceneId=null;return;}
+ ctx.fillStyle='#18252b';ctx.fillRect(0,0,W,H);ctx.fillStyle='#39483e';ctx.fillRect(0,H*.12,W,H*.76);
+ const cityEra=String(city.era||'Antiquité').toLowerCase();
+ const medievalRoad=/moyen|médiéval/.test(cityEra),modernRoad=/moderne|industri|contemporain|futur/.test(cityEra);
+ const roadPalette=modernRoad?{edge:'#343c40',surface:'#737b7c',mark:'#e7d9a8'}:medievalRoad?{edge:'#463f36',surface:'#827765',mark:'#b8a98c'}:{edge:'#493e32',surface:'#a18a69',mark:'#cdbb91'};
+ function cityRoad(x1,y1,x2,y2,width){
+  ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.strokeStyle=roadPalette.edge;ctx.lineWidth=width+6;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  ctx.strokeStyle=roadPalette.surface;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  if(modernRoad){ctx.strokeStyle=roadPalette.mark;ctx.lineWidth=1.5;ctx.setLineDash([10,9]);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);}
+  else if(medievalRoad){ctx.strokeStyle='#c2b49a';ctx.lineWidth=1;ctx.setLineDash([2,5]);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);}
+ }
+ const hubX=W*.5,hubY=H*.5;
+ cityRoad(hubX,H*.12,hubX,H*.88,modernRoad?25:medievalRoad?20:16);
+ cityRoad(W*.12,hubY,W*.88,hubY,modernRoad?25:medievalRoad?20:16);
+ // Liaisons entre le centre civique et chaque quartier.
+ citySceneLayout().forEach(({x,y})=>cityRoad(hubX,hubY,x,y,modernRoad?11:medievalRoad?9:7));
+ // Petites rues locales dans les quartiers.
+ citySceneLayout().forEach(({x,y,w,h})=>{
+  cityRoad(x-w*.32,y-h*.28,x+w*.32,y-h*.28,modernRoad?5:4);
+  cityRoad(x-w*.32,y+h*.28,x+w*.32,y+h*.28,modernRoad?5:4);
+  cityRoad(x-w*.32,y-h*.28,x-w*.32,y+h*.28,modernRoad?5:4);
+ });
+ // Transports urbains animés sur les axes principaux (illustration de gameplay).
+ const transportTime=(performance.now()/1000);
+ const transportStyle=modernRoad?( /futur/.test(cityEra)?'future':'modern' ):medievalRoad?'medieval':'ancient';
+ function drawTransport(x,y,angle,type,scale=1){
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale);
+  if(type==='ancient'||type==='medieval'){
+   // Charrette tirée par un cheval.
+   ctx.fillStyle='#59402c';ctx.fillRect(-10,-4,12,7);
+   ctx.strokeStyle='#c5a16d';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-10,1);ctx.lineTo(-18,1);ctx.stroke();
+   ctx.fillStyle='#8a6544';ctx.beginPath();ctx.ellipse(1,0,6,3.5,0,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#35291f';ctx.beginPath();ctx.arc(-3,4,2.2,0,Math.PI*2);ctx.arc(7,4,2.2,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#b88b5a';ctx.fillRect(-9,-7,10,3);
+  }else if(type==='modern'){
+   ctx.fillStyle='#26343b';ctx.fillRect(-12,-5,24,10);
+   ctx.fillStyle='#d5dfe0';ctx.fillRect(-7,-4,13,4);
+   ctx.fillStyle='#e7c56e';ctx.fillRect(9,-3,2,2);ctx.fillRect(9,2,2,2);
+   ctx.fillStyle='#151a1c';ctx.beginPath();[-7,7].forEach(wx=>{ctx.arc(wx,-5,2,0,Math.PI*2);ctx.arc(wx,5,2,0,Math.PI*2)});ctx.fill();
+  }else{
+   ctx.fillStyle='#4b78a0';ctx.beginPath();ctx.moveTo(-13,0);ctx.lineTo(-7,-5);ctx.lineTo(8,-5);ctx.lineTo(14,0);ctx.lineTo(8,5);ctx.lineTo(-7,5);ctx.closePath();ctx.fill();
+   ctx.strokeStyle='#8fe7ef';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-7,7);ctx.lineTo(8,7);ctx.stroke();
+   ctx.fillStyle='#d8fbff';ctx.fillRect(-4,-2,9,4);
+  }
+  ctx.restore();
+ }
+ const roadFlow=transportTime*.055;
+ for(let n=0;n<3;n++){
+  const p=((roadFlow+n/3)%1);
+  const x=W*(.16+p*.68),y=H*.5+(n-1)*7;
+  drawTransport(x,y,0,transportStyle,n===1?1.05:.82);
+ }
+ for(let n=0;n<2;n++){
+  const p=((roadFlow*.72+n/2)%1);
+  const y=H*(.18+p*.64),x=W*.5+(n?7:-7);
+  drawTransport(x,y,Math.PI/2,transportStyle,.78);
+ }
+ const colors={residential:['#806b55','#d9c39b','#9b5942','RÉSIDENTIEL'],commercial:['#527783','#d8d0b4','#527f9a','COMMERCIAL'],industrial:['#665d59','#aaa39a','#766d68','INDUSTRIEL'],agricultural:['#657b54','#c8bb8d','#8a9d57','AGRICOLE']};
+ const districtBuildings=window.lastImperionSnapshot?.cityDistrictBuildings||[];
+ citySceneLayout().forEach(({district,x,y,w,h})=>{
+  const c=colors[district.district_type]||colors.residential,level=Math.max(1,Number(district.level)||1);
+  ctx.fillStyle=c[0];ctx.fillRect(x-w/2,y-h/2,w,h);ctx.strokeStyle=selectedCityDistrictId===district.id?'#ffe08a':'#1c2727';ctx.lineWidth=selectedCityDistrictId===district.id?4:2;ctx.strokeRect(x-w/2,y-h/2,w,h);
+  const count=Math.min(18,4+Math.floor(level*1.4));
+  for(let n=0;n<count;n++){const col=n%6,row=Math.floor(n/6),bx=x-w*.39+col*w*.155,by=y-h*.28+row*h*.27;ctx.fillStyle=c[1];ctx.fillRect(bx-8,by-7,16,14);ctx.fillStyle=c[2];ctx.beginPath();ctx.moveTo(bx-10,by-6);ctx.lineTo(bx,by-14);ctx.lineTo(bx+10,by-6);ctx.closePath();ctx.fill();}
+  const placed=districtBuildings.filter(b=>b.district_id===district.id);
+  const era=String((window.imperionCities||[]).find(city=>city.id===selectedCitySceneId)?.era||'Antiquité').toLowerCase();
+  const medieval=/moyen|médiéval/.test(era),modern=/moderne|industri|contemporain|futur/.test(era);
+  placed.forEach((building,n)=>{
+   const bx=x-w*.39+(n%6)*w*.155,by=y-h*.28+Math.floor(n/6)*h*.27;
+   const lv=Math.max(1,Math.min(10,Number(building.level)||1));
+   const bw=8+Math.min(5,lv)*.65,bh=7+Math.min(6,lv)*.75;
+   const palette={
+    house:{wall:'#d9c39b',roof:'#9b5942',accent:'#5b4431'},
+    market:{wall:'#d8d0b4',roof:'#527f9a',accent:'#8b6a43'},
+    workshop:{wall:'#aaa39a',roof:'#766d68',accent:'#4d4945'},
+    farm:{wall:'#c8bb8d',roof:'#8a9d57',accent:'#657b43'}
+   };
+   const look=palette[building.building_type]||palette.house;
+   // Ombre et volume de façade.
+   ctx.fillStyle='#18201b';ctx.globalAlpha=.5;ctx.fillRect(bx-bw/2+2,by+bh/2,bw+4,3);ctx.globalAlpha=1;
+   ctx.fillStyle=look.wall;ctx.fillRect(bx-bw/2,by-bh/2,bw,bh);
+   ctx.strokeStyle='#302b25';ctx.lineWidth=.8;ctx.strokeRect(bx-bw/2,by-bh/2,bw,bh);
+   // Toit distinct selon le type de bâtiment et l'époque.
+   ctx.fillStyle=look.roof;ctx.beginPath();
+   if(modern){ctx.rect(bx-bw*.62,by-bh*.72,bw*1.24,bh*.3);}
+   else if(medieval){ctx.moveTo(bx-bw*.7,by-bh*.35);ctx.lineTo(bx,by-bh*1.05);ctx.lineTo(bx+bw*.7,by-bh*.35);}
+   else{ctx.moveTo(bx-bw*.65,by-bh*.35);ctx.lineTo(bx,by-bh*.88);ctx.lineTo(bx+bw*.65,by-bh*.35);}
+   ctx.closePath();ctx.fill();
+   // Ouvertures, vitrines et cheminée selon l'usage.
+   if(building.building_type==='market'){
+    ctx.fillStyle='#f0d99a';ctx.fillRect(bx-bw*.38,by-bh*.05,bw*.76,bh*.2);
+    ctx.strokeStyle=look.accent;ctx.beginPath();ctx.moveTo(bx-bw*.5,by-bh*.05);ctx.lineTo(bx+bw*.5,by-bh*.05);ctx.stroke();
+   }else if(building.building_type==='workshop'){
+    ctx.fillStyle='#51443a';ctx.fillRect(bx+bw*.22,by-bh*.18,bw*.18,bh*.68);
+    ctx.fillStyle='#6b6258';ctx.fillRect(bx-bw*.42,by-bh*1.12,bw*.2,bh*.5);
+   }else if(building.building_type==='farm'){
+    ctx.fillStyle='#f4e3bd';ctx.fillRect(bx-bw*.15,by,bw*.3,bh*.5);
+    ctx.strokeStyle='#657b43';ctx.beginPath();ctx.moveTo(bx+bw*.6,by+bh*.4);ctx.lineTo(bx+bw*.95,by+bh*.1);ctx.stroke();
+   }else{
+    ctx.fillStyle='#594a36';ctx.fillRect(bx-bw*.12,by+bh*.05,bw*.24,bh*.45);
+    ctx.fillStyle='#b9d1d2';ctx.fillRect(bx-bw*.38,by-bh*.05,bw*.18,bh*.2);
+   }
+   if(lv>=3){ctx.fillStyle=look.accent;ctx.fillRect(bx+bw*.28,by-bh*.95,bw*.13,bh*.42);}
+   if(lv>=6){ctx.fillStyle='#d9bd79';ctx.fillRect(bx-bw*.08,by-bh*1.22,bw*.16,bh*.24);}
+  });
+  ctx.fillStyle='#f4e3bd';ctx.font='10px Inter,system-ui,sans-serif';ctx.fillText('Bâtiments construits : '+placed.length,x,y+h/2+34);
+  ctx.fillStyle='#fff';ctx.font='bold 12px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(c[3]+' · NIVEAU '+level,x,y+h/2+18);
+ });
+ // Monument emblématique central : son style suit l'époque de la ville.
+ const landmarkEra=/futur/.test(cityEra)?'future':/moderne|industri|contemporain/.test(cityEra)?'modern':medievalRoad?'medieval':'ancient';
+ const landmarkLevel=Math.max(1,Math.min(10,Number(city.level)||1));
+ const lx=W*.5,ly=H*.5-2,scale=1+Math.min(landmarkLevel-1,9)*.055;
+ ctx.save();ctx.translate(lx,ly);ctx.scale(scale,scale);
+ ctx.fillStyle='#1b241f';ctx.globalAlpha=.45;ctx.fillRect(-42,23,84,7);ctx.globalAlpha=1;
+ if(landmarkEra==='ancient'){
+  // Temple à colonnes et fronton.
+  ctx.fillStyle='#cbb98e';ctx.fillRect(-34,-8,68,31);
+  ctx.fillStyle='#e2d3ad';ctx.beginPath();ctx.moveTo(-42,-8);ctx.lineTo(0,-34);ctx.lineTo(42,-8);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#8b7654';for(let x=-25;x<=25;x+=17)ctx.fillRect(x-3,-5,6,27);
+  ctx.fillStyle='#d8c49a';ctx.fillRect(-39,20,78,5);
+ }else if(landmarkEra==='medieval'){
+  // Château fort avec tours crénelées.
+  ctx.fillStyle='#9b927f';ctx.fillRect(-30,-7,60,31);
+  ctx.fillRect(-43,-22,17,47);ctx.fillRect(26,-22,17,47);
+  ctx.fillStyle='#756d61';ctx.fillRect(-43,-27,17,7);ctx.fillRect(26,-27,17,7);
+  ctx.fillStyle='#c3b79d';ctx.fillRect(-8,5,16,19);
+  ctx.fillStyle='#4b453d';ctx.fillRect(-5,11,10,13);
+ }else if(landmarkEra==='modern'){
+  // Hôtel de ville / monument civique à coupole.
+  ctx.fillStyle='#d1c5a6';ctx.fillRect(-34,-8,68,32);
+  ctx.fillStyle='#a18a69';ctx.fillRect(-40,19,80,5);
+  ctx.fillStyle='#b9aa89';ctx.beginPath();ctx.arc(0,-8,20,Math.PI,0);ctx.fill();
+  ctx.fillStyle='#77634a';ctx.fillRect(-3,-34,6,8);
+  ctx.fillStyle='#e8ddc1';for(let x=-22;x<=22;x+=11)ctx.fillRect(x-2,0,4,13);
+ }else{
+  // Tour civique futuriste avec plateforme lumineuse.
+  ctx.fillStyle='#426b83';ctx.fillRect(-22,-17,44,41);
+  ctx.fillStyle='#72c9d4';ctx.fillRect(-13,-30,26,13);
+  ctx.fillStyle='#b8f5f0';ctx.fillRect(-3,-43,6,13);
+  ctx.fillStyle='#8fe7ef';ctx.globalAlpha=.8;ctx.fillRect(-34,23,68,3);ctx.globalAlpha=1;
+  ctx.fillStyle='#c9faff';for(let x=-12;x<=12;x+=12)ctx.fillRect(x-2,-10,4,21);
+ }
+ ctx.restore();
+ ctx.fillStyle='#fff0c8';ctx.font='bold 22px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,W*.5,38);
+ ctx.font='12px Inter,system-ui,sans-serif';ctx.fillStyle='#d4ded8';ctx.fillText('VUE URBAINE SCHÉMATIQUE · Touchez un quartier pour le sélectionner',W*.5,60);
+}
 function drawWorldMap(){
+ if(selectedCitySceneId){drawCityScene();drawWeatherOverlay();return;}
  ctx.fillStyle='#101820';ctx.fillRect(0,0,W,H);
  ctx.strokeStyle='#263640';ctx.lineWidth=1;
  for(let lon=-150;lon<=180;lon+=30){let x=projectGeo(lon,0).x;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
@@ -276,6 +593,63 @@ function drawWorldMap(){
    if(ruined){ctx.strokeStyle='#c56b54';ctx.beginPath();ctx.moveTo(-8,-8);ctx.lineTo(8,7);ctx.moveTo(8,-8);ctx.lineTo(-8,7);ctx.stroke();}
    ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(health)+'%',0,16);ctx.restore();
   });
+ }
+ // Ville 2.5D : quartiers, voies locales et bâtiments individuels.
+ // Implantation volontairement schématique autour du centre provincial ; aucune géométrie réelle n'est inventée.
+ const cityRows=window.imperionCities||[];
+ for(const city of cityRows){
+  const feature=provinceFeatures.find(item=>item.properties?.adm1_code===city.territory_id);
+  if(!feature?.geometry)continue;
+  const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
+  const coords=rings.flat();if(!coords.length)continue;
+  const center=projectGeo(coords.reduce((n,c)=>n+c[0],0)/coords.length,coords.reduce((n,c)=>n+c[1],0)/coords.length);
+  const districts=worldCityDistricts.filter(d=>d.city_id===city.id);
+  const offsets=[[-18,-15],[18,-15],[-18,15],[18,15]];
+  const palette={
+   residential:{ground:'#806b55',wall:'#d9c39b',roof:'#9b5942'},
+   commercial:{ground:'#527783',wall:'#d8d0b4',roof:'#527f9a'},
+   industrial:{ground:'#665d59',wall:'#aaa39a',roof:'#766d68'},
+   agricultural:{ground:'#657b54',wall:'#c8bb8d',roof:'#8a9d57'}
+  };
+  const era=String(city.era||'Antiquité').toLowerCase();
+  const medieval=/moyen|médiéval/.test(era),modern=/moderne|industri|contemporain|futur/.test(era);
+  const scale=Math.min(1.65,0.75+(Number(city.level)||1)*0.12);
+  const districtPoints=districts.map((district,index)=>({district,index,x:center.x+offsets[index][0]*scale,y:center.y+offsets[index][1]*scale}));
+  ctx.save();
+  // Routes locales relient le centre aux quatre quartiers.
+  ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.strokeStyle='#302f2b';ctx.lineWidth=5*scale;ctx.globalAlpha=.9;
+  ctx.beginPath();ctx.moveTo(center.x-20*scale,center.y);ctx.lineTo(center.x+20*scale,center.y);ctx.moveTo(center.x,center.y-18*scale);ctx.lineTo(center.x,center.y+18*scale);ctx.stroke();
+  ctx.strokeStyle='#c2ad82';ctx.lineWidth=1.2*scale;ctx.globalAlpha=.8;
+  ctx.beginPath();ctx.moveTo(center.x-20*scale,center.y);ctx.lineTo(center.x+20*scale,center.y);ctx.moveTo(center.x,center.y-18*scale);ctx.lineTo(center.x,center.y+18*scale);ctx.stroke();
+  districtPoints.forEach(({district,index,x,y})=>{
+   const style=palette[district.district_type];if(!style)return;
+   const level=Math.max(1,Math.min(10,Number(district.level)||1));
+   const footprint=(10+level*1.25)*scale;
+   ctx.fillStyle=style.ground;ctx.globalAlpha=.92;ctx.fillRect(x-footprint/2,y-footprint/2,footprint,footprint);
+   ctx.strokeStyle='#252b2b';ctx.lineWidth=1;ctx.strokeRect(x-footprint/2,y-footprint/2,footprint,footprint);
+   // Les bâtiments se multiplient avec le niveau du quartier.
+   const count=Math.min(9,2+Math.floor(level*.7));
+   for(let b=0;b<count;b++){
+    const col=b%3,row=Math.floor(b/3),spacing=footprint/3.25;
+    const bx=x+(col-1)*spacing,by=y+(row-.5)*spacing;
+    const w=(modern?3.4:3)*scale,h=(modern?3.8:3.1)*scale;
+    ctx.fillStyle=style.wall;ctx.fillRect(bx-w/2,by-h/2,w,h);
+    ctx.strokeStyle='#282522';ctx.lineWidth=.55;ctx.strokeRect(bx-w/2,by-h/2,w,h);
+    ctx.fillStyle=style.roof;ctx.beginPath();
+    if(modern){ctx.rect(bx-w*.58,by-h*.62,w*1.16,h*.28);}
+    else if(medieval){ctx.moveTo(bx-w*.7,by-h*.35);ctx.lineTo(bx,by-h*.85);ctx.lineTo(bx+w*.7,by-h*.35);}
+    else{ctx.moveTo(bx-w*.65,by-h*.3);ctx.lineTo(bx,by-h*.72);ctx.lineTo(bx+w*.65,by-h*.3);}
+    ctx.closePath();ctx.fill();
+   }
+   ctx.fillStyle='#fff';ctx.font='bold 6px Inter,system-ui,sans-serif';ctx.textAlign='center';
+   ctx.fillText(({residential:'H',commercial:'C',industrial:'I',agricultural:'A'})[district.district_type]||'',x,y+2*scale);
+  });
+  // Place centrale et nom de la cité.
+  ctx.fillStyle='#e7c77f';ctx.beginPath();ctx.arc(center.x,center.y,3.2*scale,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#30271c';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='#fff0c8';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,center.x,center.y+31*scale);
+  ctx.restore();
  }
  const selectedCountry=$('countrySelect')?.value||'';
  const formationGroups=worldUnits.filter(g=>g.country_code===selectedCountry&&Number(g.quantity)>0&&g.unit_type!=='villager');
@@ -470,6 +844,7 @@ function drawWorldMap(){
   ctx.restore();
  }
  ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('PROVINCES · CAPITALES · GISEMENTS DE JEU (POINTS DORÉS) · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
+ drawWeatherOverlay();
 }
 function draw(){ctx.clearRect(0,0,W,H);if(mapMode){drawWorldMap();return}let a=world(0,0),b=world(W,H);for(let y=Math.max(0,Math.floor(a.y/tile)-1);y<Math.min(rows,Math.ceil(b.y/tile)+1);y++)for(let x=Math.max(0,Math.floor(a.x/tile)-1);x<Math.min(cols,Math.ceil(b.x/tile)+1);x++)drawTile(x,y,map[y][x]);
 let v=screen(village.x,village.y),u=screen(unit.x,unit.y),s=tile*zoom;
@@ -491,6 +866,10 @@ if(urbanSceneRect&&selectedBattleId){
  let hit=null,best=Infinity;
  buildings.forEach((building,index)=>{const slot=slots[index%slots.length],bx=urbanSceneRect.x+urbanSceneRect.w*slot[0],by=urbanSceneRect.y+urbanSceneRect.h*slot[1],distance=Math.hypot(p.x-bx,p.y-by);if(distance<15&&distance<best){hit=building;best=distance}});
  if(hit){selectedUrbanBuildingId=hit.building_id;window.selectedUrbanBuildingId=hit.building_id;window.selectedUrbanBattleId=selectedBattleId;const own=hit.country_code===($('countrySelect')?.value||'');const stationed=worldBattleUrbanBuildingGarrisons.filter(g=>g.battle_id===selectedBattleId&&g.building_id===hit.building_id);const total=stationed.reduce((n,g)=>n+g.quantity,0);const caps={watchtower:12,palisade:12,stone_wall:20,curtain_wall:24,gatehouse:16,fortress:50,bastion:24};const cap=caps[hit.building_type]||0;$('urbanBuildingPanel').textContent=(hit.building_type||'Bâtiment')+' · '+(own?'Votre bâtiment':'Bâtiment adverse')+' · Durabilité '+hit.durability+'% · Niveau '+hit.level+' · Garnison '+total+'/'+cap+' ('+stationed.map(g=>g.unit_type+' '+g.quantity).join(', ')+')';$('urbanBuildingAttack').disabled=own||Number(hit.durability)<=0;$('urbanBuildingDefend').disabled=!own;$('urbanGarrisonDeploy').disabled=!own||!cap||!$('urbanGarrisonSource').value||Number(hit.durability)<=0;draw();return;}
+}
+if(selectedCitySceneId&&button!==2){
+ const hit=citySceneLayout().find(item=>Math.abs(p.x-item.x)<=item.w/2&&Math.abs(p.y-item.y)<=item.h/2);
+ if(hit){selectedCityDistrictId=hit.district.id;$('status').textContent='Quartier sélectionné : '+hit.district.district_type+' · Niveau '+hit.district.level+'.';draw();return;}
 }
 if(mapMode&&button!==2){
  if(tacticalCommandMode){
@@ -548,12 +927,12 @@ let q=world(p.x,p.y);if(button===2){unit.target={x:q.x,y:q.y};$('status').textCo
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('wheel',e=>{e.preventDefault();let old=zoom;zoom=Math.max(.55,Math.min(2.2,zoom*(e.deltaY<0?1.12:.89)));draw()},{passive:false});
 cam.x=cols*tile/2;cam.y=rows*tile/2;
-$('worldMapToggle').addEventListener('click',()=>{mapMode=!mapMode;$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays pour le sélectionner.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
+$('worldMapToggle').addEventListener('click',()=>{if(selectedCitySceneId){selectedCitySceneId=null;selectedCityDistrictId=null;mapMode=true;}else{mapMode=!mapMode;}$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays ou ouvrez une ville.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
 fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON indisponible');return r.json()}).then(data=>{geoFeatures=data.features||[];draw()}).catch(()=>{$('status').textContent='Carte mondiale indisponible : vérifiez le fichier géographique.'});
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
 fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();window.imperionView?.refresh()}).catch(()=>{});
 fetch('/data/strategic-resources.json').then(r=>r.json()).then(data=>{resourceNodes=data.resources||[];draw()}).catch(()=>{});
-window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},setTerritories(territories){worldTerritories=territories||[];draw()},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
+window.imperionView={setPlayers(players){worldPlayers=players||[];window.imperionViewPlayers=worldPlayers;draw()},setTerritories(territories){worldTerritories=territories||[];draw()},getTerritoryName(id){const feature=provinceFeatures.find(p=>p.properties?.adm1_code===id);return feature?.properties?.name_fr||feature?.properties?.name||id},getTerritoryStats(code){return{provinces:provinceFeatures.filter(p=>p.properties.iso_a2===code).length,resources:resourceNodes.length}},refresh(){draw();window.dispatchEvent(new Event('imperion:refresh-territory'))}};
 resize();requestAnimationFrame(loop);
 })();
 </script>
@@ -617,6 +996,7 @@ resize();requestAnimationFrame(loop);
  });
  let selectedCountry=null;
  function status(s){$('networkStatus').textContent=s}
+ function provinceLabel(id){return String(window.imperionView?.getTerritoryName(id)||id).replace(/[&<>\"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[char]))}
  function updateTerritoryInfo(){
   const code=$('countrySelect').value;
   const option=[...$('countrySelect').options].find(o=>o.value===code);
@@ -625,6 +1005,59 @@ resize();requestAnimationFrame(loop);
   $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+stats.provinces+' provinces/États cartographiés · '+stats.resources+' gisements de jeu';
  }
  function renderDiplomacy(snapshot){
+  const scienceTechs=snapshot.scientificTechnologies||[];
+  const scienceLevels=(snapshot.scientificResearch||[]).filter(row=>row.country_code===selectedCountry);
+  const completedResearchBuildings=(snapshot.construction||[]).filter(row=>row.country_code===selectedCountry&&row.completed).map(row=>row.building_type);
+  const hasResearchLab=completedResearchBuildings.some(type=>type==='university'||type==='research_center');
+  const chosenScience=scienceTechs.find(item=>item.id===$('scienceTechnology').value)||scienceTechs[0];
+  const scienceLevel=scienceLevels.find(row=>row.technology===chosenScience?.id)?.level||0;
+  const currentEra=(snapshot.countryEras||[]).find(row=>row.country_code===selectedCountry)?.era||0;
+  $('researchScience').disabled=!selectedCountry||!hasResearchLab||!chosenScience||currentEra<chosenScience.era||scienceLevel>=chosenScience.max;
+  $('scienceStatus').textContent=hasResearchLab?'Laboratoire scientifique opérationnel.':'Université ou centre de recherche requis.';
+  const effectNames={agriculture:'Production alimentaire +12 % par niveau',medicine:'Santé urbaine +5 points par niveau',mathematics:'Fiscalité +4 % et éducation +3 points par niveau',architecture:'Capacité de logement +5 % par niveau',mechanics:'Production de bois +5 % par niveau',chemistry:'Production de pierre +8 % par niveau',navigation:'Navigation : effets maritimes à venir',electricity:'Énergie : effets industriels à venir',computing:'Informatique : effets de gestion à venir',aerospace:'Aérospatiale : effets avancés à venir'};
+  const activeEffects=scienceLevels.filter(row=>row.level>0).map(row=>(effectNames[row.technology]||row.technology)+' (niv. '+row.level+')');
+  $('scienceStatus').textContent=(hasResearchLab?'Laboratoire scientifique opérationnel. ':'Université ou centre de recherche requis. ')+(activeEffects.length?'Effets actifs : '+activeEffects.join(' · '):'Aucune amélioration scientifique active.');
+
+  $('scienceResearchStatus').textContent=chosenScience?'Niveau '+scienceLevel+'/'+chosenScience.max+' · '+chosenScience.category+' · Coût du prochain niveau : '+Object.entries(chosenScience.cost).map(([k,v])=>(v*(scienceLevel+1))+' '+k).join(', '):'Choisissez une technologie.';
+
+  const industry=(snapshot.militaryIndustry||[]).find(row=>row.country_code===selectedCountry);
+  const techs=(snapshot.militaryTechnologies||[]).filter(row=>row.country_code===selectedCountry);
+  const completedBuildings=(snapshot.construction||[]).filter(row=>row.country_code===selectedCountry&&row.completed).map(row=>row.building_type);
+  const hasAcademy=completedBuildings.includes('military_academy');
+  $('militaryIndustryStatus').textContent=industry?'Armes : '+industry.weapons+' · Armures : '+industry.armor+' · Artillerie : '+industry.artillery+' · Véhicules : '+industry.vehicles:'Aucune industrie militaire opérationnelle.';
+  const selectedTech=$('militaryTechnology').value;
+  const level=techs.find(row=>row.technology===selectedTech)?.level||0;
+  $('researchMilitary').disabled=!hasAcademy||level>=3;
+  $('militaryResearchStatus').textContent='Niveau '+level+'/3 · Coût du prochain niveau : '+(100*(level+1))+' or, '+(40*(level+1))+' fer et '+(50*(level+1))+' bois.';
+
+  const commanders=(snapshot.militaryCommanders||[]).filter(c=>c.country_code===selectedCountry);
+  const ownUnits=(snapshot.units||[]).filter(g=>g.country_code===selectedCountry&&g.unit_type!=='villager'&&g.quantity>0);
+  const fillMilitary=(id,label,items,value,text)=>{const el=$(id),old=el.value;el.innerHTML='<option value="">'+label+'</option>';items.forEach(item=>{const option=document.createElement('option');option.value=item[value];option.textContent=text(item);el.appendChild(option)});if(items.some(item=>String(item[value])===old))el.value=old};
+  fillMilitary('commanderSelect','Choisir un commandant',commanders,'id',c=>c.name+' · '+(c.rank==='marshal'?'Maréchal':'Général')+' · XP '+c.experience);
+  fillMilitary('commandGroupSelect','Groupe à commander',ownUnits,'id',g=>g.unit_type+' · '+g.quantity+' · moral '+Math.round(g.morale)+'%');
+  fillMilitary('resupplyGroupSelect','Groupe à ravitailler',ownUnits,'id',g=>g.unit_type+' · '+g.quantity+' · '+Number(g.supply_days||0).toFixed(1)+' j de vivres');
+  $('appointCommander').disabled=!selectedCountry||!$('commanderName').value.trim();
+  $('assignCommander').disabled=!$('commanderSelect').value||!$('commandGroupSelect').value;
+  $('resupplyArmy').disabled=!$('resupplyGroupSelect').value;
+  $('militaryCommandStatus').textContent=commanders.length?commanders.map(c=>c.name+' ('+(c.rank==='marshal'?'Maréchal':'Général')+', XP '+c.experience+')').join(' · '):'Aucun officier nommé. Les généraux commandent 3 groupes; le maréchal 8.';
+
+  const organizations=snapshot.internationalOrganizations||[];
+  const members=snapshot.organizationMembers||[];
+  const mine=organizations.filter(org=>members.some(m=>m.organization_id===org.id&&m.country_code===selectedCountry));
+  const orgSelect=$('organizationSelect'),oldOrg=orgSelect.value;
+  orgSelect.innerHTML='<option value="">Mes organisations</option>';
+  mine.forEach(org=>{const option=document.createElement('option');option.value=org.id;option.textContent=org.name;orgSelect.appendChild(option)});
+  if(mine.some(org=>org.id===oldOrg))orgSelect.value=oldOrg;
+  const playersOnly=(snapshot.players||[]).filter(p=>p.country_code!==selectedCountry);
+  const fill=(id,label)=>{const select=$(id),old=select.value;select.innerHTML='<option value="">'+label+'</option>';playersOnly.forEach(p=>{const o=document.createElement('option');o.value=p.country_code;o.textContent=p.country_code;select.appendChild(o)});if(playersOnly.some(p=>p.country_code===old))select.value=old};
+  fill('organizationInviteTarget','Pays joueur à inviter');fill('organizationSanctionTarget','Pays à sanctionner');
+  $('createOrganization').disabled=!selectedCountry||!$('organizationName').value.trim();
+  $('inviteOrganizationMember').disabled=!mine.some(o=>o.id===orgSelect.value&&o.founder_country===selectedCountry)||!$('organizationInviteTarget').value;
+  $('organizationSanction').disabled=!mine.some(o=>o.id===orgSelect.value)||!$('organizationSanctionTarget').value;
+  const memberText=mine.map(org=>org.name+': '+members.filter(m=>m.organization_id===org.id).map(m=>m.country_code).join(', ')).join(' | ');
+  const sanctions=(snapshot.organizationSanctions||[]).filter(item=>mine.some(o=>o.id===item.organization_id));
+  $('organizationStatus').textContent=(memberText||'Vous ne faites partie d’aucune organisation.')+(sanctions.length?' · Sanctions collectives actives : '+sanctions.map(item=>item.target_country).join(', '):'');
+
   const target=$('diplomacyTarget'),previous=target.value;
   const occupied=[...(snapshot.players||[]),...(snapshot.aiPlayers||[])].filter(p=>p.country_code!==selectedCountry);
   target.innerHTML='<option value="">Choisir un pays contrôlé</option>';
@@ -646,6 +1079,16 @@ resize();requestAnimationFrame(loop);
   $('diplomacyActive').textContent=active.length?'Relations actives : '+active.map(r=>r.from_country===selectedCountry?r.to_country+' ('+r.relation+')':r.from_country+' ('+r.relation+')').join(' · '):'Aucune relation diplomatique active.';
  }
  function renderTrade(snapshot){
+  const market=snapshot.worldMarket||{resources:[],embargoes:[]};
+  $('worldMarketInfo').textContent=(market.resources||[]).map(item=>item.resource+': '+item.price+' or / unité · stock mondial '+item.stock.toLocaleString('fr-FR')).join(' | ')||'Marché indisponible.';
+  const embargoSelect=$('embargoTarget'),oldEmbargo=embargoSelect.value;
+  embargoSelect.innerHTML='<option value="">Pays visé par un embargo</option>';
+  occupied.forEach(p=>{const option=document.createElement('option');option.value=p.country_code;option.textContent=p.country_code;embargoSelect.appendChild(option)});
+  if(occupied.some(p=>p.country_code===oldEmbargo))embargoSelect.value=oldEmbargo;
+  $('declareEmbargo').disabled=!selectedCountry||!embargoSelect.value;
+  const active=(market.embargoes||[]).filter(e=>e.issuer_country===selectedCountry||e.target_country===selectedCountry);
+  $('embargoStatus').textContent=active.length?'Embargos actifs : '+active.map(e=>e.issuer_country+' → '+e.target_country+' jusqu’au '+new Date(e.expires_at).toLocaleDateString('fr-FR')).join(' · '):'Aucun embargo commercial actif.';
+
   const target=$('tradeTarget'),previous=target.value;
   const occupied=[...(snapshot.players||[]),...(snapshot.aiPlayers||[])].filter(p=>p.country_code!==selectedCountry);
   target.innerHTML='<option value="">Pays destinataire</option>';
@@ -669,8 +1112,119 @@ resize();requestAnimationFrame(loop);
   $('tradeHistory').textContent=history.length?'Historique : '+history.map(o=>o.from_country+' → '+o.to_country+' · '+o.status).join(' | '):'Aucune offre commerciale récente.';
  }
  function allCitiesForNaval(cities){return cities||[]}
+ function renderProvinceEconomy(snapshot,ownTerritories){
+  const select=$('provinceEconomySelect'),previous=select.value;
+  select.innerHTML='<option value="">Choisir une province contrôlée</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
+  if(ownTerritories.some(t=>t.territory_id===previous))select.value=previous;
+  else if(ownTerritories.length===1)select.value=ownTerritories[0].territory_id;
+  const province=(snapshot.provinceEconomies||[]).find(p=>p.territory_id===select.value);
+  if(!province){
+   $('provinceEconomyInfo').textContent=ownTerritories.length?'Sélectionnez une province pour consulter sa population, ses niveaux de production et ses impôts.':'Aucune province contrôlée par ce pays.';
+   return;
+  }
+  const factor=100+Number(province.development||0);
+  const perHour=(level,base)=>Math.floor(Number(level||0)*base*factor/6000*60);
+  const taxPerHour=Math.floor(Number(province.population||0)*Number(province.tax_rate||0)*Number(province.prosperity||0)/60000000*60);
+  const occupation=(snapshot.territoryOccupations||[]).find(item=>item.territory_id===province.territory_id);
+  const revolts=(snapshot.territoryRevolts||[]).filter(item=>item.territory_id===province.territory_id);
+  const lastRevolt=revolts[0];
+  const revoltInfo=lastRevolt
+   ?'<br>Dernier soulèvement : '+new Date(lastRevolt.started_at).toLocaleDateString('fr-FR')+' · Intensité '+lastRevolt.severity+'/5'
+   :'';
+  const territoryAdmin=(snapshot.territoryAdministration||[]).find(item=>item.territory_id===province.territory_id&&item.country_code===selectedCountry);
+  const adminModels={centralized:"Centralisée",decentralized:"Décentralisée",autonomous:"Autonomie régionale"};
+  $('territoryAdministrationInfo').textContent=territoryAdmin?'Modèle : '+(adminModels[territoryAdmin.administrative_model]||territoryAdmin.administrative_model)+' · Niveau '+territoryAdmin.administration_level+'/5 · Administrateur : '+(territoryAdmin.governor_name||'Non nommé'):'Administration non configurée.';
+  $('territoryAdministrationModel').value=territoryAdmin?.administrative_model||'centralized';
+  $('territoryAdministrationLevel').value=String(territoryAdmin?.administration_level||1);
+  $('territoryGovernorName').value=territoryAdmin?.governor_name||'';
+  $('territoryAdministrationControls').style.display=occupation?'none':'block';
+  const governance=(snapshot.territoryGovernance||[]).find(item=>item.territory_id===province.territory_id);
+  const governanceControls=$('occupationGovernanceControls');
+  governanceControls.style.display=occupation?'block':'none';
+  if(occupation){
+   $('occupationPolicy').value=governance?.policy||'autonomy';
+   $('occupationAdministrationLevel').value=String(governance?.administration_level||1);
+  }
+  const policyNames={autonomy:'Autonomie locale',integration:'Intégration administrative',military:'Administration militaire'};
+  const occupationInfo=occupation
+   ?'<hr><b>Occupation militaire</b><br>'+ (occupation.integrated_at?'Province intégrée':'Stabilité : '+occupation.stability+' / 100')+
+    '<br>Ancien propriétaire : '+occupation.former_owner+' · Depuis le '+new Date(occupation.started_at).toLocaleDateString('fr-FR')+
+    '<br>Gouvernance : '+(policyNames[governance?.policy||'autonomy'])+' · Administration niv. '+(governance?.administration_level||1)+revoltInfo
+   :'';
+  $('provinceEconomyInfo').innerHTML=
+   '<b>'+provinceLabel(province.territory_id)+'</b><br>'+
+   'Population : '+Number(province.population||0).toLocaleString('fr-FR')+' habitants<br>'+
+   'Développement : '+province.development+' / 100 · Prospérité : '+province.prosperity+' %<br>'+
+   'Agriculture niv. '+province.agriculture_level+' · Sylviculture niv. '+province.forestry_level+' · Mines niv. '+province.mining_level+'<br>'+
+   'Fiscalité : '+province.tax_rate+' %<hr>'+
+   'Production estimée / heure :<br>'+
+   'Nourriture : +'+perHour(province.agriculture_level,12).toLocaleString('fr-FR')+' · Bois : +'+perHour(province.forestry_level,6).toLocaleString('fr-FR')+' · Pierre : +'+perHour(province.mining_level,6).toLocaleString('fr-FR')+'<br>'+
+   'Impôts estimés : +'+taxPerHour.toLocaleString('fr-FR')+' or / heure'+occupationInfo;
+ }
+ function renderCities(snapshot){
+  const select=$('citySelect'),cities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry),previous=select.value;
+  select.innerHTML='<option value="">Choisir une ville</option>'+cities.map(city=>'<option value="'+city.id+'">'+String(city.name).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))+'</option>').join('');
+  if(cities.some(city=>city.id===previous))select.value=previous;
+  else if(cities.length===1)select.value=cities[0].id;
+  const city=cities.find(item=>item.id===select.value);
+  if(!city){$('cityInfo').textContent=cities.length?'Sélectionnez une ville pour consulter sa démographie.':'Aucune ville fondée pour ce pays. Construisez un centre-ville dans une province contrôlée pour fonder une cité.';return;}
+  const housing=(snapshot.structures||[]).filter(building=>building.territory_id===city.territory_id&&building.durability>0).reduce((sum,building)=>sum+(building.building_type==='house'?2500:building.building_type==='town_center'?10000:0),0);
+  const capacity=5000+housing;
+  const levels={1:'Village',2:'Bourg',3:'Ville',4:'Grande ville',5:'Métropole'};
+  const districts=(snapshot.cityDistricts||[]).filter(d=>d.city_id===city.id);
+  const districtNames={residential:'Résidentiel',commercial:'Commercial',industrial:'Industriel',agricultural:'Agricole'};
+  const districtBuildings=snapshot.cityDistrictBuildings||[];
+  const buildOptions={residential:['house'],commercial:['market'],industrial:['workshop'],agricultural:['farm']};
+  const buildLabels={house:'Maison',market:'Marché',workshop:'Atelier',farm:'Ferme'};
+  const districtMarkup=districts.map(d=>'<div style="margin-top:5px;padding:5px;border:1px solid #34414b;border-radius:6px"><b>'+districtNames[d.district_type]+'</b> · Niveau '+d.level+'/10 · Bâtiments : '+districtBuildings.filter(b=>b.district_id===d.id).length+' <button type="button" data-city-district="'+d.id+'">Développer</button> '+(buildOptions[d.district_type]||[]).map(type=>'<button type="button" data-district-build="'+d.id+'" data-building-type="'+type+'">Construire '+buildLabels[type]+'</button>').join('')+'</div>').join('');
+  $('cityInfo').innerHTML='<b>'+city.name+'</b><br>'+
+   (levels[city.level]||'Ville')+' · Niveau '+city.level+'<br>'+
+   'Population : '+Number(city.population).toLocaleString('fr-FR')+' / '+capacity.toLocaleString('fr-FR')+' habitants<br>'+
+   'Bonheur : '+Number(city.happiness??65)+' % · Prospérité : '+city.prosperity+' %<br>'+
+   'Ère : '+city.era+'<br>'+
+   'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent')+'<br><b>Quartiers urbains</b>'+districtMarkup+'<br><button type="button" data-open-city="'+city.id+'">Ouvrir la ville</button>';
+ }
  function renderWorld(snapshot){
+  const ownEra=(snapshot.countryEras||[]).find(row=>row.country_code===selectedCountry);
+  const eraList=snapshot.historicalEras||[];
+  const eraIndex=ownEra?ownEra.era:0;
+  const nextEra=eraList[eraIndex+1];
+  $('eraStatus').textContent='Époque actuelle : '+(eraList[eraIndex]?.name||'Antiquité')+' · '+eraIndex+'/6';
+  $('advanceEra').disabled=!selectedCountry||!nextEra;
+  $('eraCost').textContent=nextEra?'Prochaine époque : '+nextEra.name+' · Coût : '+Object.entries(nextEra.cost).filter(([,v])=>v>0).map(([k,v])=>v+' '+k).join(', '):'Dernière époque atteinte.';
+
   if(!snapshot||!snapshot.world)return;
+  window.lastImperionSnapshot=snapshot;
+  const nationalGovernment=(snapshot.countryGovernments||[]).find(item=>item.country_code===selectedCountry);
+  const ownCountry=(snapshot.players||[]).some(item=>item.country_code===selectedCountry&&item.player_id===playerId);
+  const governmentLabels={presidential_republic:"République présidentielle",parliamentary_republic:"République parlementaire",constitutional_monarchy:"Monarchie constitutionnelle",absolute_monarchy:"Monarchie absolue",federation:"Fédération",one_party_state:"État à parti unique",transitional:"Gouvernement de transition"};
+  $('nationalGovernmentInfo').textContent=nationalGovernment?'État : '+selectedCountry+' · '+(governmentLabels[nationalGovernment.government_type]||nationalGovernment.government_type)+' · Légitimité : '+nationalGovernment.legitimacy+'/100 · Stabilité : '+nationalGovernment.stability+'/100':'Sélectionnez un État.';
+  $('nationalGovernmentType').value=nationalGovernment?.government_type||'transitional';
+  $('nationalHeadOfState').value=nationalGovernment?.head_of_state||'';
+  $('nationalHeadOfGovernment').value=nationalGovernment?.head_of_government||'';
+  $('saveNationalGovernment').disabled=!nationalGovernment||!ownCountry;
+  const liberated=(snapshot.liberatedGovernments||[]).filter(item=>item.country_code===selectedCountry);
+  const liberatedSelect=$('liberatedTerritory'),oldLiberated=liberatedSelect.value;
+  liberatedSelect.innerHTML='<option value="">Choisir une province libérée</option>'+liberated.map(item=>'<option value="'+item.territory_id+'">'+provinceLabel(item.territory_id)+'</option>').join('');
+  if(liberated.some(item=>item.territory_id===oldLiberated))liberatedSelect.value=oldLiberated;
+  const liberatedGovernment=liberated.find(item=>item.territory_id===liberatedSelect.value);
+  const council=(snapshot.regionalCouncils||[]).find(item=>item.territory_id===liberatedSelect.value);
+  const elections=(snapshot.regionalElections||[]).filter(item=>item.territory_id===liberatedSelect.value);
+  const latestElection=elections[0];
+  $('regionalCouncilInfo').textContent=liberatedGovernment?(council?'Conseil '+council.council_type+' · Légitimité '+council.legitimacy+'/100 · Fiscalité locale '+council.local_tax_rate+'% · Dernière élection : '+(latestElection?latestElection.approval+'% d’approbation, '+latestElection.turnout+'% de participation':'à venir'):'Aucun conseil régional établi.'):'Sélectionnez une province libérée.';
+  $('establishRegionalCouncil').disabled=!liberatedGovernment||!!council;
+  $('liberatedGovernmentInfo').textContent=liberatedGovernment?'Institutions : niveau '+liberatedGovernment.institution_level+'/5 · Autonomie locale : '+liberatedGovernment.autonomy+'/100 · Trésorerie locale : '+liberatedGovernment.local_treasury+' or':'Aucune province libérée à reconstruire.';
+  document.querySelectorAll('[data-liberation-action]').forEach(button=>button.disabled=!liberatedGovernment);
+  const formerTerritories=(snapshot.territoryOccupations||[]).filter(item=>item.former_owner===selectedCountry);
+  const resistanceSelect=$('resistanceTerritory'),oldResistance=resistanceSelect.value;
+  resistanceSelect.innerHTML='<option value="">Choisir un ancien territoire</option>'+formerTerritories.map(item=>'<option value="'+item.territory_id+'">'+provinceLabel(item.territory_id)+'</option>').join('');
+  if(formerTerritories.some(item=>item.territory_id===oldResistance))resistanceSelect.value=oldResistance;
+  const selectedResistance=formerTerritories.find(item=>item.territory_id===resistanceSelect.value);
+  const movement=(snapshot.resistanceMovements||[]).find(item=>item.territory_id===resistanceSelect.value);
+  const resistanceForce=(snapshot.resistanceForces||[]).find(item=>item.territory_id===resistanceSelect.value);
+  $('resistanceInfo').textContent=selectedResistance?'Ancien territoire de '+selectedResistance.former_owner+' · Occupant : '+selectedResistance.occupying_country+' · Force politique : '+(movement?.strength||0)+'/100 · Combattants : '+(resistanceForce?.fighters||0)+' · Moral : '+(resistanceForce?.morale||0)+'/100 · Soulèvements : '+(snapshot.territoryRevolts||[]).filter(item=>item.territory_id===selectedResistance.territory_id).length:'Aucun ancien territoire actuellement occupé.';
+  $('supportResistance').disabled=!selectedResistance||!movement||movement.strength>=100;
+
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
   worldFleetPositions=snapshot.fleetPositions||[];
   worldUnits=snapshot.units||[];
@@ -706,6 +1260,8 @@ resize();requestAnimationFrame(loop);
 
   $('battleStatus').textContent=activeBattleList.length?'Combats en cours : '+activeBattleList.length+' · '+activeBattleList.map(b=>b.attacker_country+' contre '+b.defender_country).join(' | '):'Aucun combat en cours.';
   worldBuildings=snapshot.structures||[];
+  worldCityDistricts=snapshot.cityDistricts||[];
+  window.imperionCities=snapshot.cities||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
@@ -725,25 +1281,55 @@ resize();requestAnimationFrame(loop);
   renderTrade(snapshot);
   const ai=snapshot.aiPlayers||[];
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
+  renderProvinceEconomy(snapshot,ownTerritories);
+  renderCities(snapshot);
+  const resourceNodes=snapshot.naturalResources||[];
+  $('naturalResourcesInfo').textContent=resourceNodes.length?resourceNodes.map(node=>{
+    const territory=(snapshot.territories||[]).find(t=>t.territory_id===node.territory_id);
+    const province=provinceLabel(node.territory_id||'Zone maritime');
+    const status=node.remaining_amount<=0?'Épuisé':node.remaining_amount<node.initial_amount*0.2?'Réserve faible':'Disponible';
+    return node.name+' · '+province+' · '+node.remaining_amount.toLocaleString('fr-FR')+'/'+node.initial_amount.toLocaleString('fr-FR')+' · '+(node.renewable?'renouvelable':'non renouvelable')+' · '+status+(territory?' · '+(territory.owner_country||'Neutre'):'');
+  }).join(' | '):'Aucun gisement chargé.';
+
+  const ownedCities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry);
+  const demographics=snapshot.cityDemographics||[];
+  $('demographyInfo').textContent=ownedCities.length?ownedCities.map(city=>{
+    const d=demographics.find(item=>item.city_id===city.id)||{};
+    const labor=Math.floor(city.population*0.62);
+    return city.name+': '+city.population.toLocaleString('fr-FR')+' hab. · actifs '+labor.toLocaleString('fr-FR')+' · employés '+(d.employed||0).toLocaleString('fr-FR')+' · chômage '+(labor?Math.round((d.unemployed||0)/labor*100):0)+'% · santé '+(d.health??'—')+'% · éducation '+(d.education??'—')+'% · naissances '+(d.births_total||0)+' · décès '+(d.deaths_total||0)+' · immigration '+(d.immigration_total||0)+' · émigration '+(d.emigration_total||0);
+  }).join(' | '):'Aucune ville sous votre contrôle.';
+
+  const damaged=(snapshot.structures||[]).filter(building=>building.country_code===selectedCountry&&building.durability<100&&(snapshot.territories||[]).some(t=>t.territory_id===building.territory_id&&t.owner_country===selectedCountry));
+  const repairSelect=$('disasterRepairBuilding'),previousRepair=repairSelect.value;
+  repairSelect.innerHTML='<option value="">Choisir un bâtiment endommagé</option>'+damaged.map(b=>'<option value="'+b.id+'">'+(snapshot.buildings?.[b.building_type]?.label||b.building_type)+' · '+provinceLabel(b.territory_id)+' · '+b.durability+'% de solidité</option>').join('');
+  if(damaged.some(b=>b.id===previousRepair))repairSelect.value=previousRepair;
+  const reliefSelect=$('disasterReliefWorkers'),previousRelief=reliefSelect.value;
+  const reliefGroups=(snapshot.units||[]).filter(g=>g.country_code===selectedCountry&&g.unit_type==='villager'&&g.quantity>0);
+  reliefSelect.innerHTML='<option value="">Mobiliser des villageois (facultatif)</option>'+reliefGroups.map(g=>'<option value="'+g.id+'">'+g.quantity+' villageois disponibles</option>').join('');
+  if(reliefGroups.some(g=>g.id===previousRelief))reliefSelect.value=previousRelief;
+  $('repairDisasterBuilding').disabled=!damaged.some(b=>b.id===repairSelect.value);
+  const disasters=snapshot.naturalDisasters||[];
+  $('disasterRecoveryInfo').textContent=(disasters.length? 'Catastrophes récentes : '+disasters.slice(0,4).map(d=>({earthquake:'Séisme',volcanic_eruption:'Éruption',major_flood:'Inondation',wildfire:'Incendie',cyclone:'Cyclone'}[d.disaster_type]||d.disaster_type)+' · intensité '+d.severity).join(' | '):'Aucune catastrophe enregistrée.')+' · Bâtiments endommagés : '+damaged.length;
+
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
-  fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+t.territory_id+'</option>').join('');
+  fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===oldFortTerritory))fortSelect.value=oldFortTerritory;
-  const fortificationTypes=['palisade','stone_wall','watchtower','fortress','town_center','port','shipyard'];
+  const fortificationTypes=['house','palisade','stone_wall','watchtower','fortress','town_center','port','shipyard'];
   const selectedBuild=$('buildingSelect').value;
   fortSelect.style.display=fortificationTypes.includes(selectedBuild)?'block':'none';
   const territorySelect=$('garrisonTerritory'), previousTerritory=territorySelect.value;
-  territorySelect.innerHTML='<option value="">Choisir une province contrôlée</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+t.territory_id+'</option>').join('');
+  territorySelect.innerHTML='<option value="">Choisir une province contrôlée</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===previousTerritory))territorySelect.value=previousTerritory;
   const groupSelect=$('garrisonGroup'),previousGroup=groupSelect.value;
   groupSelect.innerHTML='<option value="">Choisir un groupe militaire</option>'+army.filter(g=>g.quantity>0).map(g=>'<option value="'+g.id+'">'+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+'</option>').join('');
   if(army.some(g=>g.id===previousGroup&&g.quantity>0))groupSelect.value=previousGroup;
   $('garrisonDeploy').disabled=!me||!territorySelect.value||!groupSelect.value;
   const guards=(snapshot.garrisons||[]).filter(g=>g.owner_country===selectedCountry);
-  $('garrisonStatus').textContent=guards.length?guards.map(g=>g.territory_id+': '+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)).join(' · '):'Aucune garnison déployée.';
+  $('garrisonStatus').textContent=guards.length?guards.map(g=>provinceLabel(g.territory_id)+': '+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)).join(' · '):'Aucune garnison déployée.';
   const activeBattles=(snapshot.battles||[]).filter(b=>b.status==='active'&&(b.attacker_country===selectedCountry||b.defender_country===selectedCountry));
-  if(activeBattles.length)$('garrisonStatus').textContent+=' · Assauts en cours : '+activeBattles.map(b=>b.territory_id||'frontière inconnue').join(', ');
+  if(activeBattles.length)$('garrisonStatus').textContent+=' · Assauts en cours : '+activeBattles.map(b=>b.territory_id?provinceLabel(b.territory_id):'frontière inconnue').join(', ');
   const recentCaptures=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry);
-  if(recentCaptures.length)$('garrisonStatus').textContent+=' · Provinces reprises : '+recentCaptures.slice(-4).map(t=>t.territory_id).join(', ');
+  if(recentCaptures.length)$('garrisonStatus').textContent+=' · Provinces reprises : '+recentCaptures.slice(-4).map(t=>provinceLabel(t.territory_id)).join(', ');
   if(ai.some(country=>country.country_code===selectedCountry))$('myCountry').textContent='Pays contrôlé par l’intelligence artificielle.';
   const conquered=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry&&t.previous_owner&&t.previous_owner!==selectedCountry).length;
   if(selectedCountry)$('myCountry').textContent+=' · Provinces conquises : '+conquered;
@@ -843,7 +1429,12 @@ resize();requestAnimationFrame(loop);
   $('countrySelect').innerHTML='<option value="">Sélectionner un pays…</option>'+countries.map(c=>'<option value="'+c.code+'" '+(c.available?'':'disabled')+'>'+c.name+(c.available?'':' — déjà choisi')+'</option>').join('');
  }
  $('tradeTarget').addEventListener('change',()=>{$('tradePropose').disabled=!selectedCountry||!$('tradeTarget').value});
- $('tradePropose').addEventListener('click',async()=>{
+ $('declareEmbargo').addEventListener('click',async()=>{
+  const button=$('declareEmbargo');button.disabled=true;
+  try{const result=await api('/api/trade/embargo',{method:'POST',body:JSON.stringify({targetCountry:$('embargoTarget').value,durationDays:7})});renderWorld(result.snapshot);$('embargoStatus').textContent='Embargo déclaré pour 7 jours.';}
+  catch(error){$('embargoStatus').textContent=error.message;button.disabled=false;}
+});
+$('tradePropose').addEventListener('click',async()=>{
   try{
    const result=await api('/api/trade',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('tradeTarget').value,offerResource:$('tradeOfferResource').value,offerAmount:Number($('tradeOfferAmount').value),requestResource:$('tradeRequestResource').value,requestAmount:Number($('tradeRequestAmount').value)})});
    renderWorld(result.snapshot);status('Offre commerciale envoyée. Les ressources proposées sont réservées.');
@@ -855,7 +1446,32 @@ resize();requestAnimationFrame(loop);
   catch(e){$('tradeStatus').textContent=e.message}
  });
  $('diplomacyTarget').addEventListener('change',()=>{$('diplomacyPropose').disabled=!selectedCountry||!$('diplomacyTarget').value});
- $('diplomacyPropose').addEventListener('click',async()=>{
+ 
+$('organizationName').addEventListener('input',()=>{$('createOrganization').disabled=!selectedCountry||!$('organizationName').value.trim()});
+$('createOrganization').addEventListener('click',async()=>{try{const result=await api('/api/diplomacy/organization',{method:'POST',body:JSON.stringify({name:$('organizationName').value})});renderWorld(result.snapshot);$('organizationStatus').textContent='Organisation fondée.';}catch(e){$('organizationStatus').textContent=e.message;}});
+$('inviteOrganizationMember').addEventListener('click',async()=>{try{const result=await api('/api/diplomacy/organization/invite',{method:'POST',body:JSON.stringify({organizationId:$('organizationSelect').value,targetCountry:$('organizationInviteTarget').value})});renderWorld(result.snapshot);$('organizationStatus').textContent='Pays invité dans l’organisation.';}catch(e){$('organizationStatus').textContent=e.message;}});
+$('organizationSanction').addEventListener('click',async()=>{try{const result=await api('/api/diplomacy/organization/sanctions',{method:'POST',body:JSON.stringify({organizationId:$('organizationSelect').value,targetCountry:$('organizationSanctionTarget').value,durationDays:7})});renderWorld(result.snapshot);$('organizationStatus').textContent='Sanctions collectives déclarées pour 7 jours.';}catch(e){$('organizationStatus').textContent=e.message;}});
+$('organizationSelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+$('organizationInviteTarget').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+$('organizationSanctionTarget').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+
+$('commanderName').addEventListener('input',()=>{$('appointCommander').disabled=!selectedCountry||!$('commanderName').value.trim()});
+$('appointCommander').addEventListener('click',async()=>{try{const result=await api('/api/military/commander',{method:'POST',body:JSON.stringify({name:$('commanderName').value,rank:$('commanderRank').value})});renderWorld(result.snapshot);$('commanderName').value='';$('militaryCommandStatus').textContent='Commandant nommé.';}catch(e){$('militaryCommandStatus').textContent=e.message;}});
+$('assignCommander').addEventListener('click',async()=>{try{const result=await api('/api/military/assign',{method:'POST',body:JSON.stringify({commanderId:$('commanderSelect').value,groupId:$('commandGroupSelect').value})});renderWorld(result.snapshot);$('militaryCommandStatus').textContent='Commandement affecté.';}catch(e){$('militaryCommandStatus').textContent=e.message;}});
+$('resupplyArmy').addEventListener('click',async()=>{try{const result=await api('/api/military/resupply',{method:'POST',body:JSON.stringify({groupId:$('resupplyGroupSelect').value,days:Number($('resupplyDays').value)})});renderWorld(result.snapshot);$('militaryCommandStatus').textContent='Ravitaillement effectué : '+result.foodCost+' nourriture.';}catch(e){$('militaryCommandStatus').textContent=e.message;}});
+
+$('militaryTechnology').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+$('scienceTechnology').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)});
+$('researchScience').addEventListener('click',async()=>{try{const result=await api('/api/science/research',{method:'POST',body:JSON.stringify({technology:$('scienceTechnology').value})});renderWorld(result.snapshot);$('scienceResearchStatus').textContent='Découverte terminée : '+result.technology+' · niveau '+result.level+'.';}catch(e){$('scienceResearchStatus').textContent=e.message;}});
+$('researchMilitary').addEventListener('click',async()=>{try{const result=await api('/api/military/research',{method:'POST',body:JSON.stringify({technology:$('militaryTechnology').value})});renderWorld(result.snapshot);$('militaryResearchStatus').textContent='Recherche terminée : niveau '+result.level+'.';}catch(e){$('militaryResearchStatus').textContent=e.message;}});
+$('saveNationalGovernment').addEventListener('click',async()=>{
+  $('saveNationalGovernment').disabled=true;$('nationalGovernmentStatus').textContent='Enregistrement des institutions…';
+  try{
+   const result=await api('/api/government/update',{method:'POST',body:JSON.stringify({governmentType:$('nationalGovernmentType').value,headOfState:$('nationalHeadOfState').value,headOfGovernment:$('nationalHeadOfGovernment').value})});
+   renderWorld(result.snapshot);$('nationalGovernmentStatus').textContent='Institutions nationales enregistrées.';
+  }catch(error){$('nationalGovernmentStatus').textContent=error.message;$('saveNationalGovernment').disabled=false;}
+ });
+$('diplomacyPropose').addEventListener('click',async()=>{
   try{const result=await api('/api/diplomacy',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('diplomacyTarget').value,relation:$('diplomacyRelation').value})});renderWorld(result.snapshot);status(result.pending?'Proposition diplomatique envoyée. En attente de la réponse du pays.':'Relation diplomatique établie avec la nation IA.')}
   catch(e){$('diplomacyStatus').textContent=e.message}
  });
@@ -910,7 +1526,122 @@ $('recruitButton').addEventListener('click',async()=>{
   try{const result=await api('/api/recruit',{method:'POST',body:JSON.stringify({playerId,unitType:$('unitSelect').value,quantity:Number($('unitQuantity').value)})});renderWorld(result.snapshot);status('Recrutement lancé. Les unités rejoindront votre armée à la fin de la formation.')}
   catch(e){status(e.message)}
  });
- $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['palisade','stone_wall','watchtower','fortress','town_center'].includes($('buildingSelect').value)?'block':'none'});
+ $('provinceEconomySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderProvinceEconomy(window.lastImperionSnapshot,(window.lastImperionSnapshot.territories||[]).filter(t=>t.owner_country===selectedCountry))});
+ $('citySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderCities(window.lastImperionSnapshot)});
+ $('cityInfo').addEventListener('click',async event=>{
+  const openButton=event.target.closest('[data-open-city]');if(openButton){selectedCitySceneId=openButton.dataset.openCity;selectedCityDistrictId=null;mapMode=true;$('worldMapToggle').textContent='Revenir à la carte';draw();return;}
+  const buildButton=event.target.closest('[data-district-build]');
+  if(buildButton){
+   buildButton.disabled=true;
+   try{const result=await api('/api/city-district-building',{method:'POST',body:JSON.stringify({districtId:buildButton.dataset.districtBuild,buildingType:buildButton.dataset.buildingType})});renderWorld(result.snapshot);renderCities(result.snapshot);if(selectedCitySceneId)draw();}
+   catch(error){const message=document.createElement('div');message.className='statusline';message.textContent=error.message;$('cityInfo').appendChild(message);buildButton.disabled=false;}
+   return;
+  }
+  const button=event.target.closest('[data-city-district]');if(!button)return;
+  button.disabled=true;
+  try{
+   const result=await api('/api/city-district-upgrade',{method:'POST',body:JSON.stringify({districtId:button.dataset.cityDistrict})});
+   renderWorld(result.snapshot);
+   renderCities(result.snapshot);
+  }catch(error){
+   const message=document.createElement('div');message.className='statusline';message.textContent=error.message;$('cityInfo').appendChild(message);button.disabled=false;
+  }
+ });
+
+ document.querySelectorAll('[data-province-upgrade]').forEach(button=>button.addEventListener('click',async()=>{
+  const territoryId=$('provinceEconomySelect').value,upgradeType=button.dataset.provinceUpgrade;
+  if(!territoryId){$('provinceUpgradeStatus').textContent='Choisissez d’abord une province contrôlée.';return;}
+  document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=true);
+  $('provinceUpgradeStatus').textContent='Amélioration en cours…';
+  try{
+   const result=await api('/api/province-upgrade',{method:'POST',body:JSON.stringify({playerId,territoryId,upgradeType})});
+   renderWorld(result.snapshot);
+   $('provinceEconomySelect').value=territoryId;
+   renderProvinceEconomy(result.snapshot,(result.snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry));
+   $('provinceUpgradeStatus').textContent='Amélioration terminée. La prospérité provinciale a progressé.';
+  }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
+  finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
+ }));
+ $('liberatedTerritory').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)}); $('establishRegionalCouncil').addEventListener('click',async()=>{
+  const territoryId=$('liberatedTerritory').value;if(!territoryId)return;
+  $('establishRegionalCouncil').disabled=true;$('regionalCouncilStatus').textContent='Établissement du conseil…';
+  try{const result=await api('/api/regional-council/establish',{method:'POST',body:JSON.stringify({territoryId})});renderWorld(result.snapshot);$('liberatedTerritory').value=territoryId;$('regionalCouncilStatus').textContent='Conseil régional établi.';}
+  catch(error){$('regionalCouncilStatus').textContent=error.message;$('establishRegionalCouncil').disabled=false;}
+ });
+
+ document.querySelectorAll('[data-liberation-action]').forEach(button=>button.addEventListener('click',async()=>{
+  const territoryId=$('liberatedTerritory').value,action=button.dataset.liberationAction;
+  if(!territoryId)return;
+  document.querySelectorAll('[data-liberation-action]').forEach(item=>item.disabled=true);
+  $('liberatedReconstructionStatus').textContent='Reconstruction en cours…';
+  try{
+   const result=await api('/api/liberation/reconstruction',{method:'POST',body:JSON.stringify({territoryId,action})});
+   renderWorld(result.snapshot);
+   $('liberatedTerritory').value=territoryId;
+   const costs=result.costs||{};
+   $('liberatedReconstructionStatus').textContent='Action terminée. Coût : '+Object.entries(costs).map(([k,v])=>v+' '+k).join(', ');
+  }catch(error){$('liberatedReconstructionStatus').textContent=error.message;}
+  finally{document.querySelectorAll('[data-liberation-action]').forEach(item=>item.disabled=false);}
+ }));
+ $('resistanceTerritory').addEventListener('change',()=>{
+  const snapshot=window.lastImperionSnapshot;
+  if(snapshot)renderWorld(snapshot);
+ });
+ $('supportResistance').addEventListener('click',async()=>{
+  const territoryId=$('resistanceTerritory').value;
+  if(!territoryId)return;
+  const button=$('supportResistance');button.disabled=true;
+  $('resistanceStatus').textContent='Transmission du soutien au mouvement…';
+  try{
+   const result=await api('/api/resistance/support',{method:'POST',body:JSON.stringify({territoryId,support:Number($('resistanceSupportLevel').value)})});
+   renderWorld(result.snapshot);
+   $('resistanceTerritory').value=territoryId;
+   $('resistanceStatus').textContent='Soutien envoyé. Force actuelle : '+result.strength+'/100. Coût : '+result.costs.gold+' or et '+result.costs.wood+' bois.';
+  }catch(error){$('resistanceStatus').textContent=error.message;}
+  finally{button.disabled=false;}
+ });
+ $('saveTerritoryAdministration').addEventListener('click',async()=>{
+  const territoryId=$('provinceEconomySelect').value;if(!territoryId)return;
+  $('saveTerritoryAdministration').disabled=true;$('territoryAdministrationStatus').textContent='Mise à jour de l’administration…';
+  try{
+   const result=await api('/api/territory/administration',{method:'POST',body:JSON.stringify({territoryId,model:$('territoryAdministrationModel').value,level:Number($('territoryAdministrationLevel').value),governorName:$('territoryGovernorName').value})});
+   renderWorld(result.snapshot);$('territoryAdministrationStatus').textContent='Administration provinciale enregistrée.';
+  }catch(error){$('territoryAdministrationStatus').textContent=error.message;}
+  finally{$('saveTerritoryAdministration').disabled=false;}
+ });
+$('saveOccupationGovernance').addEventListener('click',async()=>{
+  const territoryId=$('provinceEconomySelect').value;
+  if(!territoryId){$('occupationGovernanceStatus').textContent='Choisissez une province.';return;}
+  const button=$('saveOccupationGovernance');button.disabled=true;
+  $('occupationGovernanceStatus').textContent='Mise à jour de la gouvernance…';
+  try{
+   const result=await api('/api/occupation/governance',{method:'POST',body:JSON.stringify({
+    territoryId,policy:$('occupationPolicy').value,administrationLevel:Number($('occupationAdministrationLevel').value)
+   })});
+   renderWorld(result.snapshot);
+   $('provinceEconomySelect').value=territoryId;
+   renderProvinceEconomy(result.snapshot,(result.snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry));
+   const costs=result.costs||{};
+   $('occupationGovernanceStatus').textContent='Gouvernance appliquée. Coût : '+Object.entries(costs).filter(([,v])=>v>0).map(([k,v])=>v+' '+k).join(', ');
+  }catch(error){$('occupationGovernanceStatus').textContent=error.message;}
+  finally{button.disabled=false;}
+ });
+ $('provinceEconomySelect').addEventListener('change',()=>{
+  const snapshot=window.lastImperionSnapshot;
+  if(snapshot)renderProvinceEconomy(snapshot,(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry));
+ });
+ $('disasterRepairBuilding').addEventListener('change',()=>{$('repairDisasterBuilding').disabled=!$('disasterRepairBuilding').value});
+ $('repairDisasterBuilding').addEventListener('click',async()=>{
+  const buildingId=$('disasterRepairBuilding').value;
+  if(!buildingId)return;
+  const button=$('repairDisasterBuilding');button.disabled=true;$('disasterRepairStatus').textContent='Les équipes de secours interviennent…';
+  try{
+   const result=await api('/api/disaster-repair',{method:'POST',body:JSON.stringify({buildingId,workerGroupId:$('disasterReliefWorkers').value||null})});
+   renderWorld(result.snapshot);
+   $('disasterRepairStatus').textContent='Bâtiment réparé à 100 %. Ressources utilisées : '+Object.entries(result.costs).map(([k,v])=>k+' '+v).join(' · ');
+  }catch(error){$('disasterRepairStatus').textContent=error.message;button.disabled=false;}
+ });
+ $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['house','palisade','stone_wall','watchtower','fortress','town_center','school','hospital','civic_hall','trade_post','fire_station','ambulance_depot','flood_pump','emergency_barracks','evacuation_center','command_center','workshop','port','shipyard'].includes($('buildingSelect').value)?'block':'none'});
  $('constructionProject').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
  $('constructionWorkerGroup').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
  $('assignConstructionWorkers').addEventListener('click',async()=>{
@@ -931,8 +1662,9 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(e){$('constructionWorkerStatus').textContent=e.message}
  });
 
- $('buildFarm').addEventListener('click',async()=>{
-  try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['town_center','port','shipyard'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
+ $('advanceEra').addEventListener('click',async()=>{try{const result=await api('/api/era/advance',{method:'POST',body:JSON.stringify({})});renderWorld(result.snapshot);$('eraStatus').textContent='Nouvelle époque : '+result.era.name;}catch(e){$('eraStatus').textContent=e.message;}});
+$('buildFarm').addEventListener('click',async()=>{
+  try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['house','town_center','school','hospital','civic_hall','workshop','port','shipyard','barracks','military_academy','armory','foundry','motor_works','oil_well'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(buildingType==='house'?'Maison en construction dans la province sélectionnée.':defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':['school','hospital','civic_hall','workshop'].includes(buildingType)?'Infrastructure urbaine en chantier dans la province sélectionnée.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
   catch(e){status(e.message)}
  });
  const refreshCaravanButton=()=>{$('dispatchCaravan').disabled=!selectedCountry||!$('shipmentFrom').value||!$('shipmentTo').value||$('shipmentFrom').value===$('shipmentTo').value||Number($('shipmentAmount').value)<1};
