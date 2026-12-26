@@ -2392,6 +2392,10 @@ function advanceWorld() {
     if(activeUpheaval&&legitimacy>=35&&stability>=35){
       db.prepare("UPDATE political_upheavals SET status='resolved',updated_at=?,resolved_at=? WHERE id=?")
         .run(timestamp,timestamp,activeUpheaval.id);
+      if(activeUpheaval.upheaval_type==="civil_war"){
+        db.prepare("UPDATE civil_war_fronts SET control_faction_id=government_faction_id,status='government_victory',updated_at=? WHERE upheaval_id=? AND status NOT IN ('government_victory','rebel_victory','abandoned')")
+          .run(timestamp,activeUpheaval.id);
+      }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('government.upheaval_resolved',?,?)")
         .run(JSON.stringify({upheavalId:activeUpheaval.id,countryCode:state.country_code,upheavalType:activeUpheaval.upheaval_type}),timestamp);
     }else if(!activeUpheaval&&currentCrisis?.severity==="severe"){
