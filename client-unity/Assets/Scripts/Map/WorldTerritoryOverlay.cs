@@ -14,6 +14,7 @@ namespace Imperion.Client
     public sealed class WorldTerritoryOverlay : MonoBehaviour
     {
         public static string SelectedTerritoryId { get; private set; }
+        public static string SelectedTerritoryOwnerCountry { get; private set; }
         [Serializable] private sealed class TerritoryResponse { public TerritoryFeature[] features; }
         [Serializable] private sealed class TerritoryFeature
         {
@@ -173,6 +174,7 @@ namespace Imperion.Client
             if (hit == null) return;
             selectedTerritory = hit;
             SelectedTerritoryId = hit.id;
+            SelectedTerritoryOwnerCountry = hit.ownerCountry;
             selectionDetails = "Chargement de la situation militaire…";
             ApplyTerritories(territories.ToArray());
             StartCoroutine(LoadTerritoryDetails(hit));
@@ -271,13 +273,28 @@ namespace Imperion.Client
         private void OnGUI()
         {
             if (selectedTerritory == null) return;
-            GUILayout.BeginArea(new Rect(Screen.width - 380f, 16f, 364f, 430f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(Screen.width - 410f, 16f, 394f, 520f), GUI.skin.box);
             GUILayout.Label("IMPERION · FICHE TERRITORIALE");
             GUILayout.Label(selectedTerritory.name + " (" + selectedTerritory.id + ")");
             GUILayout.Label("Pays : " + selectedTerritory.countryCode + " · Contrôle : " + selectedTerritory.ownerCountry);
             GUILayout.Label(loadingDetails ? "Actualisation…" : selectionDetails);
             if (!string.IsNullOrEmpty(garrisonActionMessage)) GUILayout.Label(garrisonActionMessage);
             string playerCountry = api != null ? api.ClaimedCountryCode : null;
+            if (!string.IsNullOrEmpty(playerCountry) && selectedTerritory.ownerCountry == playerCountry)
+            {
+                GUILayout.Space(6f);
+                GUILayout.Label("FORTIFICATIONS");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Palissade") && !releasingGarrison) _ = BuildStructureAsync("palisade");
+                if (GUILayout.Button("Muraille") && !releasingGarrison) _ = BuildStructureAsync("stone_wall");
+                if (GUILayout.Button("Tour") && !releasingGarrison) _ = BuildStructureAsync("watchtower");
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Forteresse") && !releasingGarrison) _ = BuildStructureAsync("fortress");
+                if (GUILayout.Button("Porte fortifiée") && !releasingGarrison) _ = BuildStructureAsync("gatehouse");
+                if (GUILayout.Button("Rempart") && !releasingGarrison) _ = BuildStructureAsync("curtain_wall");
+                GUILayout.EndHorizontal();
+            }
             if (!string.IsNullOrEmpty(playerCountry) && selectedGarrisons.Count > 0)
             {
                 GUILayout.Space(6f);
@@ -296,8 +313,30 @@ namespace Imperion.Client
                     GUILayout.EndHorizontal();
                 }
             }
-            if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; SelectedTerritoryId = null; selectedGarrisons.Clear(); selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
+            if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; SelectedTerritoryId = null; SelectedTerritoryOwnerCountry = null; selectedGarrisons.Clear(); selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
             GUILayout.EndArea();
+        }
+
+        private async Task BuildStructureAsync(string buildingType)
+        {
+            if (api == null || !api.IsAuthenticated || selectedTerritory == null || releasingGarrison) return;
+            releasingGarrison = true;
+            garrisonActionMessage = "Construction en préparation…";
+            try
+            {
+                await api.StartConstructionAsync(buildingType, selectedTerritory.id);
+                garrisonActionMessage = "Chantier lancé : " + buildingType + ".";
+                StartCoroutine(LoadTerritoryDetails(selectedTerritory));
+            }
+            catch (Exception exception)
+            {
+                garrisonActionMessage = exception.Message;
+                Debug.LogWarning("IMPERION construction order failed: " + exception.Message);
+            }
+            finally
+            {
+                releasingGarrison = false;
+            }
         }
 
         private async Task ReleaseGarrisonAsync(string garrisonId, int quantity)
