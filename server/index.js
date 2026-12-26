@@ -601,12 +601,12 @@ function advanceAI(timestamp) {
       if(population.population>=population.housing_capacity*0.9&&canAfford("house")){buildingType="house";buildTerritory=null;}
       if(aiCity&&defendingFromWar){
         const defenses=db.prepare("SELECT building_type FROM buildings WHERE country_code=? AND territory_id=? AND durability>0").all(ai.country_code,aiCity.territory_id);
-        const hasFortress=defenses.some(item=>item.building_type==="fortress");
-        const hasTower=defenses.some(item=>item.building_type==="watchtower");
-        const hasWall=defenses.some(item=>item.building_type==="stone_wall");
-        if(!hasFortress&&canAfford("fortress")){buildingType="fortress";buildTerritory=aiCity.territory_id;}
-        else if(!hasTower&&canAfford("watchtower")){buildingType="watchtower";buildTerritory=aiCity.territory_id;}
-        else if(!hasWall&&canAfford("stone_wall")){buildingType="stone_wall";buildTerritory=aiCity.territory_id;}
+        const defenseType=selectAIDefenseBuilding(
+          defenses.map(item=>item.building_type),
+          economy,
+          BUILDINGS
+        );
+        if(defenseType){buildingType=defenseType;buildTerritory=aiCity.territory_id;}
       }
       if(buildingType){
         const spec=BUILDINGS[buildingType];
