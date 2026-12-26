@@ -10,13 +10,14 @@ const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
-const { buildCountryMap } = require("./world-map");
+const { buildCountryMap, buildCityMap } = require("./world-map");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
 const ROOT = path.resolve(__dirname, "..");
 const db = new Database(process.env.IMPERION_DB || path.join(__dirname, "imperion.sqlite"));
 let cachedCountryMap = null;
+let cachedCityMap = null;
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 
@@ -1576,6 +1577,17 @@ const server = http.createServer((req, res) => {
       nextAfterId: events.length ? events[events.length - 1].id : afterId,
       hasMore: events.length === requestedLimit
     });
+  }
+  if (req.method === "GET" && url.pathname === "/api/map/cities") {
+    try {
+      if (!cachedCityMap) {
+        const source = JSON.parse(fs.readFileSync(path.join(ROOT, "data/populated-places-110m.geojson"), "utf8"));
+        cachedCityMap = buildCityMap(source);
+      }
+      return json(res, 200, cachedCityMap);
+    } catch (error) {
+      return json(res, 500, { error: "Impossible de charger les villes géographiques.", detail: error.message });
+    }
   }
   if (req.method === "GET" && url.pathname === "/api/map/countries") {
     try {
