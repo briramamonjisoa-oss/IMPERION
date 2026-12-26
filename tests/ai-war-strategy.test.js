@@ -6,7 +6,8 @@ const {
   calculateTerritoryDefenseScore,
   scoreAIAttackTarget,
   shouldCommitToEnemy,
-  selectAISiegeAssault
+  selectAISiegeAssault,
+  selectAIBattleReinforcement
 } = require("../server/ai-war-strategy");
 
 test("territory defense score includes all fortification types", () => {
@@ -52,4 +53,24 @@ test("AI chooses siege breach or infantry ladders only against intact fortificat
   assert.equal(selectAISiegeAssault("archer", walls), null);
   assert.equal(selectAISiegeAssault("siege", [{ type: "fortress", durability: 0 }]), null);
   assert.equal(selectAISiegeAssault("siege", []), null);
+});
+
+
+test("AI reinforces a battle with the nearest free group of the same unit type", () => {
+  const engaged = { id: "front", unit_type: "infantry", x: 10, y: 10 };
+  const selected = selectAIBattleReinforcement(engaged, [
+    { id: "far", unit_type: "infantry", quantity: 8, x: 20, y: 20 },
+    { id: "near", unit_type: "infantry", quantity: 3, x: 11, y: 10 },
+    { id: "archers", unit_type: "archer", quantity: 5, x: 10.1, y: 10 }
+  ]);
+  assert.equal(selected.id, "near");
+});
+
+test("AI does not select distant or incompatible battle reinforcements", () => {
+  const engaged = { id: "front", unit_type: "siege", x: 0, y: 0 };
+  assert.equal(selectAIBattleReinforcement(engaged, [
+    { id: "infantry", unit_type: "infantry", quantity: 10, x: 0.1, y: 0.1 },
+    { id: "distant", unit_type: "siege", quantity: 1, x: 4, y: 4 }
+  ]), null);
+  assert.equal(selectAIBattleReinforcement(null, []), null);
 });
