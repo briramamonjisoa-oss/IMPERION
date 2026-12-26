@@ -1336,11 +1336,20 @@ const provinceCenterCache=new Map();
 function provinceCenter(territoryId){
   if(provinceCenterCache.has(territoryId))return provinceCenterCache.get(territoryId);
   const feature=provinceFeatures.find(item=>item.properties.adm1_code===territoryId);
-  if(!feature){provinceCenterCache.set(territoryId,null);return null;}
-  const points=[];
-  const walk=coords=>{if(typeof coords[0]==="number")points.push(coords);else for(const item of coords)walk(item);};
-  walk(feature.geometry.coordinates);
-  if(!points.length){provinceCenterCache.set(territoryId,null);return null;}
+  if(!feature||!feature.geometry){provinceCenterCache.set(territoryId,null);return null;}
+  const geometry=feature.geometry;
+  const polygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
+  let largestRing=null,largestArea=-1;
+  for(const polygon of polygons){
+    const ring=polygon&&polygon[0];
+    if(!ring||ring.length<3)continue;
+    let area=0;
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++)area+=ring[j][0]*ring[i][1]-ring[i][0]*ring[j][1];
+    area=Math.abs(area);
+    if(area>largestArea){largestArea=area;largestRing=ring;}
+  }
+  if(!largestRing){provinceCenterCache.set(territoryId,null);return null;}
+  const points=largestRing;
   const center={x:points.reduce((sum,p)=>sum+p[0],0)/points.length,y:points.reduce((sum,p)=>sum+p[1],0)/points.length};
   provinceCenterCache.set(territoryId,center);return center;
 }
