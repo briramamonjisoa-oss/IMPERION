@@ -901,6 +901,21 @@ function advanceAI(timestamp) {
         db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
   }
 }
+// Climat de jeu déterministe : mêmes conditions après redémarrage du serveur.
+function getWorldClimate(timestamp=Date.now()){
+  const seasonIndex=Math.floor(timestamp/(7*24*60*60*1000))%4;
+  const season=['printemps','été','automne','hiver'][seasonIndex];
+  const weatherSlot=Math.floor(timestamp/(30*60*1000));
+  const weatherTypes=['clear','rain','fog','snow','storm','drought','flood'];
+  const seed=Math.abs(Math.sin(weatherSlot*12.9898)*43758.5453);
+  let weather=weatherTypes[Math.floor((seed%1)*weatherTypes.length)];
+  if(season==='été'&&weather==='snow')weather='drought';
+  if(season==='hiver'&&weather==='drought')weather='snow';
+  const production={clear:1000,rain:1200,fog:1000,snow:700,storm:750,drought:550,flood:650};
+  const labels={clear:'Dégagé',rain:'Pluie',fog:'Brouillard',snow:'Neige',storm:'Orage',drought:'Sécheresse',flood:'Inondation'};
+  return {season,weather,label:labels[weather],agriculturePermille:production[weather],updatedAt:weatherSlot*30*60*1000};
+}
+
 function advanceWorld() {
   const timestamp = Date.now();
   advanceAI(timestamp);
@@ -1497,6 +1512,7 @@ function advanceWorld() {
   }
   // Provincial production and taxes are calculated from elapsed simulation minutes.
   // Fractional remainders prevent resources and tax from being lost between short ticks.
+  const climate=getWorldClimate(timestamp);
   const activeProvinceEconomies=db.prepare(`
     SELECT pe.*,tc.owner_country
     FROM province_economy pe
@@ -1518,7 +1534,8 @@ function advanceWorld() {
     if(!steps)continue;
     ensureEconomy(province.owner_country,timestamp);
     const developmentFactor=100+province.development;
-    const foodNumerator=province.agriculture_level*12*developmentFactor*steps+province.food_remainder;
+    const baseFoodNumerator=province.agriculture_level*12*developmentFactor*steps;
+    const foodNumerator=Math.floor(baseFoodNumerator*climate.agriculturePermille/1000)+province.food_remainder;
     const woodNumerator=province.forestry_level*6*developmentFactor*steps+province.wood_remainder;
     const stoneNumerator=province.mining_level*6*developmentFactor*steps+province.stone_remainder;
     const taxNumerator=province.population*province.tax_rate*province.prosperity*steps+province.tax_remainder;
@@ -1545,6 +1562,7 @@ function advanceWorld() {
 
 function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
+  const climate=getWorldClimate(Date.now());
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
   const aiPlayers = db.prepare("SELECT country_code,personality FROM ai_countries ORDER BY country_code").all();
   const builds = db.prepare("SELECT id,country_code,building_type,territory_id,started_at,completes_at,completed FROM construction ORDER BY started_at").all().map(project=>{
@@ -1584,7 +1602,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
