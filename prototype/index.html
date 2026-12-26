@@ -1153,7 +1153,8 @@ resize();requestAnimationFrame(loop);
   if(formerTerritories.some(item=>item.territory_id===oldResistance))resistanceSelect.value=oldResistance;
   const selectedResistance=formerTerritories.find(item=>item.territory_id===resistanceSelect.value);
   const movement=(snapshot.resistanceMovements||[]).find(item=>item.territory_id===resistanceSelect.value);
-  $('resistanceInfo').textContent=selectedResistance?'Ancien territoire de '+selectedResistance.former_owner+' · Occupant : '+selectedResistance.occupying_country+' · Force du mouvement : '+(movement?.strength||0)+'/100 · Soulèvements enregistrés : '+(snapshot.territoryRevolts||[]).filter(item=>item.territory_id===selectedResistance.territory_id).length:'Aucun ancien territoire actuellement occupé.';
+  const resistanceForce=(snapshot.resistanceForces||[]).find(item=>item.territory_id===resistanceSelect.value);
+  $('resistanceInfo').textContent=selectedResistance?'Ancien territoire de '+selectedResistance.former_owner+' · Occupant : '+selectedResistance.occupying_country+' · Force politique : '+(movement?.strength||0)+'/100 · Combattants : '+(resistanceForce?.fighters||0)+' · Moral : '+(resistanceForce?.morale||0)+'/100 · Soulèvements : '+(snapshot.territoryRevolts||[]).filter(item=>item.territory_id===selectedResistance.territory_id).length:'Aucun ancien territoire actuellement occupé.';
   $('supportResistance').disabled=!selectedResistance||!movement||movement.strength>=100;
 
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
