@@ -2089,6 +2089,7 @@ function getSnapshot() {
   const organizationSanctions=db.prepare("SELECT * FROM organization_sanctions WHERE status='active' AND expires_at>? ORDER BY created_at DESC").all(Date.now());
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
+  const territoryOccupations=db.prepare("SELECT * FROM territory_occupations ORDER BY started_at DESC").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2104,7 +2105,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
