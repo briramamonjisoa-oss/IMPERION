@@ -154,6 +154,16 @@ namespace Imperion.Client
             return response;
         }
 
+        public Task<string> DeployGarrisonAsync(string groupId, string territoryId, int quantity)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/garrison",
+                JsonUtility.ToJson(new GarrisonDeployRequest { groupId = groupId, territoryId = territoryId, quantity = quantity }),
+                true);
+        }
+
         public Task<string> ReleaseGarrisonAsync(string garrisonId, int quantity)
         {
             EnsureSession();
@@ -219,6 +229,7 @@ namespace Imperion.Client
         [Serializable] private sealed class CredentialsRequest { public string email; public string password; }
         [Serializable] private sealed class ClaimCountryRequest { public string countryCode; }
         [Serializable] private sealed class GarrisonReleaseRequest { public string garrisonId; public int quantity; }
+        [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
         [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
     }
