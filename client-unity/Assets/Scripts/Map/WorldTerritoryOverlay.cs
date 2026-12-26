@@ -91,15 +91,19 @@ namespace Imperion.Client
 
         private void ApplyTerritories(TerritoryFeature[] features)
         {
+            string selectedId = selectedTerritory != null ? selectedTerritory.id : null;
             foreach (GameObject line in territoryLines.Values) if (line != null) Destroy(line);
             territoryLines.Clear();
             territories.Clear();
+            selectedTerritory = null;
             int rendered = 0;
             foreach (TerritoryFeature feature in features)
             {
                 if (feature == null || string.IsNullOrEmpty(feature.id) || feature.rings == null) continue;
                 territories.Add(feature);
-                Color color = feature == selectedTerritory ? Color.white : ColorForOwner(feature.ownerCountry);
+                if (!string.IsNullOrEmpty(selectedId) && feature.id == selectedId)
+                    selectedTerritory = feature;
+                Color color = feature.id == selectedId ? Color.white : ColorForOwner(feature.ownerCountry);
                 int ringIndex = 0;
                 foreach (TerritoryRing ring in feature.rings)
                 {
