@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { calculateTacticFactors, calculateBattleCasualties } = require("./battle-tactics");
+const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle } = require("./battle-tactics");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1272,8 +1272,11 @@ function advanceWorld() {
         }
       }
     })();
-    for(const [group,morale,country] of [[attacker,attackerMoraleAfter,battle.attacker_country],[defender,defenderMoraleAfter,battle.defender_country]]){
-      if(!group||group.quantity<=0||morale>18)continue;
+    const battleStillActive=db.prepare("SELECT status FROM battles WHERE id=?").get(battle.id)?.status==="active";
+    if(battleStillActive)for(const [group,morale,country] of [[attacker,attackerMoraleAfter,battle.attacker_country],[defender,defenderMoraleAfter,battle.defender_country]]){
+      if(!group)continue;
+      const survivingGroup=db.prepare("SELECT quantity FROM unit_groups WHERE id=?").get(group.id);
+      if(!shouldRetreatFromBattle({quantity:survivingGroup?.quantity||0,morale}))continue;
       const safeTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(country)
         .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
         .filter(item=>item.center)
