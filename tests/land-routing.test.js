@@ -62,3 +62,37 @@ test("approximate mountain pass corridor reduces rough-terrain surcharge",()=>{
   assert.ok(passes.costFactor({x:6.9,y:45.2},{x:7.0,y:45.2})<1);
   assert.equal(passes.costFactor({x:30,y:0},{x:31,y:0}),1);
 });
+
+
+test("land router rejects invalid coordinates before searching",()=>{
+  const router=createLandRouter([landFeature]);
+  assert.equal(router.buildRoute({x:NaN,y:0},{x:10,y:0}),null);
+  assert.equal(router.buildRoute({x:0,y:0},{x:Infinity,y:0}),null);
+  assert.equal(router.buildRoute(null,{x:10,y:0}),null);
+});
+
+test("route progress clamps negative and excessive travel cost",()=>{
+  const route=[{x:-10,y:0},{x:0,y:0},{x:10,y:0}];
+  const start=positionAtCost(route,-100);
+  const end=positionAtCost(route,routeCost(route)+100);
+  assert.ok(Math.abs(start.x+10)<1e-8);
+  assert.ok(Math.abs(start.y)<1e-8);
+  assert.ok(Math.abs(end.x-10)<1e-8);
+  assert.ok(Math.abs(end.y)<1e-8);
+});
+
+test("land router does not route through polygon holes",()=>{
+  const islandWithLake={
+    type:"Feature",properties:{},geometry:{type:"Polygon",coordinates:[
+      [[-20,-10],[20,-10],[20,10],[-20,10],[-20,-10]],
+      [[-5,-5],[5,-5],[5,5],[-5,5],[-5,-5]]
+    ]}
+  };
+  const router=createLandRouter([islandWithLake]);
+  const route=router.buildRoute({x:-15,y:0},{x:15,y:0});
+  assert.ok(route);
+  const gridPoints=route.slice(1,-1);
+  for(const point of gridPoints){
+    assert.equal(point.x>-5&&point.x<5&&point.y>-5&&point.y<5,false);
+  }
+});
