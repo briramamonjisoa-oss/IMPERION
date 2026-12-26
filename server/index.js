@@ -539,6 +539,19 @@ db.exec(`
     country_code TEXT PRIMARY KEY, party_id TEXT NOT NULL, president_name TEXT NOT NULL,
     approval INTEGER NOT NULL DEFAULT 50 CHECK(approval BETWEEN 0 AND 100), mandate_started_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS national_parliaments (
+    country_code TEXT PRIMARY KEY, seats_total INTEGER NOT NULL DEFAULT 100,
+    speaker_name TEXT NOT NULL, formed_at INTEGER NOT NULL, election_id TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS parliament_seats (
+    country_code TEXT NOT NULL, party_id TEXT NOT NULL, seats INTEGER NOT NULL CHECK(seats >= 0),
+    PRIMARY KEY(country_code,party_id)
+  );
+  CREATE TABLE IF NOT EXISTS parliament_deputies (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, party_id TEXT NOT NULL,
+    deputy_name TEXT NOT NULL, seat_number INTEGER NOT NULL, elected_at INTEGER NOT NULL,
+    UNIQUE(country_code,seat_number)
+  );
 
 `);
 
@@ -1434,10 +1447,36 @@ function advanceWorld() {
       return {...candidate,score:votes*100+candidate.support*2};
     }).sort((a,b)=>b.score-a.score);
     const winner=ranked[0];
+    const totalScore=ranked.reduce((sum,candidate)=>sum+candidate.score,0)||1;
+    let allocated=0;
+    const allocations=ranked.map(candidate=>{
+      const exact=candidate.score*100/totalScore;
+      const seats=Math.floor(exact);
+      allocated+=seats;
+      return {...candidate,seats,remainder:exact-seats};
+    });
+    allocations.sort((a,b)=>b.remainder-a.remainder);
+    for(let i=0;i<100-allocated;i++)allocations[i%allocations.length].seats++;
+    allocations.sort((a,b)=>b.seats-a.seats||b.score-a.score);
     db.transaction(()=>{
       db.prepare("UPDATE national_elections SET status='completed',winner_candidate_id=? WHERE id=?").run(winner.id,election.id);
       db.prepare("INSERT INTO national_governments(country_code,party_id,president_name,approval,mandate_started_at) VALUES(?,?,?,?,?) ON CONFLICT(country_code) DO UPDATE SET party_id=excluded.party_id,president_name=excluded.president_name,approval=excluded.approval,mandate_started_at=excluded.mandate_started_at")
         .run(election.country_code,winner.party_id,winner.candidate_name,Math.max(35,Math.min(85,winner.support)),timestamp);
+      db.prepare("INSERT INTO national_parliaments(country_code,seats_total,speaker_name,formed_at,election_id) VALUES(?,100,?,?,?) ON CONFLICT(country_code) DO UPDATE SET seats_total=100,speaker_name=excluded.speaker_name,formed_at=excluded.formed_at,election_id=excluded.election_id")
+        .run(election.country_code,allocations[0]?.candidate_name||winner.candidate_name,timestamp,election.id);
+      db.prepare("DELETE FROM parliament_seats WHERE country_code=?").run(election.country_code);
+      db.prepare("DELETE FROM parliament_deputies WHERE country_code=?").run(election.country_code);
+      let seatNumber=1;
+      for(const allocation of allocations){
+        db.prepare("INSERT INTO parliament_seats(country_code,party_id,seats) VALUES(?,?,?)")
+          .run(election.country_code,allocation.party_id,allocation.seats);
+        for(let seat=0;seat<allocation.seats;seat++){
+          db.prepare("INSERT INTO parliament_deputies(id,country_code,party_id,deputy_name,seat_number,elected_at) VALUES(?,?,?,?,?,?)")
+            .run(crypto.randomUUID(),election.country_code,allocation.party_id,allocation.candidate_name+" · député n°"+(seat+1),seatNumber++,timestamp);
+        }
+      }
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.parliament_formed',?,?)")
+        .run(JSON.stringify({countryCode:election.country_code,electionId:election.id,seats:100,parties:allocations.map(item=>({partyId:item.party_id,seats:item.seats}))}),timestamp);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.national_election',?,?)")
         .run(JSON.stringify({countryCode:election.country_code,electionId:election.id,winner:winner.candidate_name,party:winner.party_name}),timestamp);
     })();
@@ -2327,6 +2366,9 @@ function getSnapshot() {
   const nationalElections=db.prepare("SELECT * FROM national_elections ORDER BY opened_at DESC LIMIT 100").all();
   const nationalCandidates=db.prepare("SELECT * FROM national_candidates ORDER BY support DESC,candidate_name").all();
   const nationalGovernments=db.prepare("SELECT * FROM national_governments ORDER BY country_code").all();
+  const nationalParliaments=db.prepare("SELECT * FROM national_parliaments ORDER BY country_code").all();
+  const parliamentSeats=db.prepare("SELECT ps.*,p.name AS party_name FROM parliament_seats ps JOIN political_parties p ON p.id=ps.party_id ORDER BY ps.country_code,ps.seats DESC").all();
+  const parliamentDeputies=db.prepare("SELECT * FROM parliament_deputies ORDER BY country_code,seat_number").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2342,7 +2384,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
