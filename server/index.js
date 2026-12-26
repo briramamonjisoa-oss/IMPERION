@@ -306,6 +306,21 @@ db.exec(`
     previous_owner TEXT,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS province_economy (
+    territory_id TEXT PRIMARY KEY,
+    population INTEGER NOT NULL DEFAULT 0 CHECK(population >= 0),
+    agriculture_level INTEGER NOT NULL DEFAULT 1 CHECK(agriculture_level >= 1),
+    forestry_level INTEGER NOT NULL DEFAULT 1 CHECK(forestry_level >= 1),
+    mining_level INTEGER NOT NULL DEFAULT 1 CHECK(mining_level >= 1),
+    development INTEGER NOT NULL DEFAULT 10 CHECK(development BETWEEN 0 AND 100),
+    prosperity INTEGER NOT NULL DEFAULT 50 CHECK(prosperity BETWEEN 0 AND 100),
+    tax_rate INTEGER NOT NULL DEFAULT 10 CHECK(tax_rate BETWEEN 0 AND 30),
+    food_remainder INTEGER NOT NULL DEFAULT 0,
+    wood_remainder INTEGER NOT NULL DEFAULT 0,
+    stone_remainder INTEGER NOT NULL DEFAULT 0,
+    tax_remainder INTEGER NOT NULL DEFAULT 0,
+    last_tick_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS garrisons (
     id TEXT PRIMARY KEY,
     territory_id TEXT NOT NULL,
@@ -317,6 +332,18 @@ db.exec(`
   );
 `);
 
+
+const provinceEconomyColumns=db.prepare("PRAGMA table_info(province_economy)").all().map(column=>column.name);
+for(const [column,definition] of [
+  ["food_remainder","INTEGER NOT NULL DEFAULT 0"],
+  ["wood_remainder","INTEGER NOT NULL DEFAULT 0"],
+  ["stone_remainder","INTEGER NOT NULL DEFAULT 0"],
+  ["tax_remainder","INTEGER NOT NULL DEFAULT 0"]
+]){
+  if(!provinceEconomyColumns.includes(column)){
+    db.exec("ALTER TABLE province_economy ADD COLUMN "+column+" "+definition);
+  }
+}
 
 const diplomacyColumns = db.prepare("PRAGMA table_info(diplomacy)").all().map(column => column.name);
 if (!diplomacyColumns.includes("resolved_at")) {
@@ -386,9 +413,13 @@ const countries = geography.features
   .filter(country => country.code && country.code !== "-99")
   .sort((a, b) => a.name.localeCompare(b.name, "fr"));
 const seedTerritories = db.transaction(() => {
+  const seededAt = Date.now();
+  const seedEconomy = db.prepare("INSERT OR IGNORE INTO province_economy(territory_id,last_tick_at) VALUES(?,?)");
   for (const province of provinces) {
     db.prepare("INSERT OR IGNORE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
-      .run(province.id, province.countryCode, Date.now());
+      .run(province.id, province.countryCode, seededAt);
+    // Initial levels are neutral gameplay defaults, not real-world economic data.
+    seedEconomy.run(province.id, seededAt);
   }
 });
 seedTerritories();
@@ -1405,6 +1436,10 @@ function advanceWorld() {
       .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
   }
 
+  // Provincial population belongs to the land and survives changes of controller.
+  db.prepare(`UPDATE province_economy
+    SET population=COALESCE((SELECT SUM(c.population) FROM cities c WHERE c.territory_id=province_economy.territory_id),0)`).run();
+
   const activeRoads=db.prepare("SELECT * FROM roads WHERE completed=1").all();
   for(const road of activeRoads){
     const hours=Math.max(0,Math.floor((timestamp-road.last_income_at)/3_600_000));
@@ -1424,6 +1459,51 @@ function advanceWorld() {
     db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(income,road.country_code);
     db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+?) WHERE id IN (?,?)").run(Math.min(2,hours),fromCity.id,toCity.id);
     db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(road.last_income_at+hours*3_600_000,road.id);
+  }
+  // Provincial production and taxes are calculated from elapsed simulation minutes.
+  // Fractional remainders prevent resources and tax from being lost between short ticks.
+  const activeProvinceEconomies=db.prepare(`
+    SELECT pe.*,tc.owner_country
+    FROM province_economy pe
+    JOIN territory_control tc ON tc.territory_id=pe.territory_id
+    WHERE tc.owner_country IN (
+      SELECT country_code FROM players
+      UNION
+      SELECT country_code FROM ai_countries
+    )
+    ORDER BY pe.territory_id
+  `).all();
+  const updateProvinceEconomy=db.prepare(`
+    UPDATE province_economy
+    SET food_remainder=?,wood_remainder=?,stone_remainder=?,tax_remainder=?,last_tick_at=?
+    WHERE territory_id=?
+  `);
+  for(const province of activeProvinceEconomies){
+    const steps=Math.max(0,Math.floor((timestamp-province.last_tick_at)/60_000));
+    if(!steps)continue;
+    ensureEconomy(province.owner_country,timestamp);
+    const developmentFactor=100+province.development;
+    const foodNumerator=province.agriculture_level*12*developmentFactor*steps+province.food_remainder;
+    const woodNumerator=province.forestry_level*6*developmentFactor*steps+province.wood_remainder;
+    const stoneNumerator=province.mining_level*6*developmentFactor*steps+province.stone_remainder;
+    const taxNumerator=province.population*province.tax_rate*province.prosperity*steps+province.tax_remainder;
+    const food=Math.floor(foodNumerator/6000);
+    const wood=Math.floor(woodNumerator/6000);
+    const stone=Math.floor(stoneNumerator/6000);
+    const gold=Math.floor(taxNumerator/60_000_000);
+    if(food||wood||stone||gold){
+      db.prepare(`UPDATE country_economy
+        SET food=food+?,wood=wood+?,stone=stone+?,gold=gold+?
+        WHERE country_code=?`).run(food,wood,stone,gold,province.owner_country);
+    }
+    updateProvinceEconomy.run(
+      foodNumerator%6000,
+      woodNumerator%6000,
+      stoneNumerator%6000,
+      taxNumerator%60_000_000,
+      province.last_tick_at+steps*60_000,
+      province.territory_id
+    );
   }
   return getSnapshot();
 }
@@ -1456,6 +1536,7 @@ function getSnapshot() {
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
+  const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
@@ -1466,7 +1547,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
