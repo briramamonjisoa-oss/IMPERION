@@ -733,7 +733,7 @@ resize();requestAnimationFrame(loop);
   const selectedBuild=$('buildingSelect').value;
   fortSelect.style.display=fortificationTypes.includes(selectedBuild)?'block':'none';
   const territorySelect=$('garrisonTerritory'), previousTerritory=territorySelect.value;
-  territorySelect.innerHTML='<option value="">Choisir une province contrôlée</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+t.territory_id+'</option>').join('');
+  territorySelect.innerHTML='<option value="">Choisir une province contrôlée</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===previousTerritory))territorySelect.value=previousTerritory;
   const groupSelect=$('garrisonGroup'),previousGroup=groupSelect.value;
   groupSelect.innerHTML='<option value="">Choisir un groupe militaire</option>'+army.filter(g=>g.quantity>0).map(g=>'<option value="'+g.id+'">'+g.quantity+' × '+(snapshot.unitTypes?.[g.unit_type]?.label||g.unit_type)+'</option>').join('');
