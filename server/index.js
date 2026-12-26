@@ -386,6 +386,26 @@ db.exec(`
     joined_at INTEGER NOT NULL,
     PRIMARY KEY(organization_id,country_code)
   );
+  CREATE TABLE IF NOT EXISTS organization_resolutions (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    proposer_country TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    resolution_type TEXT NOT NULL CHECK(resolution_type IN ('statement','sanctions','defense_pact')),
+    target_country TEXT,
+    duration_days INTEGER NOT NULL DEFAULT 7 CHECK(duration_days BETWEEN 1 AND 30),
+    status TEXT NOT NULL DEFAULT 'voting' CHECK(status IN ('voting','approved','rejected')),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS organization_resolution_votes (
+    resolution_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    vote TEXT NOT NULL CHECK(vote IN ('yes','no','abstain')),
+    voted_at INTEGER NOT NULL,
+    PRIMARY KEY(resolution_id,country_code)
+  );
   CREATE TABLE IF NOT EXISTS organization_defense_pacts (
     id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL UNIQUE,
@@ -2550,6 +2570,8 @@ function getSnapshot() {
   const internationalOrganizations=db.prepare("SELECT * FROM international_organizations ORDER BY created_at").all();
   const organizationMembers=db.prepare("SELECT * FROM organization_members ORDER BY organization_id,country_code").all();
   const collectiveDefensePacts=db.prepare("SELECT p.*,o.name AS organization_name,o.founder_country FROM organization_defense_pacts p JOIN international_organizations o ON o.id=p.organization_id ORDER BY p.created_at DESC").all();
+  const organizationResolutions=db.prepare("SELECT * FROM organization_resolutions ORDER BY created_at DESC LIMIT 200").all();
+  const organizationResolutionVotes=db.prepare("SELECT * FROM organization_resolution_votes ORDER BY voted_at DESC LIMIT 1000").all();
   const organizationSanctions=db.prepare("SELECT * FROM organization_sanctions WHERE status='active' AND expires_at>? ORDER BY created_at DESC").all(Date.now());
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
@@ -2584,7 +2606,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3050,6 +3072,78 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,organizationId:id,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Impossible de créer l'organisation."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/resolution/propose"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT o.* FROM international_organizations o JOIN organization_members m ON m.organization_id=o.id WHERE o.id=? AND m.country_code=?").get(input.organizationId,owner?.country_code||"");
+        const title=String(input.title||"").trim().slice(0,100);
+        const description=String(input.description||"").trim().slice(0,1000);
+        const type=input.resolutionType;
+        const target=String(input.targetCountry||"");
+        if(!owner||!organization||title.length<5||!["statement","sanctions","defense_pact"].includes(type))
+          return json(res,400,{error:"Proposition invalide : membre, titre et type de résolution requis."});
+        if(type==="sanctions"){
+          const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+          if(!exists||target===owner.country_code)return json(res,400,{error:"Pays cible des sanctions invalide."});
+        }
+        const now=Date.now(),id=crypto.randomUUID(),days=Math.max(1,Math.min(30,Number(input.durationDays)||7));
+        db.transaction(()=>{
+          db.prepare("INSERT INTO organization_resolutions(id,organization_id,proposer_country,title,description,resolution_type,target_country,duration_days,status,created_at) VALUES(?,?,?,?,?,?,?,?,'voting',?)")
+            .run(id,organization.id,owner.country_code,title,description,type,type==="sanctions"?target:null,days,now);
+          db.prepare("INSERT INTO organization_resolution_votes(resolution_id,country_code,vote,voted_at) VALUES(?,?,'yes',?)").run(id,owner.country_code,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.resolution_proposed',?,?)")
+            .run(JSON.stringify({resolutionId:id,organizationId:organization.id,proposer:owner.country_code,type,title}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,resolutionId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Impossible de proposer la résolution."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/resolution/vote"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const resolution=db.prepare("SELECT r.* FROM organization_resolutions r JOIN organization_members m ON m.organization_id=r.organization_id WHERE r.id=? AND m.country_code=?").get(input.resolutionId,owner?.country_code||"");
+        if(!owner||!resolution||resolution.status!=="voting")return json(res,403,{error:"Résolution introuvable, clôturée ou accès refusé."});
+        if(!["yes","no","abstain"].includes(input.vote))return json(res,400,{error:"Vote attendu : yes, no ou abstain."});
+        const now=Date.now();
+        const cast=db.transaction(()=>{
+          db.prepare("INSERT INTO organization_resolution_votes(resolution_id,country_code,vote,voted_at) VALUES(?,?,?,?) ON CONFLICT(resolution_id,country_code) DO UPDATE SET vote=excluded.vote,voted_at=excluded.voted_at")
+            .run(resolution.id,owner.country_code,input.vote,now);
+          const total=db.prepare("SELECT COUNT(*) AS n FROM organization_members WHERE organization_id=?").get(resolution.organization_id).n;
+          const votes=db.prepare("SELECT vote,COUNT(*) AS n FROM organization_resolution_votes WHERE resolution_id=? GROUP BY vote").all(resolution.id);
+          const tally=Object.fromEntries(votes.map(row=>[row.vote,row.n]));
+          const yes=tally.yes||0,no=tally.no||0,abstain=tally.abstain||0,castCount=yes+no+abstain;
+          let status="voting";
+          if(yes>total/2)status="approved";
+          else if(no>=Math.ceil(total/2)||yes+(total-castCount)<=total/2)status="rejected";
+          if(status!=="voting"){
+            db.prepare("UPDATE organization_resolutions SET status=?,resolved_at=? WHERE id=? AND status='voting'").run(status,now,resolution.id);
+            if(status==="approved"&&resolution.resolution_type==="defense_pact"){
+              db.prepare("INSERT INTO organization_defense_pacts(id,organization_id,status,created_at,updated_at) VALUES(?,?,'active',?,?) ON CONFLICT(organization_id) DO UPDATE SET status='active',updated_at=excluded.updated_at")
+                .run(crypto.randomUUID(),resolution.organization_id,now,now);
+            }
+            if(status==="approved"&&resolution.resolution_type==="sanctions"){
+              db.prepare("INSERT INTO organization_sanctions(id,organization_id,target_country,created_at,expires_at,status) VALUES(?,?,?,?,?,'active')")
+                .run(crypto.randomUUID(),resolution.organization_id,resolution.target_country,now,now+resolution.duration_days*86400000);
+            }
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+              .run(status==="approved"?"diplomacy.resolution_approved":"diplomacy.resolution_rejected",JSON.stringify({resolutionId:resolution.id,organizationId:resolution.organization_id,yes,no,abstain,total,type:resolution.resolution_type}),now);
+          }
+          return {status,yes,no,abstain,total};
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,...cast,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Vote impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/defense-pact"){
