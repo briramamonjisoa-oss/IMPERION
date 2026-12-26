@@ -11,6 +11,7 @@ const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
+const { selectAIDefenseBuilding } = require("./ai-defense");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
