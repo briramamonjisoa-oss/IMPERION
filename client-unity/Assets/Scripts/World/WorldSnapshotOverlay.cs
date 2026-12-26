@@ -50,6 +50,10 @@ namespace Imperion.Client
         private ImperionApiClient api;
         private string selectedGroupId;
         private bool sendingOrder;
+        private bool claimingCountry;
+        private bool countryClaimed;
+        private string countryCode = "FR";
+        private string statusMessage = "Choisissez un pays pour commencer.";
 
         private void Awake()
         {
@@ -71,6 +75,7 @@ namespace Imperion.Client
             {
                 if (!api.IsAuthenticated)
                     await api.CreateGuestSessionAsync();
+                statusMessage = "Session invitée prête. Choisissez un code pays (ex. FR).";
                 Debug.Log("IMPERION guest session ready: " + api.PlayerId);
             }
             catch (Exception exception)
@@ -200,10 +205,12 @@ namespace Imperion.Client
                 if (!api.IsAuthenticated)
                     await api.CreateGuestSessionAsync();
                 string response = await api.SendUnitOrderAsync(groupId, x, y);
+                statusMessage = "Ordre de déplacement envoyé.";
                 Debug.Log("IMPERION movement order accepted: " + response);
             }
             catch (Exception exception)
             {
+                statusMessage = exception.Message;
                 Debug.LogWarning("IMPERION movement order failed: " + exception.Message);
             }
             finally
