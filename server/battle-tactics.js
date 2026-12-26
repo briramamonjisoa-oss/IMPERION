@@ -14,4 +14,18 @@ function calculateTacticFactors({attackerTactic="attack",defenderTactic="defend"
   return {attackerFactor,defenderFactor,attackerCasualtyFactor,defenderCasualtyFactor};
 }
 
-module.exports={calculateTacticFactors};
+function calculateBattleCasualties({
+  attackPower,defendPower,attackerQuantity,defenderQuantity,
+  attackerCasualtyFactor=1,defenderCasualtyFactor=1,
+  urbanAttackFactor=1,urbanDefendFactor=1,
+  towerDamage=0,urbanGarrisonTowerDamage=0,random=Math.random
+}){
+  const attackerLoss=Math.min(Math.max(0,attackerQuantity),Math.max(0,
+    Math.floor(Math.floor(defendPower/Math.max(1,attackPower)*random()*2*urbanDefendFactor)*attackerCasualtyFactor)
+      +Math.floor(towerDamage+urbanGarrisonTowerDamage)));
+  const defenderLoss=Math.min(Math.max(0,defenderQuantity),Math.max(0,
+    Math.floor(Math.floor(attackPower/Math.max(1,defendPower)*random()*2*urbanAttackFactor)*defenderCasualtyFactor)));
+  return {attackerLoss,defenderLoss};
+}
+
+module.exports={calculateTacticFactors,calculateBattleCasualties};
