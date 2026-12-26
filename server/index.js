@@ -2645,7 +2645,6 @@ function advanceWorld() {
       }
       continue;
     }
-    const dx=((Number(assignment.target_territory) - Number(assignment.target_territory))||0);
     const center=provinceCenter(assignment.target_territory);
     if(center){
       const longitudeDelta=((center.x-group.x+540)%360)-180;
