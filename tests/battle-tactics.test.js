@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {calculateTacticFactors}=require("../server/battle-tactics");
+const {calculateTacticFactors,calculateBattleCasualties}=require("../server/battle-tactics");
 
 test("attack order increases attacker combat power",()=>{
   const result=calculateTacticFactors({attackerTactic:"attack"});
@@ -37,4 +37,34 @@ test("defend and hold stances reduce casualties suffered by the selected side",(
   assert.equal(hold.defenderCasualtyFactor,0.9);
   assert.equal(attack.attackerCasualtyFactor,1);
   assert.equal(attack.defenderCasualtyFactor,1);
+});
+
+test("battle casualty resolver is deterministic with a supplied random source",()=>{
+  const losses=calculateBattleCasualties({
+    attackPower:100,defendPower:100,attackerQuantity:50,defenderQuantity:50,
+    random:()=>0.5
+  });
+  assert.deepEqual(losses,{attackerLoss:1,defenderLoss:1});
+});
+
+test("defensive stances reduce ordinary losses but never tower damage",()=>{
+  const base=calculateBattleCasualties({
+    attackPower:100,defendPower:100,attackerQuantity:50,defenderQuantity:50,
+    attackerCasualtyFactor:1,defenderCasualtyFactor:1,towerDamage:5,random:()=>0.5
+  });
+  const guarded=calculateBattleCasualties({
+    attackPower:100,defendPower:100,attackerQuantity:50,defenderQuantity:50,
+    attackerCasualtyFactor:0.8,defenderCasualtyFactor:0.8,towerDamage:5,random:()=>0.5
+  });
+  assert.equal(base.attackerLoss,6);
+  assert.equal(guarded.attackerLoss,5);
+  assert.ok(guarded.defenderLoss<=base.defenderLoss);
+});
+
+test("battle casualties are capped by the remaining unit counts",()=>{
+  const losses=calculateBattleCasualties({
+    attackPower:10000,defendPower:10000,attackerQuantity:2,defenderQuantity:3,
+    towerDamage:100,random:()=>1
+  });
+  assert.deepEqual(losses,{attackerLoss:2,defenderLoss:2});
 });
