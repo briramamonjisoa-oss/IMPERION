@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront } = require("./political-stability");
+const { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront, assessPeaceOffer } = require("./political-stability");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -2805,8 +2805,7 @@ const server = http.createServer((req, res) => {
         const proposerStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM unit_groups WHERE country_code=?").get(owner.country_code).n;
         const recipientStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM unit_groups WHERE country_code=?").get(target).n;
         const recipientResource=resource&&recipientEconomy?Number(recipientEconomy[resource]||0):0;
-        const affordable=amount===0||(recipientResource>=amount&&amount<=Math.max(25,Math.floor(recipientResource*0.1)));
-        const accepts=treatyType==="armistice"?affordable:(affordable&&proposerStrength>recipientStrength*1.25);
+        const accepts=assessPeaceOffer(treatyType,amount,recipientResource,proposerStrength,recipientStrength);
         if(!accepts){
           db.prepare("INSERT INTO peace_treaties(id,proposer_country,recipient_country,treaty_type,reparations_resource,reparations_amount,status,created_at,resolved_at) VALUES(?,?,?,?,?,?,'rejected',?,?)")
             .run(id,owner.country_code,target,treatyType,resource,amount,now,now);
