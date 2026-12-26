@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle } = require("./battle-tactics");
+const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory } = require("./battle-tactics");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1277,14 +1277,18 @@ function advanceWorld() {
       if(!group)continue;
       const survivingGroup=db.prepare("SELECT quantity FROM unit_groups WHERE id=?").get(group.id);
       if(!shouldRetreatFromBattle({quantity:survivingGroup?.quantity||0,morale}))continue;
-      const safeTerritory=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(country)
+      const safeTerritories=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(country)
+        .filter(item=>isSafeRetreatTerritory({territoryId:item.territory_id,battleTerritoryId:battle.territory_id}))
         .map(item=>({id:item.territory_id,center:provinceCenter(item.territory_id)}))
         .filter(item=>item.center)
         .map(item=>({...item,distance:Math.hypot(item.center.x-group.x,item.center.y-group.y)}))
-        .sort((a,b)=>a.distance-b.distance)[0];
+        .sort((a,b)=>a.distance-b.distance);
+      let safeTerritory=null,route=null;
+      for(const candidate of safeTerritories){
+        const candidateRoute=landRouter.buildRoute({x:group.x,y:group.y},candidate.center);
+        if(candidateRoute?.length){safeTerritory=candidate;route=candidateRoute;break;}
+      }
       if(!safeTerritory)continue;
-      const route=landRouter.buildRoute({x:group.x,y:group.y},safeTerritory.center);
-      if(!route)continue;
       db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
       db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'retreat',?,?,?,?,?,0)")
         .run(crypto.randomUUID(),group.id,country,safeTerritory.center.x,safeTerritory.center.y,timestamp,timestamp,JSON.stringify(route));
