@@ -12,6 +12,7 @@ const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
+const { calculateTerritoryDefenseScore, scoreAIAttackTarget } = require("./ai-war-strategy");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -778,15 +779,16 @@ function advanceAI(timestamp) {
         const territory=enemyTerritories.map(item=>{
           const garrison=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM garrisons WHERE territory_id=? AND owner_country=? GROUP BY unit_type")
             .all(item.territory_id,target.enemy.country_code);
-          const garrisonPower=garrison.reduce((sum,unit)=>sum+({villager:1,infantry:5,archer:4,cavalry:7,scout:2}[unit.unit_type]||1)*unit.quantity,0);
           const defenses=db.prepare("SELECT building_type,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0")
             .all(item.territory_id,target.enemy.country_code);
-          const defensePower=defenses.reduce((sum,building)=>sum+({palisade:15,stone_wall:35,watchtower:20,fortress:80}[building.building_type]||0)*(building.durability/100),0);
           return {id:item.territory_id,center:provinceCenter(item.territory_id),isCapital:item.territory_id===enemyCapital?.territory_id,
-            defenseScore:garrisonPower+defensePower};
+            defenseScore:calculateTerritoryDefenseScore(garrison,defenses)};
         }).filter(item=>item.center).sort((a,b)=>{
-          const score=item=>Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y)
-            +item.defenseScore*0.12-(item.isCapital?4:0);
+          const score=item=>scoreAIAttackTarget({
+            distance:Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y),
+            defenseScore:item.defenseScore,
+            isCapital:item.isCapital
+          });
           return score(a)-score(b);
         })[0];
         if(!territory)continue;
