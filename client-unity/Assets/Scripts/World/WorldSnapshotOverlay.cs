@@ -145,6 +145,8 @@ namespace Imperion.Client
         private ImperionApiClient api;
         private string selectedGroupId;
         private string selectedGroupCountry;
+        private string selectedAttackerFleetId;
+        private string selectedDefenderFleetId;
         private string selectedGroupType;
         private int selectedGroupQuantity;
         private string selectedBattleId;
@@ -465,6 +467,23 @@ namespace Imperion.Client
                             statusMessage = "Bataille sélectionnée. Consultez la fiche territoriale pour les détails.";
                             return;
                         }
+                        if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("fleet:", StringComparison.Ordinal))
+                        {
+                            string fleetId = marker.Key.Substring(6);
+                            string[] fleetLabel = hit.collider.gameObject.name.Split(' ');
+                            string fleetCountry = fleetLabel.Length > 3 ? fleetLabel[3] : "";
+                            if (countryClaimed && fleetCountry == countryCode.Trim().ToUpperInvariant())
+                            {
+                                selectedAttackerFleetId = fleetId;
+                                statusMessage = "Flotte attaquante sélectionnée. Sélectionnez une flotte ennemie.";
+                            }
+                            else
+                            {
+                                selectedDefenderFleetId = fleetId;
+                                statusMessage = "Flotte ennemie sélectionnée.";
+                            }
+                            return;
+                        }
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("army:", StringComparison.Ordinal))
                         {
                             selectedGroupId = marker.Key.Substring(5);
@@ -645,6 +664,30 @@ namespace Imperion.Client
             }
         }
 
+        private async Task InterceptSelectedNavalFleetAsync()
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedAttackerFleetId) || string.IsNullOrEmpty(selectedDefenderFleetId))
+                return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.InterceptNavalFleetAsync(selectedAttackerFleetId, selectedDefenderFleetId);
+                statusMessage = "Interception navale engagée. Les combats sont résolus par le serveur.";
+                selectedDefenderFleetId = null;
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION naval interception failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
         private async Task ReinforceSelectedBattleAsync()
         {
             if (sendingOrder) return;
@@ -799,6 +842,21 @@ namespace Imperion.Client
             }
             if (!string.IsNullOrEmpty(selectedBattleId))
                 GUILayout.Label("BATAILLE · " + selectedBattleSummary);
+            if (!string.IsNullOrEmpty(selectedAttackerFleetId) || !string.IsNullOrEmpty(selectedDefenderFleetId))
+            {
+                GUILayout.Space(5f);
+                GUILayout.Label("COMBAT NAVAL");
+                GUILayout.Label("Flotte alliée : " + (string.IsNullOrEmpty(selectedAttackerFleetId) ? "non sélectionnée" : selectedAttackerFleetId));
+                GUILayout.Label("Flotte ennemie : " + (string.IsNullOrEmpty(selectedDefenderFleetId) ? "non sélectionnée" : selectedDefenderFleetId));
+                if (!string.IsNullOrEmpty(selectedAttackerFleetId) && !string.IsNullOrEmpty(selectedDefenderFleetId) &&
+                    countryClaimed && !sendingOrder && GUILayout.Button("Intercepter la flotte ennemie"))
+                    _ = InterceptSelectedNavalFleetAsync();
+                if (GUILayout.Button("Effacer la sélection navale"))
+                {
+                    selectedAttackerFleetId = null;
+                    selectedDefenderFleetId = null;
+                }
+            }
             if (!string.IsNullOrEmpty(selectedGroupId))
             {
                 GUILayout.Space(5f);
