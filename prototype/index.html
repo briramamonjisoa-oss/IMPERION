@@ -74,6 +74,13 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
  <div id="occupationGovernanceStatus" class="statusline" aria-live="polite">Choisissez une politique et un niveau administratif.</div>
 </div>
 </div>
+<div class="online"><h2>MOUVEMENTS DE LIBÉRATION</h2>
+<select id="resistanceTerritory" aria-label="Province occupée à soutenir"><option value="">Choisir un ancien territoire</option></select>
+<div id="resistanceInfo" class="statusline" aria-live="polite">Les territoires occupés de votre ancien pays apparaîtront ici.</div>
+<select id="resistanceSupportLevel" aria-label="Niveau de soutien"><option value="1">Soutien limité · 100 or, 50 bois</option><option value="2">Soutien renforcé · 200 or, 100 bois</option><option value="3">Soutien majeur · 300 or, 150 bois</option></select>
+<button type="button" id="supportResistance" disabled>Soutenir le mouvement</button>
+<div id="resistanceStatus" class="statusline" aria-live="polite">Le soutien augmente la capacité de résistance et le risque de soulèvement.</div>
+</div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
 <select id="disasterRepairBuilding" aria-label="Bâtiment à réparer"><option value="">Choisir un bâtiment endommagé</option></select>
@@ -1140,6 +1147,15 @@ resize();requestAnimationFrame(loop);
 
   if(!snapshot||!snapshot.world)return;
   window.lastImperionSnapshot=snapshot;
+  const formerTerritories=(snapshot.territoryOccupations||[]).filter(item=>item.former_owner===selectedCountry);
+  const resistanceSelect=$('resistanceTerritory'),oldResistance=resistanceSelect.value;
+  resistanceSelect.innerHTML='<option value="">Choisir un ancien territoire</option>'+formerTerritories.map(item=>'<option value="'+item.territory_id+'">'+provinceLabel(item.territory_id)+'</option>').join('');
+  if(formerTerritories.some(item=>item.territory_id===oldResistance))resistanceSelect.value=oldResistance;
+  const selectedResistance=formerTerritories.find(item=>item.territory_id===resistanceSelect.value);
+  const movement=(snapshot.resistanceMovements||[]).find(item=>item.territory_id===resistanceSelect.value);
+  $('resistanceInfo').textContent=selectedResistance?'Ancien territoire de '+selectedResistance.former_owner+' · Occupant : '+selectedResistance.occupying_country+' · Force du mouvement : '+(movement?.strength||0)+'/100 · Soulèvements enregistrés : '+(snapshot.territoryRevolts||[]).filter(item=>item.territory_id===selectedResistance.territory_id).length:'Aucun ancien territoire actuellement occupé.';
+  $('supportResistance').disabled=!selectedResistance||!movement||movement.strength>=100;
+
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
   worldFleetPositions=snapshot.fleetPositions||[];
   worldUnits=snapshot.units||[];
@@ -1470,6 +1486,23 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
   finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
  }));
+ $('resistanceTerritory').addEventListener('change',()=>{
+  const snapshot=window.lastImperionSnapshot;
+  if(snapshot)renderWorld(snapshot);
+ });
+ $('supportResistance').addEventListener('click',async()=>{
+  const territoryId=$('resistanceTerritory').value;
+  if(!territoryId)return;
+  const button=$('supportResistance');button.disabled=true;
+  $('resistanceStatus').textContent='Transmission du soutien au mouvement…';
+  try{
+   const result=await api('/api/resistance/support',{method:'POST',body:JSON.stringify({territoryId,support:Number($('resistanceSupportLevel').value)})});
+   renderWorld(result.snapshot);
+   $('resistanceTerritory').value=territoryId;
+   $('resistanceStatus').textContent='Soutien envoyé. Force actuelle : '+result.strength+'/100. Coût : '+result.costs.gold+' or et '+result.costs.wood+' bois.';
+  }catch(error){$('resistanceStatus').textContent=error.message;}
+  finally{button.disabled=false;}
+ });
  $('saveOccupationGovernance').addEventListener('click',async()=>{
   const territoryId=$('provinceEconomySelect').value;
   if(!territoryId){$('occupationGovernanceStatus').textContent='Choisissez une province.';return;}
