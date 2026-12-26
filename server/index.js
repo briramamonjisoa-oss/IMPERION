@@ -1377,6 +1377,8 @@ function advanceWorld() {
     if(currentGarrison===0&&stability<=20&&revoltMatures&&resistanceStrength>=50&&resistanceForce?.fighters>0){
       db.prepare("UPDATE territory_control SET owner_country=? WHERE territory_id=? AND owner_country=?")
         .run(occupation.former_owner,occupation.territory_id,occupation.occupying_country);
+      db.prepare("INSERT INTO territory_administration(territory_id,country_code,administrative_model,administration_level,governor_name,updated_at) VALUES(?,?,'centralized',1,'',?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,administrative_model='centralized',administration_level=1,governor_name='',updated_at=excluded.updated_at")
+        .run(occupation.territory_id,occupation.former_owner,timestamp);
       db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-10) WHERE territory_id=?")
         .run(occupation.former_owner,occupation.territory_id);
       db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-10) WHERE territory_id=?")
@@ -1837,6 +1839,8 @@ function advanceWorld() {
           if(battle.territory_id){
             db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
               .run(battle.attacker_country,timestamp,battle.territory_id,battle.defender_country);
+            db.prepare("INSERT INTO territory_administration(territory_id,country_code,administrative_model,administration_level,governor_name,updated_at) VALUES(?,?,'centralized',1,'',?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,administrative_model='centralized',administration_level=1,governor_name='',updated_at=excluded.updated_at")
+              .run(battle.territory_id,battle.attacker_country,timestamp);
             db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-15) WHERE territory_id=? AND country_code=?")
               .run(battle.attacker_country,battle.territory_id,battle.defender_country);
             db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-20) WHERE territory_id=? AND country_code=?")
