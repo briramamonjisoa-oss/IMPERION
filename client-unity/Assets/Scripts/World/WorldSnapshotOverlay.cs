@@ -350,7 +350,7 @@ namespace Imperion.Client
 
         private bool IsPointerOverCommandPanel()
         {
-            return Input.mousePosition.x <= 346f && Input.mousePosition.y >= Screen.height - 210f;
+            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 350f;
         }
 
         private async Task SendMoveOrderAsync(string groupId, float x, float y)
@@ -426,7 +426,7 @@ namespace Imperion.Client
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16f, 16f, 330f, 190f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 330f), GUI.skin.box);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
             GUILayout.BeginHorizontal();
