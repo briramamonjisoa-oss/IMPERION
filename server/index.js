@@ -2080,6 +2080,13 @@ const server = http.createServer((req, res) => {
           if(input.accept===true){
             db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
               .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
+            if(proposal.relation==="war"){
+              const allies=db.prepare("SELECT DISTINCT m.country_code FROM organization_members m JOIN organization_members own ON own.organization_id=m.organization_id WHERE own.country_code=? AND m.country_code<>?").all(proposal.from_country,proposal.from_country);
+              for(const ally of allies){
+                db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").run(ally.country_code,proposal.from_country,proposal.from_country,ally.country_code);
+                db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,'war','active',?)").run(crypto.randomUUID(),ally.country_code,proposal.from_country,Date.now());
+              }
+            }
             db.prepare("UPDATE diplomacy SET status='active',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
           }else{
             db.prepare("UPDATE diplomacy SET status='rejected',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
