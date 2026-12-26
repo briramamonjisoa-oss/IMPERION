@@ -12,7 +12,7 @@ const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
-const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy } = require("./ai-war-strategy");
+const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault } = require("./ai-war-strategy");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -810,9 +810,7 @@ function advanceAI(timestamp) {
         // AI siege preparation: assign a suitable entry method as soon as the battle begins.
         const targetFortifications=db.prepare("SELECT building_type,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0")
           .all(territory.id,target.enemy.country_code);
-        const hasWalls=targetFortifications.some(building=>["palisade","stone_wall","curtain_wall","gatehouse","bastion","fortress"].includes(building.building_type));
-        const assaultMethod=hasWalls&&group.unit_type==="siege"?"breach":
-          hasWalls&&group.unit_type==="infantry"?"ladder":null;
+        const assaultMethod=selectAISiegeAssault(group.unit_type,targetFortifications);
         if(assaultMethod){
           db.prepare("INSERT INTO battle_assault_orders(group_id,battle_id,country_code,method,progress,updated_at) VALUES(?,?,?,?,0,?) ON CONFLICT(group_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,method=excluded.method,progress=0,updated_at=excluded.updated_at")
             .run(group.id,battleId,ai.country_code,assaultMethod,timestamp);
