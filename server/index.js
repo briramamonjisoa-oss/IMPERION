@@ -163,6 +163,18 @@ db.exec(`
     last_growth_at INTEGER NOT NULL,
     UNIQUE(territory_id)
   );
+  CREATE TABLE IF NOT EXISTS city_demographics (
+    city_id TEXT PRIMARY KEY,
+    employed INTEGER NOT NULL DEFAULT 0 CHECK(employed >= 0),
+    unemployed INTEGER NOT NULL DEFAULT 0 CHECK(unemployed >= 0),
+    births_total INTEGER NOT NULL DEFAULT 0,
+    deaths_total INTEGER NOT NULL DEFAULT 0,
+    immigration_total INTEGER NOT NULL DEFAULT 0,
+    emigration_total INTEGER NOT NULL DEFAULT 0,
+    health INTEGER NOT NULL DEFAULT 65 CHECK(health BETWEEN 0 AND 100),
+    education INTEGER NOT NULL DEFAULT 10 CHECK(education BETWEEN 0 AND 100),
+    last_tick_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS city_districts (
     id TEXT PRIMARY KEY,
     city_id TEXT NOT NULL,
@@ -1167,6 +1179,7 @@ function advanceWorld() {
           db.prepare("INSERT INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,50,'Antiquité',?,?)")
             .run(crypto.randomUUID(),project.country_code,project.territory_id,cityName,timestamp,timestamp);
           const cityId=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(project.territory_id).id;
+          db.prepare("INSERT OR IGNORE INTO city_demographics(city_id,last_tick_at) VALUES(?,?)").run(cityId,timestamp);
           const addDistrict=db.prepare("INSERT OR IGNORE INTO city_districts(id,city_id,district_type,level,created_at) VALUES(?,?,?,1,?)");
           for(const districtType of ["residential","commercial","industrial","agricultural"])
             addDistrict.run(crypto.randomUUID(),cityId,districtType,timestamp);
@@ -1541,6 +1554,49 @@ function advanceWorld() {
       .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
   }
 
+  // City demographics: natural change, migration, employment, health and education.
+  for(const city of db.prepare("SELECT * FROM cities").all()){
+    const hours=Math.max(0,Math.floor((timestamp-(db.prepare("SELECT last_tick_at FROM city_demographics WHERE city_id=?").get(city.id)?.last_tick_at||city.founded_at))/3_600_000));
+    if(!hours)continue;
+    const owner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(city.territory_id);
+    const buildings=db.prepare("SELECT building_type,COUNT(*) AS count FROM buildings WHERE territory_id=? AND durability>0 GROUP BY building_type").all(city.territory_id);
+    const count=type=>buildings.find(row=>row.building_type===type)?.count||0;
+    const population=Math.max(0,city.population);
+    const housing=5000+count("house")*2500+count("town_center")*10000;
+    const food=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(city.country_code)?.food||0;
+    const foodSecure=food>=Math.ceil(population/1000)*2;
+    const healthBase=Math.min(100,45+count("hospital")*12+count("ambulance_depot")*8);
+    const educationBase=Math.min(100,10+count("school")*18);
+    const nextHealth=Math.max(10,Math.min(100,healthBase+(foodSecure?5:-8)));
+    const education=educationBase;
+    const laborForce=Math.floor(population*0.62);
+    const jobs=count("workshop")*35+count("market")*25+count("farm")*20+count("lumber_mill")*15+count("quarry")*15+count("mine")*20+count("school")*12+count("hospital")*18;
+    const employed=Math.min(laborForce,jobs);
+    const unemployed=Math.max(0,laborForce-employed);
+    const birthRate=nextHealth>=65?0.0012:0.0007;
+    const births=Math.max(0,Math.floor(population*birthRate*hours));
+    const deaths=Math.max(0,Math.floor(population*(nextHealth<35?0.0012:0.00035)*hours));
+    const room=Math.max(0,housing-population);
+    const migration=owner?.owner_country===city.country_code&&foodSecure&&city.happiness>=65&&room>0?Math.min(room,Math.floor(population*0.0008*hours)):0;
+    const emigration=(!foodSecure||city.happiness<35||owner?.owner_country!==city.country_code)?Math.floor(population*0.0005*hours):0;
+    const net=Math.max(-population,births-deaths+migration-emigration);
+    const newPopulation=Math.max(0,population+net);
+    db.transaction(()=>{
+      db.prepare("UPDATE cities SET population=?,level=CASE WHEN ?>=100000 THEN 5 WHEN ?>=25000 THEN 4 WHEN ?>=5000 THEN 3 WHEN ?>=1500 THEN 2 ELSE 1 END WHERE id=?")
+        .run(newPopulation,newPopulation,newPopulation,newPopulation,newPopulation,city.id);
+      db.prepare(`INSERT INTO city_demographics(city_id,employed,unemployed,births_total,deaths_total,immigration_total,emigration_total,health,education,last_tick_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(city_id) DO UPDATE SET employed=excluded.employed,unemployed=excluded.unemployed,
+        births_total=city_demographics.births_total+excluded.births_total,
+        deaths_total=city_demographics.deaths_total+excluded.deaths_total,
+        immigration_total=city_demographics.immigration_total+excluded.immigration_total,
+        emigration_total=city_demographics.emigration_total+excluded.emigration_total,
+        health=excluded.health,education=excluded.education,last_tick_at=excluded.last_tick_at`)
+        .run(city.id,employed,unemployed,births,deaths,migration,emigration,nextHealth,education,
+          (db.prepare("SELECT last_tick_at FROM city_demographics WHERE city_id=?").get(city.id)?.last_tick_at||city.founded_at)+hours*3_600_000);
+    })();
+  }
+
   // Provincial population belongs to the land and survives changes of controller.
   db.prepare(`UPDATE province_economy
     SET population=COALESCE((SELECT SUM(c.population) FROM cities c WHERE c.territory_id=province_economy.territory_id),0)`).run();
@@ -1650,6 +1706,7 @@ function getSnapshot() {
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
+  const cityDemographics=db.prepare("SELECT * FROM city_demographics ORDER BY city_id").all();
   const cityDistricts=db.prepare("SELECT * FROM city_districts ORDER BY city_id,district_type").all();
   const cityDistrictBuildings=db.prepare("SELECT * FROM city_district_buildings ORDER BY district_id,created_at").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
@@ -1659,7 +1716,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, naturalDisasters, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, naturalDisasters, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
