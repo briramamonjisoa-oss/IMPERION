@@ -150,6 +150,10 @@ namespace Imperion.Client
         {
             if (mapCamera == null || !Input.GetMouseButtonDown(0)) return;
             if (EventSystemIsOverUI()) return;
+            // Army and fleet markers own their click interaction; do not steal it for province selection.
+            if (Physics.Raycast(mapCamera.ScreenPointToRay(Input.mousePosition), out RaycastHit markerHit, 100f) &&
+                markerHit.collider != null && markerHit.collider.GetComponent<Renderer>() != null)
+                return;
             Ray ray = mapCamera.ScreenPointToRay(Input.mousePosition);
             Plane mapPlane = new Plane(Vector3.forward, new Vector3(0, 0, -0.08f));
             if (!mapPlane.Raycast(ray, out float distance)) return;
