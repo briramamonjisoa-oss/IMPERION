@@ -8,7 +8,10 @@ function calculateTacticFactors({attackerTactic="attack",defenderTactic="defend"
   const defenderBase=defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1;
   // Brace adds 25% to the defender's selected stance, rather than weakening it.
   const defenderFactor=defenderBase*(defenderSpecial==="brace"?1.25:1);
-  return {attackerFactor,defenderFactor};
+  const casualtyProtection={defend:0.8,hold:0.9};
+  const attackerCasualtyFactor=casualtyProtection[attackerTactic]||1;
+  const defenderCasualtyFactor=casualtyProtection[defenderTactic]||1;
+  return {attackerFactor,defenderFactor,attackerCasualtyFactor,defenderCasualtyFactor};
 }
 
 module.exports={calculateTacticFactors};
