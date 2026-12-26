@@ -2300,6 +2300,7 @@ const server = http.createServer((req, res) => {
         const existing = db.prepare("SELECT id FROM garrisons WHERE territory_id=? AND unit_type=?").get(territory.territory_id,group.unit_type);
         db.transaction(() => {
           db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
+          db.prepare("DELETE FROM unit_groups WHERE id=? AND quantity<=0").run(group.id);
           if(existing) db.prepare("UPDATE garrisons SET quantity=quantity+? WHERE id=?").run(quantity,existing.id);
           else db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
             .run(crypto.randomUUID(),territory.territory_id,owner.country_code,group.unit_type,quantity,Date.now());
