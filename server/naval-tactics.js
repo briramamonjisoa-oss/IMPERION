@@ -21,4 +21,11 @@ function calculateNavalCasualties(attackerPower, defenderPower, attackerStance =
   return { attackerLoss, defenderLoss };
 }
 
-module.exports = { NAVAL_STANCES, getNavalStanceFactors, calculateNavalCasualties };
+function resolveNavalBattleOutcome(attackerAlive, defenderAlive) {
+  if (attackerAlive && defenderAlive) return null;
+  if (attackerAlive) return "attacker";
+  if (defenderAlive) return "defender";
+  return "draw";
+}
+
+module.exports = { NAVAL_STANCES, getNavalStanceFactors, calculateNavalCasualties, resolveNavalBattleOutcome };
