@@ -20,7 +20,9 @@ namespace Imperion.Client
             public string countryCode;
             public string ownerCountry;
             public TerritoryRing[] rings;
+            public TerritoryPolygon[] polygons;
         }
+        [Serializable] private sealed class TerritoryPolygon { public TerritoryRing[] rings; }
         [Serializable] private sealed class TerritoryRing { public TerritoryPoint[] points; }
         [Serializable] private sealed class TerritoryPoint { public float lon; public float lat; }
         [Serializable] private sealed class WorldSnapshot
@@ -180,9 +182,23 @@ namespace Imperion.Client
             for (int i = territories.Count - 1; i >= 0; i--)
             {
                 TerritoryFeature feature = territories[i];
-                if (feature.rings == null) continue;
-                foreach (TerritoryRing ring in feature.rings)
-                    if (ring != null && ContainsPoint(ring.points, lon, lat)) return feature;
+                if (feature.polygons != null)
+                {
+                    foreach (TerritoryPolygon polygon in feature.polygons)
+                    {
+                        if (polygon == null || polygon.rings == null || polygon.rings.Length == 0) continue;
+                        if (!ContainsPoint(polygon.rings[0].points, lon, lat)) continue;
+                        bool insideHole = false;
+                        for (int ringIndex = 1; ringIndex < polygon.rings.Length; ringIndex++)
+                            if (ContainsPoint(polygon.rings[ringIndex].points, lon, lat)) { insideHole = true; break; }
+                        if (!insideHole) return feature;
+                    }
+                }
+                else if (feature.rings != null)
+                {
+                    foreach (TerritoryRing ring in feature.rings)
+                        if (ring != null && ContainsPoint(ring.points, lon, lat)) return feature;
+                }
             }
             return null;
         }
