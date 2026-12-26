@@ -276,6 +276,11 @@ db.exec(`
     updated_at INTEGER NOT NULL,
     PRIMARY KEY(country_code,technology)
   );
+  CREATE TABLE IF NOT EXISTS country_eras (
+    country_code TEXT PRIMARY KEY,
+    era INTEGER NOT NULL DEFAULT 0 CHECK(era BETWEEN 0 AND 6),
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS military_commanders (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -613,6 +618,16 @@ for (const code of AI_START_COUNTRIES) {
   }
 }
 
+const HISTORICAL_ERAS = [
+  {id:0,name:"Antiquité",cost:{food:0,wood:0,stone:0,gold:0,iron:0}},
+  {id:1,name:"Moyen Âge",cost:{food:250,wood:250,stone:200,gold:150,iron:50}},
+  {id:2,name:"Renaissance",cost:{food:500,wood:450,stone:400,gold:350,iron:150}},
+  {id:3,name:"Révolution industrielle",cost:{food:900,wood:700,stone:650,gold:700,iron:400}},
+  {id:4,name:"Époque moderne",cost:{food:1400,wood:900,stone:900,gold:1200,iron:900}},
+  {id:5,name:"Ère contemporaine",cost:{food:2000,wood:1200,stone:1200,gold:1800,iron:1500}},
+  {id:6,name:"Ère futuriste",cost:{food:3000,wood:1800,stone:1800,gold:3000,iron:2500}}
+];
+const BUILDING_ERA_REQUIREMENTS = {barracks:1,military_academy:2,armory:2,foundry:3,motor_works:4,oil_well:3,shipyard:2,port:1};
 const BUILDINGS = {
   farm: { label: "Ferme", cost: { wood: 30, stone: 5 }, duration: 60, production: { food: 12 } },
   lumber_mill: { label: "Camp de bûcherons", cost: { wood: 20, stone: 10 }, duration: 75, production: { wood: 10 } },
@@ -1580,6 +1595,8 @@ function advanceWorld() {
     db.prepare("UPDATE recruitment SET completed=1 WHERE id=?").run(order.id);
   }
   for (const player of db.prepare("SELECT country_code FROM players").all()) {
+    db.prepare("INSERT OR IGNORE INTO country_eras(country_code,era,updated_at) VALUES(?,0,?)").run(player.country_code,timestamp);
+
     ensureEconomy(player.country_code);
     ensurePopulation(player.country_code);
     const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(player.country_code);
@@ -1878,6 +1895,7 @@ function getSnapshot() {
   const militaryCommanders=db.prepare("SELECT * FROM military_commanders ORDER BY created_at").all();
   const militaryIndustry=db.prepare("SELECT * FROM country_military_industry ORDER BY country_code").all();
   const militaryTechnologies=db.prepare("SELECT * FROM military_technologies ORDER BY country_code,technology").all();
+  const countryEras=db.prepare("SELECT * FROM country_eras ORDER BY country_code").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
@@ -1912,7 +1930,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3006,6 +3024,33 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Recherche impossible."});}
     });return;
   }
+  if(req.method==="POST"&&url.pathname==="/api/era/advance"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        db.prepare("INSERT OR IGNORE INTO country_eras(country_code,era,updated_at) VALUES(?,0,?)").run(owner.country_code,Date.now());
+        const current=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(owner.country_code).era;
+        const next=HISTORICAL_ERAS[current+1];
+        if(!next)return json(res,409,{error:"Votre civilisation a atteint la dernière époque disponible."});
+        const techLevel=db.prepare("SELECT COALESCE(SUM(level),0) AS total FROM military_technologies WHERE country_code=?").get(owner.country_code).total;
+        const requiredTech=current===0?0:current===1?1:current===2?2:current===3?3:current===4?5:7;
+        if(techLevel<requiredTech)return json(res,409,{error:"Recherche insuffisante : développez vos technologies militaires avant de changer d'époque."});
+        const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,amount] of Object.entries(next.cost))if((stock[resource]||0)<amount)return json(res,409,{error:"Ressources insuffisantes : "+resource});
+        const now=Date.now();
+        db.transaction(()=>{
+          for(const [resource,amount] of Object.entries(next.cost))if(amount)db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("UPDATE country_eras SET era=?,updated_at=? WHERE country_code=?").run(next.id,now,owner.country_code);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('civilization.era_advanced',?,?)").run(JSON.stringify({countryCode:owner.country_code,era:next.id,name:next.name}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,era:next,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Progression impossible."});}
+    });return;
+  }
   if (req.method === "POST" && url.pathname === "/api/recruit") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
@@ -3016,6 +3061,11 @@ const server = http.createServer((req, res) => {
         const spec = UNITS[input.unitType];
         const quantity = Math.max(1, Math.min(20, Math.floor(Number(input.quantity) || 1)));
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou unité inconnue" });
+        db.prepare("INSERT OR IGNORE INTO country_eras(country_code,era,updated_at) VALUES(?,0,?)").run(owner.country_code,Date.now());
+        const currentEra=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(owner.country_code).era;
+        const unitEra={villager:0,infantry:0,archer:0,cavalry:1,scout:0}[input.unitType]||0;
+        if(currentEra<unitEra)return json(res,409,{error:"Cette unité nécessite l'époque : "+HISTORICAL_ERAS[unitEra].name+"."});
+
         ensureEconomy(owner.country_code); ensurePopulation(owner.country_code);
         const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
         const population = db.prepare("SELECT * FROM country_population WHERE country_code=?").get(owner.country_code);
@@ -3317,6 +3367,11 @@ const server = http.createServer((req, res) => {
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const spec = BUILDINGS[input.buildingType];
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou bâtiment inconnu" });
+        db.prepare("INSERT OR IGNORE INTO country_eras(country_code,era,updated_at) VALUES(?,0,?)").run(owner.country_code,Date.now());
+        const currentEra=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(owner.country_code).era;
+        const requiredEra=BUILDING_ERA_REQUIREMENTS[input.buildingType]||0;
+        if(currentEra<requiredEra)return json(res,409,{error:"Ce bâtiment nécessite l'époque : "+HISTORICAL_ERAS[requiredEra].name+"."});
+
         let territoryId=null;
         if(spec.requiresTerritory){
           const territory=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(input.territoryId,owner.country_code);
