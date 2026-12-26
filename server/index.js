@@ -3356,6 +3356,27 @@ const server = http.createServer((req, res) => {
       hasMore: events.length === requestedLimit
     });
   }
+  if (req.method === "GET" && url.pathname === "/api/map/relief") {
+    if (!elevationSampler) return json(res, 200, { available: false, message: "Aucune grille altimétrique Copernicus validée n'est configurée." });
+    const requestedWidth = Number(url.searchParams.get("width") || 128);
+    const requestedHeight = Number(url.searchParams.get("height") || 128);
+    const width = Number.isFinite(requestedWidth) ? Math.max(8, Math.min(256, Math.floor(requestedWidth))) : 128;
+    const height = Number.isFinite(requestedHeight) ? Math.max(8, Math.min(256, Math.floor(requestedHeight))) : 128;
+    const bounds = elevationSampler.bounds;
+    const values = new Array(width * height);
+    for (let row = 0; row < height; row++) {
+      const lat = bounds.north - (bounds.north - bounds.south) * row / (height - 1);
+      for (let column = 0; column < width; column++) {
+        const lon = bounds.west + (bounds.east - bounds.west) * column / (width - 1);
+        const elevation = elevationSampler.sample(lon, lat);
+        values[row * width + column] = elevation === null ? -9999 : elevation;
+      }
+    }
+    return json(res, 200, {
+      available: true, source: "Copernicus DEM GLO-90", unit: "metres",
+      bounds, width, height, noData: -9999, values
+    });
+  }
   if (req.method === "GET" && url.pathname === "/api/map/geography") {
     const layer=url.searchParams.get("layer")||"countries";
     if(!["countries","provinces"].includes(layer))return json(res,400,{error:"Couche cartographique invalide."});
