@@ -1064,6 +1064,11 @@ resize();requestAnimationFrame(loop);
   const factor=100+Number(province.development||0);
   const perHour=(level,base)=>Math.floor(Number(level||0)*base*factor/6000*60);
   const taxPerHour=Math.floor(Number(province.population||0)*Number(province.tax_rate||0)*Number(province.prosperity||0)/60000000*60);
+  const occupation=(snapshot.territoryOccupations||[]).find(item=>item.territory_id===province.territory_id);
+  const occupationInfo=occupation
+   ?'<hr><b>Occupation militaire</b><br>'+ (occupation.integrated_at?'Province intégrée':'Stabilité : '+occupation.stability+' / 100')+
+    '<br>Ancien propriétaire : '+occupation.former_owner+' · Depuis le '+new Date(occupation.started_at).toLocaleDateString('fr-FR')
+   :'';
   $('provinceEconomyInfo').innerHTML=
    '<b>'+provinceLabel(province.territory_id)+'</b><br>'+
    'Population : '+Number(province.population||0).toLocaleString('fr-FR')+' habitants<br>'+
@@ -1072,7 +1077,7 @@ resize();requestAnimationFrame(loop);
    'Fiscalité : '+province.tax_rate+' %<hr>'+
    'Production estimée / heure :<br>'+
    'Nourriture : +'+perHour(province.agriculture_level,12).toLocaleString('fr-FR')+' · Bois : +'+perHour(province.forestry_level,6).toLocaleString('fr-FR')+' · Pierre : +'+perHour(province.mining_level,6).toLocaleString('fr-FR')+'<br>'+
-   'Impôts estimés : +'+taxPerHour.toLocaleString('fr-FR')+' or / heure';
+   'Impôts estimés : +'+taxPerHour.toLocaleString('fr-FR')+' or / heure'+occupationInfo;
  }
  function renderCities(snapshot){
   const select=$('citySelect'),cities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry),previous=select.value;
