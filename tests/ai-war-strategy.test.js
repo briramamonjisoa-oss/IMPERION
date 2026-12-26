@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const {
   calculateTerritoryDefenseScore,
   scoreAIAttackTarget,
-  shouldCommitToEnemy
+  shouldCommitToEnemy,
+  selectAISiegeAssault
 } = require("../server/ai-war-strategy");
 
 test("territory defense score includes all fortification types", () => {
@@ -42,4 +43,13 @@ test("AI coordinates enough groups against a stronger enemy without excessive ov
   assert.equal(shouldCommitToEnemy(124, 100), true);
   assert.equal(shouldCommitToEnemy(125, 100), false);
   assert.equal(shouldCommitToEnemy(0, 0), false);
+});
+
+test("AI chooses siege breach or infantry ladders only against intact fortifications", () => {
+  const walls = [{ building_type: "stone_wall", durability: 100 }];
+  assert.equal(selectAISiegeAssault("siege", walls), "breach");
+  assert.equal(selectAISiegeAssault("infantry", walls), "ladder");
+  assert.equal(selectAISiegeAssault("archer", walls), null);
+  assert.equal(selectAISiegeAssault("siege", [{ type: "fortress", durability: 0 }]), null);
+  assert.equal(selectAISiegeAssault("siege", []), null);
 });
