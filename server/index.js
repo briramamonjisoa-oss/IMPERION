@@ -1066,6 +1066,18 @@ db.exec(`
     started_at INTEGER NOT NULL,
     resolved_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS occupation_reconstruction_projects (
+    id TEXT PRIMARY KEY,
+    territory_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    sector TEXT NOT NULL CHECK(sector IN ('housing','economy','health','infrastructure')),
+    investment INTEGER NOT NULL CHECK(investment IN (100,200,300)),
+    progress INTEGER NOT NULL DEFAULT 0 CHECK(progress BETWEEN 0 AND 100),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','completed','cancelled')),
+    started_at INTEGER NOT NULL,
+    last_tick_at INTEGER NOT NULL,
+    completed_at INTEGER
+  );
   CREATE TABLE IF NOT EXISTS territory_governance (
     territory_id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -2042,8 +2054,32 @@ function advanceWorld() {
     const governance=db.prepare("SELECT policy,administration_level FROM territory_governance WHERE territory_id=? AND country_code=?")
       .get(occupation.territory_id,occupation.occupying_country)||{policy:"autonomy",administration_level:1};
     const policyBonus={autonomy:2,integration:1,military:3}[governance.policy]||0;
+    const reconstruction=db.prepare("SELECT * FROM occupation_reconstruction_projects WHERE territory_id=? AND country_code=? AND status='active'").all(occupation.territory_id,occupation.occupying_country);
+    let reconstructionStability=0;
+    for(const project of reconstruction){
+      const rate=Math.max(1,Math.floor((governance.administration_level||1)*(governance.policy==="autonomy"?1.25:1)));
+      const progress=Math.min(100,project.progress+rate*hours);
+      db.prepare("UPDATE occupation_reconstruction_projects SET progress=?,last_tick_at=last_tick_at+? WHERE id=?")
+        .run(progress,hours*3_600_000,project.id);
+      if(progress>=100){
+        const city=db.prepare("SELECT id FROM cities WHERE territory_id=? LIMIT 1").get(occupation.territory_id);
+        if(project.sector==="housing"&&city){
+          db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+8) WHERE id=?").run(city.id);
+        }else if(project.sector==="health"&&city){
+          db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+12) WHERE id=?").run(city.id);
+        }else if(project.sector==="economy"){
+          db.prepare("UPDATE province_economy SET development=MIN(100,development+8),prosperity=MIN(100,prosperity+8) WHERE territory_id=?").run(occupation.territory_id);
+        }else if(project.sector==="infrastructure"){
+          db.prepare("UPDATE province_economy SET development=MIN(100,development+12) WHERE territory_id=?").run(occupation.territory_id);
+        }
+        db.prepare("UPDATE occupation_reconstruction_projects SET status='completed',completed_at=? WHERE id=?").run(timestamp,project.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('occupation.reconstruction_completed',?,?)")
+          .run(JSON.stringify({projectId:project.id,territoryId:occupation.territory_id,countryCode:occupation.occupying_country,sector:project.sector}),timestamp);
+        reconstructionStability+=2;
+      }
+    }
     const administrationBonus=Math.max(0,governance.administration_level-1);
-    let stability=Math.max(0,Math.min(100,occupation.stability+hours*((garrison>=5?4:garrison>0?2:-1)+policyBonus+administrationBonus)));
+    let stability=Math.max(0,Math.min(100,occupation.stability+hours*((garrison>=5?4:garrison>0?2:-1)+policyBonus+administrationBonus)+reconstructionStability));
     // Resistance can flare up in weakly secured occupied provinces, at most once per 24h.
     if(stability<=35){
       const lastRevolt=db.prepare("SELECT started_at FROM territory_revolts WHERE territory_id=? ORDER BY started_at DESC LIMIT 1")
@@ -3198,6 +3234,7 @@ function getSnapshot() {
   const territoryOccupations=db.prepare("SELECT * FROM territory_occupations ORDER BY started_at DESC").all();
   const territoryRevolts=db.prepare("SELECT * FROM territory_revolts ORDER BY started_at DESC LIMIT 100").all();
   const territoryGovernance=db.prepare("SELECT * FROM territory_governance ORDER BY territory_id").all();
+  const occupationReconstruction=db.prepare("SELECT * FROM occupation_reconstruction_projects WHERE status='active' ORDER BY started_at DESC LIMIT 200").all();
   const resistanceMovements=db.prepare("SELECT * FROM resistance_movements ORDER BY updated_at DESC").all();
   const resistanceForces=db.prepare("SELECT * FROM resistance_forces ORDER BY updated_at DESC").all();
   const countryGovernments=db.prepare("SELECT * FROM country_governments ORDER BY country_code").all();
@@ -3226,7 +3263,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, siegeOperations, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, diplomaticEmbassies, diplomaticMissions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, siegeOperations, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, diplomaticEmbassies, diplomaticMissions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, occupationReconstruction, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -6916,6 +6953,37 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,strength,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/occupation/reconstruction") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,403,{error:"Connectez-vous pour financer la reconstruction."});
+        const territoryId=String(input.territoryId||"");
+        const occupation=db.prepare("SELECT * FROM territory_occupations WHERE territory_id=? AND occupying_country=? AND integrated_at IS NULL").get(territoryId,owner.country_code);
+        if(!occupation)return json(res,403,{error:"Cette province n'est pas sous votre occupation active."});
+        const sector=String(input.sector||"");
+        if(!["housing","economy","health","infrastructure"].includes(sector))return json(res,400,{error:"Secteur de reconstruction invalide."});
+        const investment=Number(input.investment||100);
+        if(![100,200,300].includes(investment))return json(res,400,{error:"L'investissement doit être de 100, 200 ou 300 pièces d'or."});
+        const active=db.prepare("SELECT 1 FROM occupation_reconstruction_projects WHERE territory_id=? AND status='active'").get(territoryId);
+        if(active)return json(res,409,{error:"Un chantier de reconstruction est déjà actif dans cette province."});
+        ensureEconomy(owner.country_code);
+        const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(investment,owner.country_code,investment);
+        if(debit.changes!==1)return json(res,409,{error:"Trésorerie insuffisante pour cet investissement."});
+        const now=Date.now(),id=crypto.randomUUID();
+        db.prepare("INSERT INTO occupation_reconstruction_projects(id,territory_id,country_code,sector,investment,progress,status,started_at,last_tick_at) VALUES(?,?,?,?,?,0,'active',?,?)")
+          .run(id,territoryId,owner.country_code,sector,investment,now,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('occupation.reconstruction_started',?,?)")
+          .run(JSON.stringify({projectId:id,territoryId,countryCode:owner.country_code,sector,investment}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,project:db.prepare("SELECT * FROM occupation_reconstruction_projects WHERE id=?").get(id),snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Impossible de lancer la reconstruction."});}
     });
     return;
   }
