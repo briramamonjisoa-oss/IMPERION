@@ -5368,6 +5368,7 @@ const server = http.createServer((req, res) => {
             return json(res,403,{error:"La capitulation n'est possible que pour le défenseur après pression maximale."});
           const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(siege.besieger_group_id,siege.besieger_country);
           if(!attacker)return json(res,409,{error:"Le groupe assiégeant n'est plus opérationnel."});
+          const isCapital=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(siege.defender_country)?.territory_id===siege.territory_id;
           db.transaction(()=>{
             const transfer=db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
               .run(siege.besieger_country,now,siege.territory_id,siege.defender_country);
@@ -5393,7 +5394,7 @@ const server = http.createServer((req, res) => {
             db.prepare("UPDATE military_campaign_groups SET status='arrived',updated_at=? WHERE group_id=? AND country_code=? AND status IN ('assigned','advancing','engaged')").run(now,attacker.id,siege.besieger_country);
             db.prepare("UPDATE military_campaign_fronts SET status='completed',updated_at=? WHERE country_code=? AND target_territory=? AND status='active'").run(now,siege.besieger_country,siege.territory_id);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured_by_capitulation',?,?)")
-              .run(JSON.stringify({siegeId:siege.id,battleId:battle.id,territoryId:siege.territory_id,from:siege.defender_country,to:siege.besieger_country,cityId:siege.city_id,capital:db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(siege.defender_country)?.territory_id===siege.territory_id}),now);
+              .run(JSON.stringify({siegeId:siege.id,battleId:battle.id,territoryId:siege.territory_id,from:siege.defender_country,to:siege.besieger_country,cityId:siege.city_id,capital:isCapital}),now);
           })();
         }else return json(res,400,{error:"Action de siège inconnue."});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
