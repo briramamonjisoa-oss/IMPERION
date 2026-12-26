@@ -86,6 +86,16 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbGET, "/api/countries", null, false);
         }
 
+        public Task<string> SendBattleCommandAsync(string battleId, string groupId, string action)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/battle-command",
+                JsonUtility.ToJson(new BattleCommandRequest { battleId = battleId, groupId = groupId, action = action }),
+                true);
+        }
+
         public Task<string> SendUnitOrderAsync(string groupId, float x, float y)
         {
             EnsureSession();
@@ -195,5 +205,6 @@ namespace Imperion.Client
         [Serializable] private sealed class CredentialsRequest { public string email; public string password; }
         [Serializable] private sealed class ClaimCountryRequest { public string countryCode; }
         [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
+        [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
     }
 }
