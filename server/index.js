@@ -5322,6 +5322,43 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Recherche impossible."});}
     });return;
   }
+  if(req.method==="GET"&&url.pathname==="/api/science/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    db.prepare("INSERT OR IGNORE INTO research_labs(country_code,science_points,last_tick_at) VALUES(?,0,?)").run(country,now);
+    db.prepare("INSERT OR IGNORE INTO country_eras(country_code,era,updated_at) VALUES(?,0,?)").run(country,now);
+    const lab=db.prepare("SELECT * FROM research_labs WHERE country_code=?").get(country);
+    const era=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(country).era;
+    const buildings=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 AND building_type IN ('university','research_center','school') GROUP BY building_type").all(country);
+    const technologies=db.prepare("SELECT technology,level,updated_at FROM scientific_research WHERE country_code=? ORDER BY technology").all(country);
+    return json(res,200,{ok:true,countryCode:country,era,sciencePoints:lab.science_points,lastLabCycleAt:lab.last_tick_at,buildings,technologies,availableTechnologies:SCIENTIFIC_TECHNOLOGIES.map(t=>({id:t.id,name:t.name,category:t.category,era:t.era,max:t.max}))});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/science/lab-cycle"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now();
+        db.prepare("INSERT OR IGNORE INTO research_labs(country_code,science_points,last_tick_at) VALUES(?,0,?)").run(country,now);
+        const elapsed=now-db.prepare("SELECT last_tick_at FROM research_labs WHERE country_code=?").get(country).last_tick_at;
+        if(elapsed<6*60*60*1000)return json(res,409,{error:"Un cycle scientifique est possible toutes les six heures.",nextCycleAt:now+(6*60*60*1000-elapsed)});
+        const counts=db.prepare("SELECT building_type,COUNT(*) AS n FROM construction WHERE country_code=? AND completed=1 AND building_type IN ('university','research_center','school') GROUP BY building_type").all(country);
+        const n=Object.fromEntries(counts.map(x=>[x.building_type,x.n]));
+        const labs=(n.university||0)*12+(n.research_center||0)*20+(n.school||0)*3;
+        if(!labs)return json(res,409,{error:"Construisez une école, une université ou un centre de recherche."});
+        const education=db.prepare("SELECT education FROM national_demographics WHERE country_code=?").get(country)?.education||40;
+        const era=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(country)?.era||0;
+        const points=Math.max(1,Math.floor(labs*(0.5+education/100)*(1+era*.08)));
+        db.prepare("UPDATE research_labs SET science_points=science_points+?,last_tick_at=? WHERE country_code=?").run(points,now,country);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('science.lab_cycle',?,?)").run(JSON.stringify({countryCode:country,points}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,points,sciencePoints:db.prepare("SELECT science_points FROM research_labs WHERE country_code=?").get(country).science_points,nextCycleAt:now+6*60*60*1000,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Cycle scientifique impossible."});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/science/research"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
@@ -5337,12 +5374,17 @@ const server = http.createServer((req, res) => {
         if(!lab)return json(res,409,{error:"Construisez une université ou un centre de recherche pour étudier."});
         const current=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology=?").get(owner.country_code,tech.id)?.level||0;
         if(current>=tech.max)return json(res,409,{error:"Cette technologie est au niveau maximal."});
+        db.prepare("INSERT OR IGNORE INTO research_labs(country_code,science_points,last_tick_at) VALUES(?,0,?)").run(owner.country_code,Date.now());
+        const scienceCost=20*(current+1);
+        const labPoints=db.prepare("SELECT science_points FROM research_labs WHERE country_code=?").get(owner.country_code).science_points;
+        if(labPoints<scienceCost)return json(res,409,{error:"Points scientifiques insuffisants.",requiredSciencePoints:scienceCost,availableSciencePoints:labPoints});
         const cost=Object.fromEntries(Object.entries(tech.cost).map(([key,value])=>[key,value*(current+1)]));
         const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
         for(const [resource,amount] of Object.entries(cost))if((stock?.[resource]||0)<amount)return json(res,409,{error:"Ressources insuffisantes : "+resource});
         const now=Date.now();
         db.transaction(()=>{
           for(const [resource,amount] of Object.entries(cost))db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("UPDATE research_labs SET science_points=science_points-? WHERE country_code=? AND science_points>=?").run(scienceCost,owner.country_code,scienceCost);
           db.prepare("INSERT INTO scientific_research(country_code,technology,level,updated_at) VALUES(?,?,1,?) ON CONFLICT(country_code,technology) DO UPDATE SET level=level+1,updated_at=excluded.updated_at").run(owner.country_code,tech.id,now);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('science.research_completed',?,?)").run(JSON.stringify({countryCode:owner.country_code,technology:tech.id,level:current+1}),now);
         })();
