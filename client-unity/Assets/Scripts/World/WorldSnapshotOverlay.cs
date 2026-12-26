@@ -645,6 +645,40 @@ namespace Imperion.Client
             }
         }
 
+        private async Task ReinforceSelectedBattleAsync()
+        {
+            if (sendingOrder) return;
+            if (string.IsNullOrEmpty(selectedBattleId) || string.IsNullOrEmpty(selectedGroupId) || selectedGroupInBattle)
+            {
+                statusMessage = "Sélectionnez une armée libre à proximité d'une bataille.";
+                return;
+            }
+            if (!countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant())
+            {
+                statusMessage = "Seules vos propres armées peuvent rejoindre la bataille.";
+                return;
+            }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                string response = await api.ReinforceBattleAsync(selectedBattleId, selectedGroupId);
+                statusMessage = "Renfort envoyé : " + selectedGroupQuantity + " " + selectedGroupType + ".";
+                selectedGroupId = null;
+                selectedGroupInBattle = false;
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION battle reinforcement failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
         private async Task ClaimCountryAsync()
         {
             if (claimingCountry)
@@ -782,6 +816,14 @@ namespace Imperion.Client
                     if (GUILayout.Button("Transférer tout")) _ = DeploySelectedGroupToGarrisonAsync(selectedGroupQuantity);
                     GUILayout.EndHorizontal();
                 }
+            }
+            if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId) &&
+                !selectedGroupInBattle && countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant())
+            {
+                GUILayout.Space(6f);
+                GUILayout.Label("RENFORTS");
+                if (GUILayout.Button("Engager cette armée comme renfort"))
+                    _ = ReinforceSelectedBattleAsync();
             }
             if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId) && selectedGroupInBattle)
             {
