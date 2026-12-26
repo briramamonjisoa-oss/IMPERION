@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory}=require("../server/battle-tactics");
+const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome}=require("../server/battle-tactics");
 
 test("attack order increases attacker combat power",()=>{
   const result=calculateTacticFactors({attackerTactic:"attack"});
@@ -80,4 +80,17 @@ test("retreat destination must be a different friendly territory",()=>{
   assert.equal(isSafeRetreatTerritory({territoryId:"friendly-2",battleTerritoryId:"battle-1"}),true);
   assert.equal(isSafeRetreatTerritory({territoryId:"battle-1",battleTerritoryId:"battle-1"}),false);
   assert.equal(isSafeRetreatTerritory({territoryId:null,battleTerritoryId:"battle-1"}),false);
+});
+
+test("battle ends in defender victory when the attacking force is eliminated",()=>{
+  assert.deepEqual(evaluateBattleOutcome({attackerRemaining:0,defenderRemaining:10,garrisonRemaining:5}),{resolved:true,winner:"defender"});
+});
+
+test("battle ends in attacker victory only after defenders and garrisons are eliminated",()=>{
+  assert.deepEqual(evaluateBattleOutcome({attackerRemaining:10,defenderRemaining:0,garrisonRemaining:0}),{resolved:true,winner:"attacker"});
+  assert.deepEqual(evaluateBattleOutcome({attackerRemaining:10,defenderRemaining:0,garrisonRemaining:3}),{resolved:false,winner:null});
+});
+
+test("battle remains active while both sides retain fighting strength",()=>{
+  assert.deepEqual(evaluateBattleOutcome({attackerRemaining:4,defenderRemaining:2,garrisonRemaining:0}),{resolved:false,winner:null});
 });
