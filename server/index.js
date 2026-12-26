@@ -447,6 +447,15 @@ db.exec(`
     created_at INTEGER NOT NULL,
     UNIQUE(territory_id, unit_type)
   );
+  CREATE TABLE IF NOT EXISTS territory_occupations (
+    territory_id TEXT PRIMARY KEY,
+    former_owner TEXT NOT NULL,
+    occupying_country TEXT NOT NULL,
+    stability INTEGER NOT NULL DEFAULT 20 CHECK(stability BETWEEN 0 AND 100),
+    started_at INTEGER NOT NULL,
+    last_tick_at INTEGER NOT NULL,
+    integrated_at INTEGER
+  );
 `);
 
 
@@ -1197,6 +1206,23 @@ function applyNaturalDisasters(timestamp){
 function advanceWorld() {
   const timestamp = Date.now();
   advanceAI(timestamp);
+  // Post-conquest integration: garrisons help stabilize a province over time.
+  const occupationRows=db.prepare("SELECT * FROM territory_occupations WHERE integrated_at IS NULL").all();
+  for(const occupation of occupationRows){
+    const hours=Math.floor(Math.max(0,timestamp-occupation.last_tick_at)/3_600_000);
+    if(hours<1)continue;
+    const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?")
+      .get(occupation.territory_id,occupation.occupying_country).n;
+    const stability=Math.max(0,Math.min(100,occupation.stability+hours*(garrison>=5?4:garrison>0?2:-1)));
+    const integrated=stability>=100;
+    db.prepare("UPDATE territory_occupations SET stability=?,last_tick_at=?,integrated_at=? WHERE territory_id=? AND integrated_at IS NULL")
+      .run(stability,occupation.last_tick_at+hours*3_600_000,integrated?timestamp:null,occupation.territory_id);
+    if(integrated){
+      db.prepare("UPDATE province_economy SET prosperity=MIN(100,prosperity+5) WHERE territory_id=?").run(occupation.territory_id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.integrated',?,?)")
+        .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country}),timestamp);
+    }
+  }
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
@@ -1612,8 +1638,12 @@ function advanceWorld() {
               .run(battle.attacker_country,battle.territory_id,battle.defender_country);
             const abandoned=db.prepare("SELECT id,unit_type,quantity FROM garrisons WHERE territory_id=? AND owner_country=?").all(battle.territory_id,battle.defender_country);
             db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(battle.territory_id,battle.defender_country);
+            db.prepare("INSERT INTO territory_occupations(territory_id,former_owner,occupying_country,stability,started_at,last_tick_at,integrated_at) VALUES(?,?,?,20,?,?,NULL) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,stability=20,started_at=excluded.started_at,last_tick_at=excluded.last_tick_at,integrated_at=NULL")
+              .run(battle.territory_id,battle.defender_country,battle.attacker_country,timestamp,timestamp);
+            db.prepare("UPDATE province_economy SET prosperity=MAX(0,prosperity-15),development=MAX(0,development-5) WHERE territory_id=?")
+              .run(battle.territory_id);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured',?,?)")
-              .run(JSON.stringify({territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,abandonedGarrisons:abandoned}),timestamp);
+              .run(JSON.stringify({territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,abandonedGarrisons:abandoned,occupationStarted:true}),timestamp);
           }
         }
       }
