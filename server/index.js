@@ -780,6 +780,39 @@ db.exec(`
     voted_at INTEGER NOT NULL,
     PRIMARY KEY(resolution_id,country_code)
   );
+  CREATE TABLE IF NOT EXISTS organization_veto_rights (
+    organization_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    PRIMARY KEY(organization_id,country_code)
+  );
+  CREATE TABLE IF NOT EXISTS peacekeeping_missions (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    proposer_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    mandate TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'voting' CHECK(status IN ('voting','authorized','deployed','completed','rejected')),
+    duration_days INTEGER NOT NULL DEFAULT 7 CHECK(duration_days BETWEEN 1 AND 30),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS peacekeeping_mission_votes (
+    mission_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    vote TEXT NOT NULL CHECK(vote IN ('yes','no','abstain')),
+    voted_at INTEGER NOT NULL,
+    PRIMARY KEY(mission_id,country_code)
+  );
+  CREATE TABLE IF NOT EXISTS peacekeeping_contributions (
+    mission_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    gold_contributed INTEGER NOT NULL DEFAULT 0 CHECK(gold_contributed>=0),
+    contributed_at INTEGER NOT NULL,
+    PRIMARY KEY(mission_id,country_code)
+  );
+
   CREATE TABLE IF NOT EXISTS organization_defense_pacts (
     id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL UNIQUE,
@@ -4470,8 +4503,10 @@ const server = http.createServer((req, res) => {
           const votes=db.prepare("SELECT vote,COUNT(*) AS n FROM organization_resolution_votes WHERE resolution_id=? GROUP BY vote").all(resolution.id);
           const tally=Object.fromEntries(votes.map(row=>[row.vote,row.n]));
           const yes=tally.yes||0,no=tally.no||0,abstain=tally.abstain||0,castCount=yes+no+abstain;
+          const veto=db.prepare("SELECT 1 FROM organization_veto_rights v JOIN organization_resolution_votes rv ON rv.country_code=v.country_code AND rv.resolution_id=? WHERE v.organization_id=? AND rv.vote='no' LIMIT 1").get(resolution.id,resolution.organization_id);
           let status="voting";
-          if(yes>total/2)status="approved";
+          if(veto)status="rejected";
+          else if(yes>total/2)status="approved";
           else if(no>=Math.ceil(total/2)||yes+(total-castCount)<=total/2)status="rejected";
           if(status!=="voting"){
             db.prepare("UPDATE organization_resolutions SET status=?,resolved_at=? WHERE id=? AND status='voting'").run(status,now,resolution.id);
@@ -4486,12 +4521,113 @@ const server = http.createServer((req, res) => {
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
               .run(status==="approved"?"diplomacy.resolution_approved":"diplomacy.resolution_rejected",JSON.stringify({resolutionId:resolution.id,organizationId:resolution.organization_id,yes,no,abstain,total,type:resolution.resolution_type}),now);
           }
-          return {status,yes,no,abstain,total};
+          return {status,yes,no,abstain,total,vetoUsed:Boolean(veto)};
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,...cast,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Vote impossible."});}
     });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/veto"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT * FROM international_organizations WHERE id=?").get(input.organizationId);
+        const target=String(input.targetCountry||"");
+        const member=db.prepare("SELECT 1 FROM organization_members WHERE organization_id=? AND country_code=?").get(input.organizationId,target);
+        if(!owner||!organization||organization.founder_country!==owner.country_code||!member)return json(res,403,{error:"Seul le fondateur peut attribuer un veto à un membre de l'organisation."});
+        if(typeof input.enabled!=="boolean")return json(res,400,{error:"Le champ enabled doit être booléen."});
+        if(target===owner.country_code&&input.enabled)return json(res,409,{error:"Le fondateur conserve déjà son autorité et ne peut pas se réattribuer un veto."});
+        if(input.enabled)db.prepare("INSERT INTO organization_veto_rights(organization_id,country_code,granted_by,granted_at) VALUES(?,?,?,?) ON CONFLICT(organization_id,country_code) DO UPDATE SET granted_by=excluded.granted_by,granted_at=excluded.granted_at").run(organization.id,target,owner.country_code,Date.now());
+        else db.prepare("DELETE FROM organization_veto_rights WHERE organization_id=? AND country_code=?").run(organization.id,target);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,targetCountry:target,vetoEnabled:input.enabled,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Modification du droit de veto impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/peacekeeping/propose"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT o.* FROM international_organizations o JOIN organization_members m ON m.organization_id=o.id WHERE o.id=? AND m.country_code=?").get(input.organizationId,owner?.country_code||"");
+        const target=String(input.targetCountry||""),mandate=String(input.mandate||"").trim().slice(0,1000),days=Number(input.durationDays||7);
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        const war=owner&&Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
+        if(!owner||!organization||!exists||target===owner.country_code||!war||mandate.length<20||!Number.isInteger(days)||days<1||days>30)return json(res,400,{error:"Mandat invalide : seuls les membres peuvent proposer une mission dans une zone de conflit."});
+        const active=db.prepare("SELECT COUNT(*) AS n FROM peacekeeping_missions WHERE organization_id=? AND status IN ('voting','authorized','deployed')").get(organization.id).n;
+        if(active>=3)return json(res,409,{error:"Cette organisation a déjà trois missions de paix actives."});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.prepare("INSERT INTO peacekeeping_missions(id,organization_id,proposer_country,target_country,mandate,status,duration_days,created_at) VALUES(?,?,?,?,?,'voting',?,?)").run(id,organization.id,owner.country_code,target,mandate,days,now);
+        db.prepare("INSERT INTO peacekeeping_mission_votes(mission_id,country_code,vote,voted_at) VALUES(?,?, 'yes',?)").run(id,owner.country_code,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.peacekeeping_proposed',?,?)").run(JSON.stringify({missionId:id,organizationId:organization.id,target}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,missionId:id,status:"voting",snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Proposition de mission impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/peacekeeping/vote"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const mission=db.prepare("SELECT p.* FROM peacekeeping_missions p JOIN organization_members m ON m.organization_id=p.organization_id WHERE p.id=? AND m.country_code=?").get(input.missionId,owner?.country_code||"");
+        if(!owner||!mission||mission.status!=="voting")return json(res,403,{error:"Mission introuvable, clôturée ou accès refusé."});
+        if(!["yes","no","abstain"].includes(input.vote))return json(res,400,{error:"Vote attendu : yes, no ou abstain."});
+        const now=Date.now();
+        const result=db.transaction(()=>{
+          db.prepare("INSERT INTO peacekeeping_mission_votes(mission_id,country_code,vote,voted_at) VALUES(?,?,?,?) ON CONFLICT(mission_id,country_code) DO UPDATE SET vote=excluded.vote,voted_at=excluded.voted_at").run(mission.id,owner.country_code,input.vote,now);
+          const total=db.prepare("SELECT COUNT(*) AS n FROM organization_members WHERE organization_id=?").get(mission.organization_id).n;
+          const rows=db.prepare("SELECT vote,COUNT(*) AS n FROM peacekeeping_mission_votes WHERE mission_id=? GROUP BY vote").all(mission.id);
+          const tally=Object.fromEntries(rows.map(row=>[row.vote,row.n])),yes=tally.yes||0,no=tally.no||0,abstain=tally.abstain||0,cast=yes+no+abstain;
+          const veto=db.prepare("SELECT 1 FROM organization_veto_rights v JOIN peacekeeping_mission_votes mv ON mv.country_code=v.country_code AND mv.mission_id=? WHERE v.organization_id=? AND mv.vote='no' LIMIT 1").get(mission.id,mission.organization_id);
+          let status="voting";
+          if(veto||no>=Math.ceil(total/2)||yes+(total-cast)<=total/2)status="rejected";
+          else if(yes>total/2)status="authorized";
+          if(status!=="voting"){
+            db.prepare("UPDATE peacekeeping_missions SET status=?,resolved_at=? WHERE id=? AND status='voting'").run(status,now,mission.id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(status==="authorized"?"diplomacy.peacekeeping_authorized":"diplomacy.peacekeeping_rejected",JSON.stringify({missionId:mission.id,yes,no,abstain,total,vetoUsed:Boolean(veto)}),now);
+          }
+          return {status,yes,no,abstain,total,vetoUsed:Boolean(veto)};
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,...result,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Vote de paix impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/peacekeeping/deploy"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const mission=db.prepare("SELECT p.* FROM peacekeeping_missions p JOIN organization_members m ON m.organization_id=p.organization_id WHERE p.id=? AND m.country_code=?").get(input.missionId,owner?.country_code||"");
+        if(!owner||!mission||mission.status!=="authorized")return json(res,403,{error:"Seule une mission autorisée par vote peut être déployée."});
+        const now=Date.now(),gold=Number(input.goldContribution||0);
+        if(!Number.isInteger(gold)||gold<0||gold>100000)return json(res,400,{error:"Contribution financière invalide."});
+        if(gold>0){
+          ensureEconomy(owner.country_code);
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(gold,owner.country_code,gold);
+          if(debit.changes!==1)return json(res,409,{error:"Or insuffisant pour financer la mission."});
+        }
+        db.prepare("INSERT INTO peacekeeping_contributions(mission_id,country_code,gold_contributed,contributed_at) VALUES(?,?,?,?) ON CONFLICT(mission_id,country_code) DO UPDATE SET gold_contributed=gold_contributed+excluded.gold_contributed,contributed_at=excluded.contributed_at").run(mission.id,owner.country_code,gold,now);
+        db.prepare("UPDATE peacekeeping_missions SET status='deployed' WHERE id=? AND status='authorized'").run(mission.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.peacekeeping_deployed',?,?)").run(JSON.stringify({missionId:mission.id,organizationId:mission.organization_id,contributor:owner.country_code,gold}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,status:"deployed",goldContribution:gold,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Déploiement de la mission impossible."});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/diplomacy/peacekeeping"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const missions=db.prepare("SELECT p.*,o.name AS organization_name,COUNT(DISTINCT v.country_code) AS votes,COALESCE(SUM(DISTINCT c.gold_contributed),0) AS contributed_gold FROM peacekeeping_missions p JOIN organization_members m ON m.organization_id=p.organization_id AND m.country_code=? JOIN international_organizations o ON o.id=p.organization_id LEFT JOIN peacekeeping_mission_votes v ON v.mission_id=p.id LEFT JOIN peacekeeping_contributions c ON c.mission_id=p.id GROUP BY p.id ORDER BY p.created_at DESC LIMIT 100").all(owner.country_code);
+    const vetoes=db.prepare("SELECT organization_id,country_code,granted_at FROM organization_veto_rights WHERE country_code=?").all(owner.country_code);
+    return json(res,200,{ok:true,missions,vetoes});
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/defense-pact"){
     let body="";
