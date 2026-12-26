@@ -49,6 +49,9 @@ namespace Imperion.Client
         private Camera mapCamera;
         private ImperionApiClient api;
         private string selectedGroupId;
+        private string selectedGroupCountry;
+        private string selectedGroupType;
+        private int selectedGroupQuantity;
         private bool sendingOrder;
         private bool claimingCountry;
         private bool countryClaimed;
@@ -183,6 +186,11 @@ namespace Imperion.Client
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("army:", StringComparison.Ordinal))
                         {
                             selectedGroupId = marker.Key.Substring(5);
+                            string[] label = hit.collider.gameObject.name.Split(' ');
+                            selectedGroupCountry = label.Length > 2 ? label[2] : "";
+                            selectedGroupType = label.Length > 3 ? label[3] : "unité";
+                            string quantityText = label.Length > 4 ? label[4].TrimStart('x') : "0";
+                            int.TryParse(quantityText, out selectedGroupQuantity);
                             Debug.Log("IMPERION selected army: " + hit.collider.gameObject.name);
                             return;
                         }
@@ -190,11 +198,22 @@ namespace Imperion.Client
                 }
             }
 
-            if (Input.GetMouseButtonDown(1) && !string.IsNullOrEmpty(selectedGroupId) && !sendingOrder)
+            if (Input.GetMouseButtonDown(1) && !string.IsNullOrEmpty(selectedGroupId) && !sendingOrder &&
+                !IsPointerOverCommandPanel())
             {
-                Vector3 world = mapCamera.ScreenToWorldPoint(Input.mousePosition);
-                _ = SendMoveOrderAsync(selectedGroupId, world.x / mapScale, world.y / mapScale);
+                Ray destinationRay = mapCamera.ScreenPointToRay(Input.mousePosition);
+                Plane mapPlane = new Plane(Vector3.forward, new Vector3(0f, 0f, -0.5f));
+                if (mapPlane.Raycast(destinationRay, out float distance))
+                {
+                    Vector3 destination = destinationRay.GetPoint(distance);
+                    _ = SendMoveOrderAsync(selectedGroupId, destination.x / mapScale, destination.y / mapScale);
+                }
             }
+        }
+
+        private bool IsPointerOverCommandPanel()
+        {
+            return Input.mousePosition.x <= 346f && Input.mousePosition.y >= Screen.height - 210f;
         }
 
         private async Task SendMoveOrderAsync(string groupId, float x, float y)
@@ -258,6 +277,15 @@ namespace Imperion.Client
                 _ = ClaimCountryAsync();
             GUILayout.EndHorizontal();
             GUILayout.Label(countryClaimed ? "Territoire actif · clic gauche : sélectionner une armée" : "Exemples : FR, MG, US, DE");
+            if (!string.IsNullOrEmpty(selectedGroupId))
+            {
+                GUILayout.Space(5f);
+                GUILayout.Label("UNITÉ SÉLECTIONNÉE");
+                GUILayout.Label(selectedGroupCountry + " · " + selectedGroupType + " · " + selectedGroupQuantity + " soldats");
+                GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
+                    ? "Prête à recevoir un ordre."
+                    : "Unité étrangère : commande indisponible.");
+            }
             GUILayout.Label("Clic droit : ordre de déplacement · Molette : zoom · Bouton central : déplacer la carte");
             GUILayout.EndArea();
         }
