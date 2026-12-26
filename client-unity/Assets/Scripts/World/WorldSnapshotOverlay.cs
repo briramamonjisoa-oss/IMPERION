@@ -84,6 +84,9 @@ namespace Imperion.Client
         private int selectedGroupQuantity;
         private string selectedBattleId;
         private string selectedBattleSummary;
+        private string selectedOrderStatus = "Aucun ordre de déplacement actif.";
+        private float selectedOrderProgress;
+        private bool selectedOrderActive;
         private bool sendingOrder;
         private bool claimingCountry;
         private bool countryClaimed;
@@ -207,6 +210,12 @@ namespace Imperion.Client
                         order.status != "moving" || string.IsNullOrEmpty(order.path_json))
                         continue;
                     active.Add(order.group_id);
+                    if (order.group_id == selectedGroupId)
+                    {
+                        selectedOrderActive = true;
+                        selectedOrderProgress = Mathf.Clamp01(order.path_progress);
+                        selectedOrderStatus = "Déplacement en cours · progression " + Mathf.RoundToInt(selectedOrderProgress * 100f) + "%";
+                    }
                     string wrapped = "{\"points\":" + order.path_json + "}";
                     RouteWrapper route;
                     try { route = JsonUtility.FromJson<RouteWrapper>(wrapped); }
@@ -230,13 +239,17 @@ namespace Imperion.Client
                     line.SetPositions(positions);
                     line.startWidth = 0.035f;
                     line.endWidth = 0.018f;
-                    if (movementMaterial != null) line.material = movementMaterial;
+                    if (movementMaterial != null) line.sharedMaterial = movementMaterial;
                     line.startColor = order.country_code == countryCode ? new Color(0.35f, 0.95f, 0.55f) : new Color(0.95f, 0.65f, 0.25f);
                     line.endColor = line.startColor;
                     line.sortingOrder = 12;
                     line.enabled = true;
                 }
             }
+
+            if (!selectedOrderActive)
+                selectedOrderStatus = "Aucun ordre de déplacement actif.";
+            selectedOrderActive = false;
 
             List<string> stale = new List<string>();
             foreach (KeyValuePair<string, GameObject> item in movementLines)
@@ -351,7 +364,7 @@ namespace Imperion.Client
                 if (!api.IsAuthenticated)
                     await api.CreateGuestSessionAsync();
                 string response = await api.SendUnitOrderAsync(groupId, x, y);
-                statusMessage = "Ordre de déplacement envoyé.";
+                statusMessage = "Ordre de déplacement envoyé. La route apparaît sur la carte.";
                 Debug.Log("IMPERION movement order accepted: " + response);
             }
             catch (Exception exception)
@@ -409,6 +422,7 @@ namespace Imperion.Client
                 GUILayout.Space(5f);
                 GUILayout.Label("UNITÉ SÉLECTIONNÉE");
                 GUILayout.Label(selectedGroupCountry + " · " + selectedGroupType + " · " + selectedGroupQuantity + " soldats");
+                GUILayout.Label(selectedOrderStatus);
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
                     ? "Prête à recevoir un ordre."
                     : "Unité étrangère : commande indisponible.");
