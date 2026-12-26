@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome}=require("../server/battle-tactics");
+const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome,calculateGarrisonCasualties}=require("../server/battle-tactics");
 
 test("attack order increases attacker combat power",()=>{
   const result=calculateTacticFactors({attackerTactic:"attack"});
@@ -93,4 +93,20 @@ test("battle ends in attacker victory only after defenders and garrisons are eli
 
 test("battle remains active while both sides retain fighting strength",()=>{
   assert.deepEqual(evaluateBattleOutcome({attackerRemaining:4,defenderRemaining:2,garrisonRemaining:0}),{resolved:false,winner:null});
+});
+
+test("building garrisons contribute to total defending garrison casualties",()=>{
+  const losses=calculateGarrisonCasualties({
+    fieldGarrisonCount:0,buildingGarrisonCount:8,
+    attackPower:100,defendPower:100,random:()=>0.5
+  });
+  assert.equal(losses,1);
+});
+
+test("garrison casualties are capped by combined field and building garrisons",()=>{
+  const losses=calculateGarrisonCasualties({
+    fieldGarrisonCount:2,buildingGarrisonCount:3,
+    attackPower:10000,defendPower:1,random:()=>1
+  });
+  assert.equal(losses,5);
 });
