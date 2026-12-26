@@ -154,6 +154,14 @@ db.exec(`
     last_growth_at INTEGER NOT NULL,
     UNIQUE(territory_id)
   );
+  CREATE TABLE IF NOT EXISTS city_districts (
+    id TEXT PRIMARY KEY,
+    city_id TEXT NOT NULL,
+    district_type TEXT NOT NULL CHECK(district_type IN ('residential','commercial','industrial','agricultural')),
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 10),
+    created_at INTEGER NOT NULL,
+    UNIQUE(city_id,district_type)
+  );
   CREATE TABLE IF NOT EXISTS roads (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -1081,6 +1089,10 @@ function advanceWorld() {
           const cityName=province?province.name+"-Ville":"Nouvelle cité";
           db.prepare("INSERT INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,50,'Antiquité',?,?)")
             .run(crypto.randomUUID(),project.country_code,project.territory_id,cityName,timestamp,timestamp);
+          const cityId=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(project.territory_id).id;
+          const addDistrict=db.prepare("INSERT OR IGNORE INTO city_districts(id,city_id,district_type,level,created_at) VALUES(?,?,?,1,?)");
+          for(const districtType of ["residential","commercial","industrial","agricultural"])
+            addDistrict.run(crypto.randomUUID(),cityId,districtType,timestamp);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.founded',?,?)")
             .run(JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,name:cityName}),timestamp);
         }
@@ -1556,6 +1568,7 @@ function getSnapshot() {
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
+  const cityDistricts=db.prepare("SELECT * FROM city_districts ORDER BY city_id,district_type").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
@@ -1563,7 +1576,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
