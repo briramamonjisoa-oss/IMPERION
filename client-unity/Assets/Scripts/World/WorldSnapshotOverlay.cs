@@ -471,7 +471,7 @@ namespace Imperion.Client
                         {
                             string fleetId = marker.Key.Substring(6);
                             string[] fleetLabel = hit.collider.gameObject.name.Split(' ');
-                            string fleetCountry = fleetLabel.Length > 3 ? fleetLabel[3] : "";
+                            string fleetCountry = fleetLabel.Length > 2 ? fleetLabel[2] : "";
                             if (countryClaimed && fleetCountry == countryCode.Trim().ToUpperInvariant())
                             {
                                 selectedAttackerFleetId = fleetId;
