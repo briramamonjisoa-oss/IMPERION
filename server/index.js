@@ -1567,7 +1567,6 @@ function advanceWorld() {
     const foodSecure=food>=Math.ceil(population/1000)*2;
     const healthBase=Math.min(100,45+count("hospital")*12+count("ambulance_depot")*8);
     const educationBase=Math.min(100,10+count("school")*18);
-    const health=Math.max(10,Math.min(100,healthBase+(foodSecure?5:-8)+(city.happiness||65)>=70?0:0));
     const nextHealth=Math.max(10,Math.min(100,healthBase+(foodSecure?5:-8)));
     const education=educationBase;
     const laborForce=Math.floor(population*0.62);
