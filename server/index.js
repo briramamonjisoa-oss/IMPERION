@@ -408,6 +408,32 @@ db.exec(`
     effect_json TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS national_security_services (
+    country_code TEXT PRIMARY KEY,
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 3),
+    alert_level INTEGER NOT NULL DEFAULT 0 CHECK(alert_level BETWEEN 0 AND 3),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS security_incidents (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    source_country TEXT NOT NULL,
+    incident_type TEXT NOT NULL CHECK(incident_type IN ('espionage','sabotage','disinformation')),
+    source_operation_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'uninvestigated' CHECK(status IN ('uninvestigated','investigated','agents_detained','network_dismantled')),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    UNIQUE(country_code,source_operation_id)
+  );
+  CREATE TABLE IF NOT EXISTS security_investigations (
+    id TEXT PRIMARY KEY,
+    incident_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('investigate','detain','dismantle')),
+    outcome TEXT NOT NULL,
+    gold_cost INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS intelligence_agents (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -3082,6 +3108,92 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Opération de réseau impossible."});}
     });return;
   }
+
+  if(req.method==="POST"&&url.pathname==="/api/security/service"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const action=input.action||"upgrade",now=Date.now();
+        const current=db.prepare("SELECT * FROM national_security_services WHERE country_code=?").get(owner.country_code)||{level:0,alert_level:0};
+        if(action==="upgrade"){
+          if(current.level>=3)return json(res,409,{error:"Service de sécurité au niveau maximal."});
+          const level=current.level+1,cost=level*250;ensureEconomy(owner.country_code);
+          const update=db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+            if(debit.changes!==1)throw new Error("Or insuffisant.");
+            db.prepare("INSERT INTO national_security_services(country_code,level,alert_level,updated_at) VALUES(?,?,0,?) ON CONFLICT(country_code) DO UPDATE SET level=excluded.level,updated_at=excluded.updated_at").run(owner.country_code,level,now);
+          });
+          update();const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,level,costGold:cost,snapshot});
+        }
+        if(action==="alert"){
+          const level=Math.max(0,Math.min(3,Number(input.level)||1));
+          if(level<=current.alert_level||level>current.level)return json(res,400,{error:"Niveau d'alerte invalide pour ce service."});
+          const cost=level*100;ensureEconomy(owner.country_code);
+          const update=db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+            if(debit.changes!==1)throw new Error("Or insuffisant.");
+            db.prepare("INSERT INTO national_security_services(country_code,level,alert_level,updated_at) VALUES(?,?,?,?) ON CONFLICT(country_code) DO UPDATE SET alert_level=excluded.alert_level,updated_at=excluded.updated_at").run(owner.country_code,Math.max(1,current.level),level,now);
+          });
+          update();const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,alertLevel:level,costGold:cost,snapshot});
+        }
+        return json(res,400,{error:"Action de sécurité inconnue."});
+      }catch(error){return json(res,400,{error:error.message||"Sécurité nationale impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/security/investigate"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const incidentId=String(input.incidentId||""),action=input.action||"investigate";
+        if(!owner||!["investigate","detain","dismantle"].includes(action))return json(res,400,{error:"Enquête invalide."});
+        const incident=db.prepare("SELECT * FROM security_incidents WHERE id=? AND country_code=?").get(incidentId,owner.country_code);
+        if(!incident)return json(res,404,{error:"Incident introuvable."});
+        const service=db.prepare("SELECT * FROM national_security_services WHERE country_code=?").get(owner.country_code)||{level:0,alert_level:0};
+        if(service.level<1)return json(res,403,{error:"Service national de sécurité niveau 1 requis."});
+        if(action==="detain"&&service.level<2)return json(res,403,{error:"Niveau 2 requis pour arrêter les agents."});
+        if(action==="dismantle"&&service.level<3)return json(res,403,{error:"Niveau 3 requis pour démanteler le réseau."});
+        if(action!=="investigate"&&incident.status!=="investigated")return json(res,409,{error:"Enquête préalable requise."});
+        if(action==="detain"&&incident.status==="agents_detained")return json(res,409,{error:"Agents déjà arrêtés."});
+        if(action==="dismantle"&&incident.status==="network_dismantled")return json(res,409,{error:"Réseau déjà démantelé."});
+        const cost=action==="investigate"?80:action==="detain"?140:220;ensureEconomy(owner.country_code);
+        const result=db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+          if(debit.changes!==1)throw new Error("Or insuffisant.");
+          let outcome="insufficient_evidence",status=incident.status;
+          if(action==="investigate"){
+            const chance=Math.min(95,45+service.level*12+service.alert_level*8);
+            if(Math.random()*100<chance){outcome="network_identified";status="investigated";}
+          }else if(action==="detain"){
+            const network=db.prepare("SELECT id FROM intelligence_networks WHERE sending_country=? AND target_country=?").get(incident.source_country,owner.country_code);
+            const captured=network?db.prepare("UPDATE intelligence_agents SET status='captured',updated_at=? WHERE network_id=? AND status='active'").run(Date.now(),network.id).changes:0;
+            outcome=captured?"agents_detained":"agents_already_withdrawn";status="agents_detained";
+          }else{
+            const network=db.prepare("SELECT id FROM intelligence_networks WHERE sending_country=? AND target_country=?").get(incident.source_country,owner.country_code);
+            if(network){
+              db.prepare("UPDATE intelligence_networks SET exposure=100,updated_at=? WHERE id=?").run(Date.now(),network.id);
+              db.prepare("UPDATE intelligence_agents SET status='captured',updated_at=? WHERE network_id=? AND status='active'").run(Date.now(),network.id);
+            }
+            outcome=network?"network_dismantled":"network_no_longer_active";status="network_dismantled";
+          }
+          db.prepare("UPDATE security_incidents SET status=?,resolved_at=? WHERE id=?").run(status,status==="uninvestigated"?null:Date.now(),incident.id);
+          db.prepare("INSERT INTO security_investigations(id,incident_id,country_code,action,outcome,gold_cost,created_at) VALUES(?,?,?,?,?,?,?)").run(crypto.randomUUID(),incident.id,owner.country_code,action,outcome,cost,Date.now());
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('security.investigation',?,?)").run(JSON.stringify({countryCode:owner.country_code,incidentId:incident.id,action,outcome}),Date.now());
+          return {outcome,status};
+        });
+        const data=result(),snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,...data,costGold:cost,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Enquête impossible."});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/intelligence/agent"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
@@ -3176,6 +3288,8 @@ const server = http.createServer((req, res) => {
             db.prepare("UPDATE intelligence_networks SET exposure=MIN(100,exposure+?),updated_at=? WHERE id=?").run(detected?30:15,now,network.id);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(detected?"intelligence.operation_detected":"intelligence.covert_operation",JSON.stringify({operationId:id,from:owner.country_code,to:target,operationType:type,detected,effect}),now);
             if(detected)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('intelligence.agent_compromised',?,?)").run(JSON.stringify({countryCode:target,sourceCountry:owner.country_code,operationId:id}),now);
+            if(detected)db.prepare("INSERT OR IGNORE INTO security_incidents(id,country_code,source_country,incident_type,source_operation_id,status,created_at) VALUES(?,?,?,?,?,'uninvestigated',?)").run(crypto.randomUUID(),target,owner.country_code,type,id,now);
+            if(detected)db.prepare("INSERT OR IGNORE INTO security_incidents(id,country_code,source_country,incident_type,source_operation_id,status,created_at) VALUES(?,?,?,'espionage',?,'uninvestigated',?)").run(crypto.randomUUID(),target,owner.country_code,id,now);
             return {id,status:detected?"detected":"successful",successChance:chance,effect};
           });
           const result=operation(),snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
