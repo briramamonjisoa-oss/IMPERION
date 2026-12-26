@@ -53,6 +53,20 @@ function shouldCommitToEnemy(committedStrength, enemyStrength, maximumRatio = 1.
   return committed < enemy * maximumRatio;
 }
 
+
+function selectAIBattleReinforcement(engagedGroup, supportGroups = [], maximumDistance = 2.5) {
+  if (!engagedGroup || !Number.isFinite(Number(engagedGroup.x)) || !Number.isFinite(Number(engagedGroup.y))) return null;
+  const candidates = supportGroups
+    .filter(group => group && group.id !== engagedGroup.id &&
+      group.unit_type === engagedGroup.unit_type &&
+      Number(group.quantity) > 0 &&
+      Number.isFinite(Number(group.x)) && Number.isFinite(Number(group.y)))
+    .map(group => ({ group, distance: Math.hypot(Number(group.x) - Number(engagedGroup.x), Number(group.y) - Number(engagedGroup.y)) }))
+    .filter(item => item.distance <= maximumDistance)
+    .sort((a, b) => a.distance - b.distance);
+  return candidates.length ? candidates[0].group : null;
+}
+
 function scoreAIAttackTarget({ distance = 0, defenseScore = 0, isCapital = false } = {}) {
   return Number(distance || 0) + Number(defenseScore || 0) * 0.12 - (isCapital ? 4 : 0);
 }
@@ -63,5 +77,6 @@ module.exports = {
   calculateTerritoryDefenseScore,
   scoreAIAttackTarget,
   shouldCommitToEnemy,
-  selectAISiegeAssault
+  selectAISiegeAssault,
+  selectAIBattleReinforcement
 };
