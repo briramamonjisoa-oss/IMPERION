@@ -12,7 +12,7 @@ const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
-const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault } = require("./ai-war-strategy");
+const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -661,6 +661,35 @@ function advanceAI(timestamp) {
     }
     const atWar=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
     if(atWar){
+      // AI sends nearby idle units to reinforce its side of active land battles.
+      const activeBattles=db.prepare("SELECT * FROM battles WHERE status='active' AND (attacker_country=? OR defender_country=?)").all(ai.country_code,ai.country_code);
+      for(const battle of activeBattles){
+        const engagedId=battle.attacker_country===ai.country_code?battle.attacker_group_id:battle.defender_group_id;
+        const engaged=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(engagedId,ai.country_code);
+        if(!engaged)continue;
+        const supportGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>0 AND id<>?").all(ai.country_code,engaged.id)
+          .filter(candidate=>
+            !db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(candidate.id,candidate.id) &&
+            !db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(candidate.id) &&
+            !db.prepare("SELECT 1 FROM worker_orders WHERE group_id=?").get(candidate.id)
+          );
+        const support=selectAIBattleReinforcement(
+          {...engaged,x:battle.x,y:battle.y},
+          supportGroups,
+          2.5
+        );
+        if(!support)continue;
+        const quantity=support.quantity;
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_groups SET quantity=quantity+? WHERE id=?").run(quantity,engaged.id);
+          db.prepare("DELETE FROM unit_groups WHERE id=?").run(support.id);
+          db.prepare("DELETE FROM battle_group_orders WHERE group_id=?").run(support.id);
+          db.prepare("DELETE FROM battle_special_orders WHERE group_id=?").run(support.id);
+          db.prepare("DELETE FROM battle_assault_orders WHERE group_id=?").run(support.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.ai_reinforced',?,?)")
+            .run(JSON.stringify({battleId:battle.id,countryCode:ai.country_code,unitType:support.unit_type,quantity,engagedGroupId:engaged.id}),timestamp);
+        })();
+      }
       const enemies=db.prepare("SELECT CASE WHEN from_country=? THEN to_country ELSE from_country END AS country_code FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?)").all(ai.country_code,ai.country_code,ai.country_code);
       const enemyCodes=enemies.map(item=>item.country_code);
       const enemyGroups=enemyCodes.length?db.prepare("SELECT * FROM unit_groups WHERE country_code IN ("+enemyCodes.map(()=>"?").join(",")+") AND quantity>0").all(...enemyCodes)
