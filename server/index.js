@@ -518,7 +518,28 @@ db.exec(`
     approval INTEGER NOT NULL CHECK(approval BETWEEN 0 AND 100),
     result TEXT NOT NULL CHECK(result IN ('renewed','contested')),
     next_election_at INTEGER NOT NULL
+  );  CREATE TABLE IF NOT EXISTS political_parties (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, name TEXT NOT NULL,
+    ideology TEXT NOT NULL DEFAULT 'moderate', color TEXT NOT NULL DEFAULT '#8b7cf6',
+    popularity INTEGER NOT NULL DEFAULT 50 CHECK(popularity BETWEEN 0 AND 100), founded_at INTEGER NOT NULL,
+    UNIQUE(country_code,name)
   );
+  CREATE TABLE IF NOT EXISTS political_party_members (player_id TEXT PRIMARY KEY, party_id TEXT NOT NULL, joined_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS national_elections (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, opened_at INTEGER NOT NULL, closes_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','completed')), winner_candidate_id TEXT, next_election_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS national_candidates (
+    id TEXT PRIMARY KEY, election_id TEXT NOT NULL, party_id TEXT NOT NULL, candidate_name TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT '', support INTEGER NOT NULL DEFAULT 50 CHECK(support BETWEEN 0 AND 100),
+    UNIQUE(election_id,party_id)
+  );
+  CREATE TABLE IF NOT EXISTS national_votes (election_id TEXT NOT NULL, player_id TEXT NOT NULL, candidate_id TEXT NOT NULL, cast_at INTEGER NOT NULL, PRIMARY KEY(election_id,player_id));
+  CREATE TABLE IF NOT EXISTS national_governments (
+    country_code TEXT PRIMARY KEY, party_id TEXT NOT NULL, president_name TEXT NOT NULL,
+    approval INTEGER NOT NULL DEFAULT 50 CHECK(approval BETWEEN 0 AND 100), mandate_started_at INTEGER NOT NULL
+  );
+
 `);
 
 
