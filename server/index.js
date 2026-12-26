@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { assessPoliticalCrisis, assessPoliticalUpheaval } = require("./political-stability");
+const { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront } = require("./political-stability");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -564,6 +564,39 @@ db.exec(`
   );
   CREATE UNIQUE INDEX IF NOT EXISTS one_active_upheaval_per_country
     ON political_upheavals(country_code) WHERE status='active';
+  CREATE TABLE IF NOT EXISTS civil_war_factions (
+    id TEXT PRIMARY KEY,
+    upheaval_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    faction_type TEXT NOT NULL CHECK(faction_type IN ('government','rebel')),
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(upheaval_id,faction_type)
+  );
+  CREATE TABLE IF NOT EXISTS civil_war_forces (
+    id TEXT PRIMARY KEY,
+    faction_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    unit_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity >= 0),
+    morale INTEGER NOT NULL DEFAULT 60 CHECK(morale BETWEEN 0 AND 100),
+    updated_at INTEGER NOT NULL,
+    UNIQUE(faction_id,territory_id,unit_type)
+  );
+  CREATE TABLE IF NOT EXISTS civil_war_fronts (
+    id TEXT PRIMARY KEY,
+    upheaval_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    government_faction_id TEXT NOT NULL,
+    rebel_faction_id TEXT NOT NULL,
+    control_faction_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    last_battle_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(upheaval_id,territory_id)
+  );
 `);
 
 
@@ -1316,6 +1349,89 @@ function applyNaturalDisasters(timestamp){
     db.prepare("INSERT INTO events(type,payload,created_at) VALUES('natural_disaster',?,?)").run(JSON.stringify({disasterId,disasterType:planned.type,territoryId:target.territory_id,cityId:target.city_id,severity:planned.severity,damage,prosperityLoss,mitigation,protectionBuildings:protection}),timestamp);
   });
   disaster();
+}
+
+function initializeCivilWar(countryCode,upheavalId,timestamp){
+  const governmentId=crypto.randomUUID();
+  const rebelId=crypto.randomUUID();
+  db.prepare("INSERT INTO civil_war_factions(id,upheaval_id,country_code,faction_type,name,created_at) VALUES(?,?,?,'government',?,?)")
+    .run(governmentId,upheavalId,countryCode,"Forces gouvernementales",timestamp);
+  db.prepare("INSERT INTO civil_war_factions(id,upheaval_id,country_code,faction_type,name,created_at) VALUES(?,?,?,'rebel',?,?)")
+    .run(rebelId,upheavalId,countryCode,"Forces de résistance",timestamp);
+  const territories=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=? ORDER BY territory_id").all(countryCode);
+  const insertForce=db.prepare("INSERT INTO civil_war_forces(id,faction_id,country_code,territory_id,unit_type,quantity,morale,updated_at) VALUES(?,?,?,?,?,?,?,?)");
+  const insertFront=db.prepare("INSERT INTO civil_war_fronts(id,upheaval_id,country_code,territory_id,government_faction_id,rebel_faction_id,control_faction_id,status,last_battle_at,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?)");
+  for(const territory of territories){
+    const territoryId=territory.territory_id;
+    const garrisons=db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=?").all(territoryId,countryCode);
+    for(const garrison of garrisons){
+      let rebelQuantity=Math.floor(garrison.quantity*0.25);
+      if(garrison.quantity>=2&&rebelQuantity===0)rebelQuantity=1;
+      const governmentQuantity=garrison.quantity-rebelQuantity;
+      if(governmentQuantity>0){
+        db.prepare("UPDATE garrisons SET quantity=? WHERE id=?").run(governmentQuantity,garrison.id);
+        insertForce.run(crypto.randomUUID(),governmentId,countryCode,territoryId,garrison.unit_type,governmentQuantity,65,timestamp);
+      }else{
+        db.prepare("DELETE FROM garrisons WHERE id=?").run(garrison.id);
+      }
+      if(rebelQuantity>0)insertForce.run(crypto.randomUUID(),rebelId,countryCode,territoryId,garrison.unit_type,rebelQuantity,55,timestamp);
+    }
+    const population=db.prepare("SELECT population FROM province_economy WHERE territory_id=?").get(territoryId)?.population||0;
+    const governmentMilitia=Math.min(5000,Math.floor(population*0.006));
+    const rebelMilitia=Math.min(5000,Math.floor(population*0.004));
+    if(governmentMilitia>0)insertForce.run(crypto.randomUUID(),governmentId,countryCode,territoryId,"militia",governmentMilitia,60,timestamp);
+    if(rebelMilitia>0)insertForce.run(crypto.randomUUID(),rebelId,countryCode,territoryId,"militia",rebelMilitia,50,timestamp);
+    const governmentStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM civil_war_forces WHERE faction_id=? AND territory_id=?").get(governmentId,territoryId).n;
+    const rebelStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM civil_war_forces WHERE faction_id=? AND territory_id=?").get(rebelId,territoryId).n;
+    if(governmentStrength>0||rebelStrength>0){
+      insertFront.run(crypto.randomUUID(),upheavalId,countryCode,territoryId,governmentId,rebelId,governmentId,timestamp,timestamp);
+    }
+  }
+  db.prepare("INSERT INTO events(type,payload,created_at) VALUES('civil_war.factions_created',?,?)")
+    .run(JSON.stringify({upheavalId,countryCode,governmentFactionId:governmentId,rebelFactionId:rebelId,fronts:territories.length}),timestamp);
+}
+
+function applyCivilWarLosses(factionId,territoryId,totalLosses,timestamp){
+  if(totalLosses<=0)return;
+  const forces=db.prepare("SELECT id,quantity FROM civil_war_forces WHERE faction_id=? AND territory_id=? AND quantity>0 ORDER BY quantity DESC").all(factionId,territoryId);
+  let remaining=totalLosses;
+  const total=forces.reduce((sum,row)=>sum+row.quantity,0);
+  for(let i=0;i<forces.length;i++){
+    const row=forces[i];
+    const share=i===forces.length-1?remaining:Math.min(remaining,Math.floor(totalLosses*row.quantity/Math.max(1,total)));
+    const loss=Math.min(row.quantity,share);
+    remaining-=loss;
+    db.prepare("UPDATE civil_war_forces SET quantity=MAX(0,quantity-?),morale=MAX(0,morale-?),updated_at=? WHERE id=?")
+      .run(loss,loss>0?Math.max(1,Math.floor(loss*0.5)):0,timestamp,row.id);
+  }
+}
+
+function advanceCivilWarFronts(timestamp){
+  const fronts=db.prepare("SELECT * FROM civil_war_fronts WHERE status NOT IN ('government_victory','rebel_victory','abandoned') AND last_battle_at<=?").all(timestamp-6*60*60*1000);
+  for(const front of fronts){
+    const government=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM civil_war_forces WHERE faction_id=? AND territory_id=?").get(front.government_faction_id,front.territory_id).n;
+    const rebels=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM civil_war_forces WHERE faction_id=? AND territory_id=?").get(front.rebel_faction_id,front.territory_id).n;
+    const outcome=resolveCivilWarFront(government,rebels);
+    applyCivilWarLosses(front.government_faction_id,front.territory_id,outcome.governmentLosses,timestamp);
+    applyCivilWarLosses(front.rebel_faction_id,front.territory_id,outcome.rebelLosses,timestamp);
+    const nextGovernment=government-outcome.governmentLosses;
+    const nextRebels=rebels-outcome.rebelLosses;
+    let control=front.control_faction_id;
+    let status=outcome.status;
+    if(nextRebels<=0&&nextGovernment>0){control=front.government_faction_id;status="government_victory";}
+    else if(nextGovernment<=0&&nextRebels>0){control=front.rebel_faction_id;status="rebel_victory";}
+    else if(nextGovernment<=0&&nextRebels<=0){status="abandoned";}
+    else if(outcome.controller==="rebel")control=front.rebel_faction_id;
+    else if(outcome.controller==="government")control=front.government_faction_id;
+    if(control!==front.control_faction_id){
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('civil_war.territory_control_changed',?,?)")
+        .run(JSON.stringify({upheavalId:front.upheaval_id,countryCode:front.country_code,territoryId:front.territory_id,controller:control===front.rebel_faction_id?"rebel":"government"}),timestamp);
+    }
+    db.prepare("UPDATE civil_war_fronts SET control_faction_id=?,status=?,last_battle_at=?,updated_at=? WHERE id=?")
+      .run(control,status,timestamp,timestamp,front.id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('civil_war.front_battle',?,?)")
+      .run(JSON.stringify({upheavalId:front.upheaval_id,territoryId:front.territory_id,governmentLosses:outcome.governmentLosses,rebelLosses:outcome.rebelLosses,status}),timestamp);
+  }
 }
 
 function advanceWorld() {
@@ -2291,9 +2407,11 @@ function advanceWorld() {
           .run(timestamp,state.country_code);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('government.upheaval_started',?,?)")
           .run(JSON.stringify({upheavalId,crisisId:currentCrisis.id,countryCode:state.country_code,upheavalType,previousGovernment,resultingGovernment:"transitional"}),timestamp);
+        if(upheavalType==="civil_war")initializeCivilWar(state.country_code,upheavalId,timestamp);
       }
     }
   }
+  advanceCivilWarFronts(timestamp);
   return getSnapshot();
 }
 
@@ -2398,6 +2516,9 @@ function getSnapshot() {
   const regionalElections=db.prepare("SELECT * FROM regional_elections ORDER BY held_at DESC LIMIT 100").all();
   const nationalPoliticalCrises=db.prepare("SELECT * FROM national_political_crises ORDER BY started_at DESC LIMIT 100").all();
   const politicalUpheavals=db.prepare("SELECT * FROM political_upheavals ORDER BY started_at DESC LIMIT 100").all();
+  const civilWarFactions=db.prepare("SELECT * FROM civil_war_factions ORDER BY created_at DESC").all();
+  const civilWarForces=db.prepare("SELECT * FROM civil_war_forces WHERE quantity>0 ORDER BY territory_id,faction_id").all();
+  const civilWarFronts=db.prepare("SELECT * FROM civil_war_fronts ORDER BY updated_at DESC LIMIT 500").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2413,7 +2534,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
