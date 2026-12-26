@@ -13,6 +13,7 @@ namespace Imperion.Client
     /// </summary>
     public sealed class WorldTerritoryOverlay : MonoBehaviour
     {
+        public static string SelectedTerritoryId { get; private set; }
         [Serializable] private sealed class TerritoryResponse { public TerritoryFeature[] features; }
         [Serializable] private sealed class TerritoryFeature
         {
@@ -171,6 +172,7 @@ namespace Imperion.Client
             TerritoryFeature hit = FindTerritory(lon, lat);
             if (hit == null) return;
             selectedTerritory = hit;
+            SelectedTerritoryId = hit.id;
             selectionDetails = "Chargement de la situation militaire…";
             ApplyTerritories(territories.ToArray());
             StartCoroutine(LoadTerritoryDetails(hit));
@@ -294,7 +296,7 @@ namespace Imperion.Client
                     GUILayout.EndHorizontal();
                 }
             }
-            if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
+            if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; SelectedTerritoryId = null; selectedGarrisons.Clear(); selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
             GUILayout.EndArea();
         }
 
