@@ -79,7 +79,12 @@ namespace Imperion.Client
             if (shader != null) lineMaterial = new Material(shader);
         }
 
-        private void Start() { StartCoroutine(RefreshTerritories()); }
+        private void Start()
+        {
+            // Awake order is not guaranteed when components are added at runtime.
+            if (api == null) api = GetComponent<ImperionApiClient>();
+            StartCoroutine(RefreshTerritories());
+        }
 
         private IEnumerator RefreshTerritories()
         {
