@@ -7,8 +7,8 @@ using UnityEngine.Networking;
 namespace Imperion.Client
 {
     /// <summary>
-    /// Displays administrative territories with a stable color derived from their current owner.
-    /// Ownership is read from the authoritative server; geographic source data is never edited.
+    /// Renders real administrative provinces, lets the player select one, and displays its live military situation.
+    /// Geographic source data remains read-only.
     /// </summary>
     public sealed class WorldTerritoryOverlay : MonoBehaviour
     {
@@ -23,17 +23,33 @@ namespace Imperion.Client
         }
         [Serializable] private sealed class TerritoryRing { public TerritoryPoint[] points; }
         [Serializable] private sealed class TerritoryPoint { public float lon; public float lat; }
+        [Serializable] private sealed class WorldSnapshot
+        {
+            public City[] cities;
+            public Garrison[] garrisons;
+            public Structure[] structures;
+            public Battle[] battles;
+        }
+        [Serializable] private sealed class City { public string territory_id; public string name; public int population; public int level; }
+        [Serializable] private sealed class Garrison { public string territory_id; public string owner_country; public string unit_type; public int quantity; }
+        [Serializable] private sealed class Structure { public string territory_id; public string country_code; public string building_type; public int level; public int durability; }
+        [Serializable] private sealed class Battle { public string territory_id; public string attacker_country; public string defender_country; public string status; }
 
         [Header("Data")]
         [SerializeField] private string endpoint = "http://127.0.0.1:8787/api/map/territories";
+        [SerializeField] private string worldEndpoint = "http://127.0.0.1:8787/api/world";
         [SerializeField] private float mapScale = 0.1f;
         [SerializeField] private float borderWidth = 0.006f;
         [SerializeField] private float refreshSeconds = 15f;
 
         private readonly Dictionary<string, GameObject> territoryLines = new Dictionary<string, GameObject>();
+        private readonly List<TerritoryFeature> territories = new List<TerritoryFeature>();
         private Transform lineRoot;
         private Material lineMaterial;
-        private bool loaded;
+        private Camera mapCamera;
+        private TerritoryFeature selectedTerritory;
+        private string selectionDetails = "Cliquez sur une province pour consulter ses informations militaires.";
+        private bool loadingDetails;
 
         private static readonly Color[] OwnerPalette =
         {
@@ -47,16 +63,13 @@ namespace Imperion.Client
 
         private void Awake()
         {
+            mapCamera = Camera.main;
             lineRoot = new GameObject("IMPERION owned administrative territories").transform;
             Shader shader = Shader.Find("Sprites/Default");
-            if (shader != null)
-                lineMaterial = new Material(shader);
+            if (shader != null) lineMaterial = new Material(shader);
         }
 
-        private void Start()
-        {
-            StartCoroutine(RefreshTerritories());
-        }
+        private void Start() { StartCoroutine(RefreshTerritories()); }
 
         private IEnumerator RefreshTerritories()
         {
@@ -68,13 +81,9 @@ namespace Imperion.Client
                     if (request.result == UnityWebRequest.Result.Success)
                     {
                         TerritoryResponse response = JsonUtility.FromJson<TerritoryResponse>(request.downloadHandler.text);
-                        if (response != null && response.features != null)
-                            ApplyTerritories(response.features);
+                        if (response != null && response.features != null) ApplyTerritories(response.features);
                     }
-                    else
-                    {
-                        Debug.LogWarning("IMPERION territory ownership sync failed: " + request.error);
-                    }
+                    else Debug.LogWarning("IMPERION territory sync failed: " + request.error);
                 }
                 yield return new WaitForSecondsRealtime(refreshSeconds);
             }
@@ -82,26 +91,19 @@ namespace Imperion.Client
 
         private void ApplyTerritories(TerritoryFeature[] features)
         {
-            if (loaded)
-            {
-                foreach (GameObject line in territoryLines.Values)
-                    if (line != null) Destroy(line);
-                territoryLines.Clear();
-            }
-
+            foreach (GameObject line in territoryLines.Values) if (line != null) Destroy(line);
+            territoryLines.Clear();
+            territories.Clear();
             int rendered = 0;
             foreach (TerritoryFeature feature in features)
             {
-                if (feature == null || string.IsNullOrEmpty(feature.id) || feature.rings == null)
-                    continue;
-
-                Color ownerColor = ColorForOwner(feature.ownerCountry);
+                if (feature == null || string.IsNullOrEmpty(feature.id) || feature.rings == null) continue;
+                territories.Add(feature);
+                Color color = feature == selectedTerritory ? Color.white : ColorForOwner(feature.ownerCountry);
                 int ringIndex = 0;
                 foreach (TerritoryRing ring in feature.rings)
                 {
-                    if (ring == null || ring.points == null || ring.points.Length < 2)
-                        continue;
-
+                    if (ring == null || ring.points == null || ring.points.Length < 2) continue;
                     List<Vector3> segment = new List<Vector3>();
                     TerritoryPoint previous = null;
                     foreach (TerritoryPoint point in ring.points)
@@ -109,33 +111,30 @@ namespace Imperion.Client
                         if (point == null) continue;
                         if (previous != null && Mathf.Abs(point.lon - previous.lon) > 180f)
                         {
-                            CreateLine(feature, ringIndex++, segment, ownerColor);
+                            CreateLine(feature, ringIndex++, segment, color);
                             segment.Clear();
                         }
                         segment.Add(new Vector3(point.lon * mapScale, point.lat * mapScale, -0.08f));
                         previous = point;
                     }
-                    if (segment.Count >= 2)
-                        CreateLine(feature, ringIndex++, segment, ownerColor);
+                    if (segment.Count >= 2) CreateLine(feature, ringIndex++, segment, color);
                 }
                 rendered++;
             }
-
-            loaded = true;
-            Debug.Log("IMPERION territorial map ready: " + rendered + " provinces with owner colors.");
+            Debug.Log("IMPERION territorial map ready: " + rendered + " selectable provinces.");
         }
 
         private void CreateLine(TerritoryFeature feature, int ringIndex, List<Vector3> points, Color color)
         {
             if (points.Count < 2 || lineMaterial == null) return;
-            GameObject lineObject = new GameObject("Territory " + feature.name + " · " + feature.ownerCountry + " · " + ringIndex);
+            GameObject lineObject = new GameObject("Territory " + feature.name + " · " + ringIndex);
             lineObject.transform.SetParent(lineRoot, false);
             LineRenderer line = lineObject.AddComponent<LineRenderer>();
             line.useWorldSpace = false;
             line.positionCount = points.Count;
             line.SetPositions(points.ToArray());
-            line.startWidth = borderWidth;
-            line.endWidth = borderWidth;
+            line.startWidth = feature == selectedTerritory ? borderWidth * 2.5f : borderWidth;
+            line.endWidth = line.startWidth;
             line.material = lineMaterial;
             line.startColor = color;
             line.endColor = color;
@@ -143,16 +142,115 @@ namespace Imperion.Client
             territoryLines[feature.id + ":" + ringIndex] = lineObject;
         }
 
+        private void Update()
+        {
+            if (mapCamera == null || !Input.GetMouseButtonDown(0)) return;
+            if (EventSystemIsOverUI()) return;
+            Ray ray = mapCamera.ScreenPointToRay(Input.mousePosition);
+            Plane mapPlane = new Plane(Vector3.forward, new Vector3(0, 0, -0.08f));
+            if (!mapPlane.Raycast(ray, out float distance)) return;
+            Vector3 point = ray.GetPoint(distance);
+            float lon = point.x / mapScale;
+            float lat = point.y / mapScale;
+            TerritoryFeature hit = FindTerritory(lon, lat);
+            if (hit == null) return;
+            selectedTerritory = hit;
+            selectionDetails = "Chargement de la situation militaire…";
+            ApplyTerritories(territories.ToArray());
+            StartCoroutine(LoadTerritoryDetails(hit));
+        }
+
+        private static bool EventSystemIsOverUI()
+        {
+            return UnityEngine.EventSystems.EventSystem.current != null &&
+                   UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
+        }
+
+        private TerritoryFeature FindTerritory(float lon, float lat)
+        {
+            // Search in reverse draw order so overlapping boundary features resolve consistently.
+            for (int i = territories.Count - 1; i >= 0; i--)
+            {
+                TerritoryFeature feature = territories[i];
+                if (feature.rings == null) continue;
+                foreach (TerritoryRing ring in feature.rings)
+                    if (ring != null && ContainsPoint(ring.points, lon, lat)) return feature;
+            }
+            return null;
+        }
+
+        private static bool ContainsPoint(TerritoryPoint[] points, float x, float y)
+        {
+            if (points == null || points.Length < 3) return false;
+            bool inside = false;
+            for (int i = 0, j = points.Length - 1; i < points.Length; j = i++)
+            {
+                TerritoryPoint a = points[i], b = points[j];
+                if (a == null || b == null) continue;
+                if (((a.lat > y) != (b.lat > y)) &&
+                    (x < (b.lon - a.lon) * (y - a.lat) / ((b.lat - a.lat) == 0 ? 0.000001f : b.lat - a.lat) + a.lon))
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        private IEnumerator LoadTerritoryDetails(TerritoryFeature feature)
+        {
+            loadingDetails = true;
+            using (UnityWebRequest request = UnityWebRequest.Get(worldEndpoint))
+            {
+                yield return request.SendWebRequest();
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    selectionDetails = "Impossible de charger les données militaires : " + request.error;
+                    loadingDetails = false;
+                    yield break;
+                }
+                WorldSnapshot snapshot = JsonUtility.FromJson<WorldSnapshot>(request.downloadHandler.text);
+                if (snapshot == null)
+                {
+                    selectionDetails = "Réponse du serveur invalide.";
+                    loadingDetails = false;
+                    yield break;
+                }
+
+                List<string> lines = new List<string>();
+                int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0;
+                if (snapshot.cities != null) foreach (City city in snapshot.cities)
+                    if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add("Ville : " + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level); }
+                if (snapshot.garrisons != null) foreach (Garrison garrison in snapshot.garrisons)
+                    if (garrison != null && garrison.territory_id == feature.id) { garrisonCount++; troopCount += garrison.quantity; lines.Add("Garnison " + garrison.owner_country + " : " + garrison.unit_type + " ×" + garrison.quantity); }
+                if (snapshot.structures != null) foreach (Structure building in snapshot.structures)
+                    if (building != null && building.territory_id == feature.id) { buildingCount++; lines.Add("Bâtiment : " + building.building_type + " · niv. " + building.level + " · intégrité " + building.durability + "%"); }
+                if (snapshot.battles != null) foreach (Battle battle in snapshot.battles)
+                    if (battle != null && battle.territory_id == feature.id && battle.status == "active") { activeBattles++; lines.Add("COMBAT : " + battle.attacker_country + " contre " + battle.defender_country); }
+
+                lines.Insert(0, "Contrôle : " + feature.ownerCountry + " · pays d’origine : " + feature.countryCode);
+                lines.Insert(1, "Villes : " + cityCount + " · population : " + population.ToString("N0"));
+                lines.Insert(2, "Garnisons : " + garrisonCount + " · soldats : " + troopCount);
+                lines.Insert(3, "Bâtiments : " + buildingCount + " · combats actifs : " + activeBattles);
+                if (lines.Count == 4) lines.Add("Aucune unité en garnison ni combat actif recensé.");
+                selectionDetails = string.Join("\n", lines);
+            }
+            loadingDetails = false;
+        }
+
+        private void OnGUI()
+        {
+            if (selectedTerritory == null) return;
+            GUILayout.BeginArea(new Rect(Screen.width - 360f, 16f, 344f, 330f), GUI.skin.box);
+            GUILayout.Label("IMPERION · FICHE TERRITORIALE");
+            GUILayout.Label(selectedTerritory.name + " (" + selectedTerritory.id + ")");
+            GUILayout.Label("Pays : " + selectedTerritory.countryCode + " · Contrôle : " + selectedTerritory.ownerCountry);
+            GUILayout.Label(loadingDetails ? "Actualisation…" : selectionDetails);
+            if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
+            GUILayout.EndArea();
+        }
+
         private static Color ColorForOwner(string owner)
         {
             if (string.IsNullOrEmpty(owner)) return Color.gray;
-            unchecked
-            {
-                int hash = 17;
-                foreach (char character in owner)
-                    hash = hash * 31 + character;
-                return OwnerPalette[(hash & 0x7fffffff) % OwnerPalette.Length];
-            }
+            unchecked { int hash = 17; foreach (char character in owner) hash = hash * 31 + character; return OwnerPalette[(hash & 0x7fffffff) % OwnerPalette.Length]; }
         }
 
         private void OnDestroy()
