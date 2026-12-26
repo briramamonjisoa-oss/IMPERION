@@ -60,3 +60,17 @@ those files.
 - Projection is a simple equirectangular strategic view. This first renderer does not yet
   perform dateline splitting, hole-aware mesh filling, terrain relief, or high-resolution
   local map streaming. It is a functional first map layer, not the finished visual art pass.
+
+## Validated 3D relief layer
+
+The map client now requests `GET /api/map/relief`. If the server has an explicitly
+configured and validated Copernicus DEM grid through `IMPERION_ELEVATION_GRID`, it
+samples a bounded 160 × 160 rendering grid and builds a raised Unity mesh. Missing
+samples remain holes rather than receiving invented heights. If no DEM grid is configured,
+the client clearly reports that relief data is unavailable and keeps the strategic map usable.
+
+The renderer does not generate fictional mountain heights. The repository currently
+contains the importer and sampler, but no validated Copernicus source tile is bundled;
+therefore a real relief mesh will appear only after an operator imports and configures
+licensed DEM data with its required attribution. Height exaggeration can be adjusted
+through the `Relief Height Scale` field on `ImperionMapView`.
