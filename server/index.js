@@ -1015,11 +1015,19 @@ function advanceAI(timestamp) {
           const defenses=db.prepare("SELECT building_type,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0")
             .all(item.territory_id,target.enemy.country_code);
           const defensePower=defenses.reduce((sum,building)=>sum+({palisade:15,stone_wall:35,watchtower:20,fortress:80}[building.building_type]||0)*(building.durability/100),0);
+          const city=db.prepare("SELECT id,population FROM cities WHERE territory_id=? AND country_code=? LIMIT 1")
+            .get(item.territory_id,target.enemy.country_code);
+          const deposits=db.prepare("SELECT COUNT(*) AS n FROM natural_resource_deposits WHERE territory_id=? AND remaining_amount>0")
+            .get(item.territory_id).n;
+          const alreadyTargeted=Boolean(db.prepare("SELECT 1 FROM battles WHERE status='active' AND territory_id=? LIMIT 1").get(item.territory_id));
           return {id:item.territory_id,center:provinceCenter(item.territory_id),isCapital:item.territory_id===enemyCapital?.territory_id,
+            hasCity:Boolean(city),cityPopulation:city?.population||0,depositCount:deposits,alreadyTargeted,
             defenseScore:garrisonPower+defensePower};
-        }).filter(item=>item.center).sort((a,b)=>{
+        }).filter(item=>item.center&&!item.alreadyTargeted).sort((a,b)=>{
           const score=item=>Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y)
-            +item.defenseScore*0.12-(item.isCapital?4:0);
+            +item.defenseScore*0.12-(item.isCapital?4:0)
+            -(item.hasCity?Math.min(3,1+Math.log10(Math.max(1,item.cityPopulation))/4):0)
+            -Math.min(2,item.depositCount*0.5);
           return score(a)-score(b);
         })[0];
         if(!territory)continue;
