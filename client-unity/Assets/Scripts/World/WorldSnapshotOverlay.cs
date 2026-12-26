@@ -202,6 +202,8 @@ namespace Imperion.Client
             sendingOrder = true;
             try
             {
+                if (!countryClaimed)
+                    throw new InvalidOperationException("Réclamez d’abord un pays dans le panneau de commandement.");
                 if (!api.IsAuthenticated)
                     await api.CreateGuestSessionAsync();
                 string response = await api.SendUnitOrderAsync(groupId, x, y);
@@ -217,6 +219,47 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private async Task ClaimCountryAsync()
+        {
+            if (claimingCountry)
+                return;
+            claimingCountry = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                string response = await api.ClaimCountryAsync(countryCode.Trim().ToUpperInvariant());
+                countryClaimed = true;
+                statusMessage = "Pays " + countryCode.ToUpperInvariant() + " réclamé. Sélectionnez une armée puis clic droit pour la déplacer.";
+                Debug.Log("IMPERION country claimed: " + response);
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION country claim failed: " + exception.Message);
+            }
+            finally
+            {
+                claimingCountry = false;
+            }
+        }
+
+        private void OnGUI()
+        {
+            GUILayout.BeginArea(new Rect(16f, 16f, 330f, 190f), GUI.skin.box);
+            GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
+            GUILayout.Label(statusMessage);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Code pays", GUILayout.Width(85f));
+            countryCode = GUILayout.TextField(countryCode, 2, GUILayout.Width(55f));
+            if (GUILayout.Button(claimingCountry ? "..." : "Prendre le pays", GUILayout.Width(145f)) && !countryClaimed)
+                _ = ClaimCountryAsync();
+            GUILayout.EndHorizontal();
+            GUILayout.Label(countryClaimed ? "Territoire actif · clic gauche : sélectionner une armée" : "Exemples : FR, MG, US, DE");
+            GUILayout.Label("Clic droit : ordre de déplacement · Molette : zoom · Bouton central : déplacer la carte");
+            GUILayout.EndArea();
         }
 
         private void OnDestroy()
