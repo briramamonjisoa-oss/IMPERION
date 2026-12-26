@@ -159,6 +159,7 @@ namespace Imperion.Client
         private string selectedAttackerFleetId;
         private string selectedDefenderFleetId;
         private string selectedFleetId;
+        private string selectedFleetCountry;
         private string selectedNavalBattleId;
         private NavalBattle[] currentNavalBattles;
         private string selectedGroupType;
@@ -494,6 +495,7 @@ namespace Imperion.Client
                                     { selectedNavalBattleId = navalBattle.id; break; }
                             string[] fleetLabel = hit.collider.gameObject.name.Split(' ');
                             string fleetCountry = fleetLabel.Length > 2 ? fleetLabel[2] : "";
+                            selectedFleetCountry = fleetCountry;
                             if (countryClaimed && fleetCountry == countryCode.Trim().ToUpperInvariant())
                             {
                                 selectedAttackerFleetId = fleetId;
@@ -891,7 +893,7 @@ namespace Imperion.Client
             {
                 GUILayout.Space(5f);
                 GUILayout.Label("COMBAT NAVAL");
-                if (!string.IsNullOrEmpty(selectedNavalBattleId))
+                if (!string.IsNullOrEmpty(selectedNavalBattleId) && countryClaimed && selectedFleetCountry == countryCode.Trim().ToUpperInvariant())
                 {
                     GUILayout.Label("Bataille active : " + selectedNavalBattleId);
                     GUILayout.BeginHorizontal();
@@ -913,6 +915,7 @@ namespace Imperion.Client
                     selectedAttackerFleetId = null;
                     selectedDefenderFleetId = null;
                     selectedFleetId = null;
+                    selectedFleetCountry = null;
                     selectedNavalBattleId = null;
                 }
             }
