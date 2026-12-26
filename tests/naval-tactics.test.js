@@ -11,8 +11,8 @@ test("aggressive stance increases attack and reduces defense", () => {
 });
 
 test("defensive stance reduces incoming casualties", () => {
-  const balanced = calculateNavalCasualties(100, 100, "balanced", "balanced", () => 0.99);
-  const defended = calculateNavalCasualties(100, 100, "defensive", "balanced", () => 0.99);
+  const balanced = calculateNavalCasualties(100, 100, "balanced", "balanced", () => 0.5);
+  const defended = calculateNavalCasualties(100, 100, "defensive", "balanced", () => 0.5);
   assert.ok(defended.attackerLoss < balanced.attackerLoss);
 });
 
