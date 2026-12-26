@@ -78,6 +78,11 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="citySelect" aria-label="Choisir une ville"><option value="">Choisir une ville</option></select>
 <div id="cityInfo" class="statusline" aria-live="polite">Les villes de votre pays apparaîtront ici.</div>
 </div>
+<div class="online"><h2>ÂGES ET PROGRESSION HISTORIQUE</h2>
+<div id="eraStatus" class="statusline">Votre civilisation commence dans l'Antiquité.</div>
+<button id="advanceEra" disabled>Faire progresser la civilisation</button>
+<div id="eraCost" class="statusline">Les époques successives demandent des ressources et des recherches.</div>
+</div>
 <div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="school">École — bonheur</option><option value="hospital">Hôpital — bonheur</option><option value="civic_hall">Administration urbaine — bonheur</option><option value="trade_post">Comptoir commercial</option><option value="fire_station">Caserne de pompiers</option><option value="ambulance_depot">Centre médical et ambulances</option><option value="flood_pump">Station de pompage anti-inondation</option><option value="emergency_barracks">Caserne de protection civile</option><option value="evacuation_center">Centre d'évacuation</option><option value="command_center">Centre de commandement des secours</option><option value="workshop">Atelier artisanal — or</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="barracks">Caserne militaire</option><option value="military_academy">Académie militaire</option><option value="armory">Arsenal</option><option value="foundry">Fonderie d’artillerie</option><option value="motor_works">Usine de véhicules</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
 <select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
 <select id="constructionWorkerGroup"><option value="">Groupe de villageois à affecter</option></select>
@@ -1072,6 +1077,14 @@ resize();requestAnimationFrame(loop);
    'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent')+'<br><b>Quartiers urbains</b>'+districtMarkup+'<br><button type="button" data-open-city="'+city.id+'">Ouvrir la ville</button>';
  }
  function renderWorld(snapshot){
+  const ownEra=(snapshot.countryEras||[]).find(row=>row.country_code===selectedCountry);
+  const eraList=snapshot.historicalEras||[];
+  const eraIndex=ownEra?ownEra.era:0;
+  const nextEra=eraList[eraIndex+1];
+  $('eraStatus').textContent='Époque actuelle : '+(eraList[eraIndex]?.name||'Antiquité')+' · '+eraIndex+'/6';
+  $('advanceEra').disabled=!selectedCountry||!nextEra;
+  $('eraCost').textContent=nextEra?'Prochaine époque : '+nextEra.name+' · Coût : '+Object.entries(nextEra.cost).filter(([,v])=>v>0).map(([k,v])=>v+' '+k).join(', '):'Dernière époque atteinte.';
+
   if(!snapshot||!snapshot.world)return;
   window.lastImperionSnapshot=snapshot;
   ['food','wood','stone','gold'].forEach(k=>$(k).textContent=snapshot.world[k]);
@@ -1434,7 +1447,8 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(e){$('constructionWorkerStatus').textContent=e.message}
  });
 
- $('buildFarm').addEventListener('click',async()=>{
+ $('advanceEra').addEventListener('click',async()=>{try{const result=await api('/api/era/advance',{method:'POST',body:JSON.stringify({})});renderWorld(result.snapshot);$('eraStatus').textContent='Nouvelle époque : '+result.era.name;}catch(e){$('eraStatus').textContent=e.message;}});
+$('buildFarm').addEventListener('click',async()=>{
   try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['house','town_center','school','hospital','civic_hall','workshop','port','shipyard'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(buildingType==='house'?'Maison en construction dans la province sélectionnée.':defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':['school','hospital','civic_hall','workshop'].includes(buildingType)?'Infrastructure urbaine en chantier dans la province sélectionnée.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
   catch(e){status(e.message)}
  });
