@@ -261,6 +261,21 @@ db.exec(`
     attacker_losses INTEGER NOT NULL DEFAULT 0,
     defender_losses INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS country_military_industry (
+    country_code TEXT PRIMARY KEY,
+    weapons INTEGER NOT NULL DEFAULT 0,
+    armor INTEGER NOT NULL DEFAULT 0,
+    artillery INTEGER NOT NULL DEFAULT 0,
+    vehicles INTEGER NOT NULL DEFAULT 0,
+    last_tick_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS military_technologies (
+    country_code TEXT NOT NULL,
+    technology TEXT NOT NULL CHECK(technology IN ('metallurgy','tactics','engineering')),
+    level INTEGER NOT NULL DEFAULT 0 CHECK(level BETWEEN 0 AND 3),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(country_code,technology)
+  );
   CREATE TABLE IF NOT EXISTS military_commanders (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -612,6 +627,11 @@ const BUILDINGS = {
   hospital: { label: "Hôpital", cost: { wood: 90, stone: 80, gold: 35 }, duration: 240, production: {}, requiresTerritory: true, cityHappiness: 3 },
   civic_hall: { label: "Administration urbaine", cost: { wood: 80, stone: 100, gold: 50 }, duration: 210, production: {}, requiresTerritory: true, cityHappiness: 1 },
   workshop: { label: "Atelier artisanal", cost: { wood: 65, stone: 45, gold: 15 }, duration: 150, production: { gold: 1 }, requiresTerritory: true },
+  barracks: { label: "Caserne militaire", cost: { wood: 110, stone: 90, gold: 35 }, duration: 210, production: {}, requiresTerritory: true },
+  military_academy: { label: "Académie militaire", cost: { wood: 140, stone: 120, gold: 90 }, duration: 300, production: {}, requiresTerritory: true },
+  armory: { label: "Arsenal", cost: { wood: 120, stone: 100, iron: 35 }, duration: 240, production: {}, requiresTerritory: true },
+  foundry: { label: "Fonderie d'artillerie", cost: { wood: 160, stone: 160, iron: 90 }, duration: 360, production: {}, requiresTerritory: true },
+  motor_works: { label: "Usine de véhicules", cost: { wood: 200, stone: 180, iron: 120, oil: 50 }, duration: 480, production: {}, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
@@ -1576,6 +1596,26 @@ function advanceWorld() {
       db.prepare("UPDATE country_population SET population=MIN(?,population+?),housing_capacity=?,happiness=MAX(10,MIN(100,happiness+?)),last_tick_at=? WHERE country_code=?")
         .run(capacity,growth,capacity,fed?1:-3,population.last_tick_at+popSteps*3_600_000,player.country_code);
     }
+    db.prepare("INSERT OR IGNORE INTO country_military_industry(country_code,last_tick_at) VALUES(?,?)").run(player.country_code,timestamp);
+    const industry=db.prepare("SELECT * FROM country_military_industry WHERE country_code=?").get(player.country_code);
+    const industryHours=Math.max(0,Math.floor((timestamp-industry.last_tick_at)/3_600_000));
+    if(industryHours>0){
+      const completedMilitary=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 AND building_type IN ('armory','foundry','motor_works') GROUP BY building_type").all(player.country_code);
+      const factories=Object.fromEntries(completedMilitary.map(row=>[row.building_type,row.count]));
+      const weapons=(factories.armory||0)*2*industryHours;
+      const armor=(factories.armory||0)*industryHours;
+      const artillery=Math.floor((factories.foundry||0)*industryHours/5);
+      const vehicles=Math.floor((factories.motor_works||0)*industryHours/4);
+      db.prepare("UPDATE country_military_industry SET weapons=weapons+?,armor=armor+?,artillery=artillery+?,vehicles=vehicles+?,last_tick_at=? WHERE country_code=?")
+        .run(weapons,armor,artillery,vehicles,industry.last_tick_at+industryHours*3_600_000,player.country_code);
+    }
+    const upkeepSteps=Math.max(0,Math.floor((timestamp-(db.prepare("SELECT last_tick_at FROM country_economy WHERE country_code=?").get(player.country_code).last_tick_at))/3_600_000));
+    if(upkeepSteps>0){
+      const army=db.prepare("SELECT COALESCE(SUM(quantity),0) AS count FROM unit_groups WHERE country_code=? AND unit_type<>'villager'").get(player.country_code).count;
+      const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS count FROM garrisons WHERE owner_country=?").get(player.country_code).count;
+      const goldCost=Math.ceil((army+garrison)*0.05*upkeepSteps);
+      if(goldCost>0)db.prepare("UPDATE country_economy SET gold=MAX(0,gold-?) WHERE country_code=?").run(goldCost,player.country_code);
+    }
     const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(player.country_code);
     const steps=Math.max(0,Math.floor((timestamp-economy.last_tick_at)/60_000));
     if(steps>0){
@@ -1834,6 +1874,8 @@ function getSnapshot() {
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
   const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
   const militaryCommanders=db.prepare("SELECT * FROM military_commanders ORDER BY created_at").all();
+  const militaryIndustry=db.prepare("SELECT * FROM country_military_industry ORDER BY country_code").all();
+  const militaryTechnologies=db.prepare("SELECT * FROM military_technologies ORDER BY country_code,technology").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
@@ -1868,7 +1910,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2934,6 +2976,34 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Ravitaillement impossible."});}
     });return;
   }
+
+  if(req.method==="POST"&&url.pathname==="/api/military/research"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const technology=String(input.technology||"");
+        if(!owner||!["metallurgy","tactics","engineering"].includes(technology))return json(res,400,{error:"Recherche invalide ou connexion requise."});
+        const academy=db.prepare("SELECT COUNT(*) AS count FROM construction WHERE country_code=? AND building_type='military_academy' AND completed=1").get(owner.country_code).count;
+        if(!academy)return json(res,409,{error:"Construisez une académie militaire pour lancer des recherches."});
+        const current=db.prepare("SELECT level FROM military_technologies WHERE country_code=? AND technology=?").get(owner.country_code,technology)?.level||0;
+        if(current>=3)return json(res,409,{error:"Cette technologie est déjà au niveau maximal."});
+        const next=current+1, cost={gold:100*next,iron:40*next,wood:50*next};
+        const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,amount] of Object.entries(cost))if((stock[resource]||0)<amount)return json(res,409,{error:"Ressources insuffisantes : "+resource});
+        const now=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET gold=gold-?,iron=iron-?,wood=wood-? WHERE country_code=?").run(cost.gold,cost.iron,cost.wood,owner.country_code);
+          db.prepare("INSERT INTO military_technologies(country_code,technology,level,updated_at) VALUES(?,?,?,?) ON CONFLICT(country_code,technology) DO UPDATE SET level=excluded.level,updated_at=excluded.updated_at").run(owner.country_code,technology,next,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.research_completed',?,?)").run(JSON.stringify({countryCode:owner.country_code,technology,level:next}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,technology,level:next,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Recherche impossible."});}
+    });return;
+  }
   if (req.method === "POST" && url.pathname === "/api/recruit") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
@@ -2951,11 +3021,26 @@ const server = http.createServer((req, res) => {
         for (const [resource, cost] of Object.entries(spec.cost)) {
           if (economy[resource] < cost * quantity) return json(res, 409, { error: "Ressources insuffisantes : " + resource });
         }
+        if(input.unitType!=="villager"){
+          const barracks=db.prepare("SELECT COUNT(*) AS count FROM construction WHERE country_code=? AND building_type='barracks' AND completed=1").get(owner.country_code).count;
+          if(!barracks)return json(res,409,{error:"Construisez d'abord une caserne militaire."});
+          const industry=db.prepare("SELECT * FROM country_military_industry WHERE country_code=?").get(owner.country_code);
+          const tech=db.prepare("SELECT level FROM military_technologies WHERE country_code=? AND technology='metallurgy'").get(owner.country_code)?.level||0;
+          const weaponsNeeded=(input.unitType==="infantry"||input.unitType==="archer"?quantity:0);
+          const armorNeeded=(input.unitType==="cavalry"?quantity*2:0);
+          if((industry?.weapons||0)<weaponsNeeded||(industry?.armor||0)<armorNeeded)
+            return json(res,409,{error:"Équipement militaire insuffisant. Construisez un arsenal et attendez la production d'armes et d'armures."});
+        }
         const id=crypto.randomUUID(), startedAt=Date.now();
         db.transaction(() => {
           for (const [resource,cost] of Object.entries(spec.cost))
             db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost*quantity,owner.country_code);
           db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(spec.population*quantity,owner.country_code);
+          if(input.unitType!=="villager"){
+            const weaponsNeeded=input.unitType==="infantry"||input.unitType==="archer"?quantity:0;
+            const armorNeeded=input.unitType==="cavalry"?quantity*2:0;
+            db.prepare("UPDATE country_military_industry SET weapons=weapons-?,armor=armor-? WHERE country_code=?").run(weaponsNeeded,armorNeeded,owner.country_code);
+          }
           db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?,?,?,?,?)")
             .run(id,owner.country_code,input.unitType,quantity,startedAt,startedAt+spec.duration*quantity*1000);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
