@@ -414,6 +414,15 @@ db.exec(`
     created_at INTEGER NOT NULL,
     resolved_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS foreign_aid_transfers (
+    id TEXT PRIMARY KEY,
+    sender_country TEXT NOT NULL,
+    recipient_country TEXT NOT NULL,
+    resource TEXT NOT NULL CHECK(resource IN ('food','wood','stone','gold','iron','coal','oil')),
+    amount INTEGER NOT NULL CHECK(amount > 0),
+    purpose TEXT NOT NULL CHECK(purpose IN ('civilian','reconstruction','military_supply')),
+    created_at INTEGER NOT NULL
+  );
 
   CREATE TABLE IF NOT EXISTS trade_embargoes (
     id TEXT PRIMARY KEY,
@@ -2530,6 +2539,7 @@ function getSnapshot() {
   const battleUrbanBuildingGarrisons=db.prepare("SELECT battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at FROM battle_urban_building_garrisons").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const peaceTreaties=db.prepare("SELECT * FROM peace_treaties ORDER BY created_at DESC LIMIT 100").all();
+  const foreignAidTransfers=db.prepare("SELECT * FROM foreign_aid_transfers ORDER BY created_at DESC LIMIT 200").all();
   const internationalOrganizations=db.prepare("SELECT * FROM international_organizations ORDER BY created_at").all();
   const organizationMembers=db.prepare("SELECT * FROM organization_members ORDER BY organization_id,country_code").all();
   const organizationSanctions=db.prepare("SELECT * FROM organization_sanctions WHERE status='active' AND expires_at>? ORDER BY created_at DESC").all(Date.now());
@@ -2566,7 +2576,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2773,6 +2783,45 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,side,quantity,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Intervention militaire impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/aid"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||"");
+        const resource=input.resource;
+        const amount=Number(input.amount);
+        const purpose=input.purpose||"civilian";
+        const resources=["food","wood","stone","gold","iron","coal","oil"];
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!exists||target===owner.country_code||!resources.includes(resource)||!Number.isInteger(amount)||amount<1||amount>100000||!["civilian","reconstruction","military_supply"].includes(purpose))
+          return json(res,400,{error:"Transfert d'aide invalide."});
+        const alliance=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='alliance' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
+          .get(owner.country_code,target,target,owner.country_code);
+        if(!alliance)return json(res,403,{error:"Une alliance active est nécessaire pour envoyer cette aide."});
+        ensureEconomy(owner.country_code);
+        ensureEconomy(target);
+        const now=Date.now();
+        const transfer=db.transaction(()=>{
+          const balance=db.prepare("SELECT "+resource+" AS amount FROM country_economy WHERE country_code=?").get(owner.country_code).amount;
+          if(balance<amount)throw new Error("Votre pays ne possède pas assez de ressources pour cette aide.");
+          db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,target);
+          const id=crypto.randomUUID();
+          db.prepare("INSERT INTO foreign_aid_transfers(id,sender_country,recipient_country,resource,amount,purpose,created_at) VALUES(?,?,?,?,?,?,?)")
+            .run(id,owner.country_code,target,resource,amount,purpose,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.foreign_aid_delivered',?,?)")
+            .run(JSON.stringify({transferId:id,from:owner.country_code,to:target,resource,amount,purpose}),now);
+          return id;
+        });
+        const transferId=transfer();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,transferId,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Livraison de l'aide impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/peace/propose"){
