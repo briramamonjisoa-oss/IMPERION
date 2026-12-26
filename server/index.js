@@ -736,7 +736,8 @@ function advanceAI(timestamp) {
         const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
         const target=enemyGroups.filter(enemy=>{
           const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
-          return shouldCommitToEnemy(committedEnemyStrength.get(enemy.id)||0,enemyStrength);
+          const alreadyEngaged=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(enemy.id,enemy.id);
+          return !alreadyEngaged&&shouldCommitToEnemy(committedEnemyStrength.get(enemy.id)||0,enemyStrength);
         }).map(enemy=>{
           const distance=Math.hypot(group.x-enemy.x,group.y-enemy.y);
           const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
