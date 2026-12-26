@@ -953,6 +953,10 @@ resize();requestAnimationFrame(loop);
   const currentEra=(snapshot.countryEras||[]).find(row=>row.country_code===selectedCountry)?.era||0;
   $('researchScience').disabled=!selectedCountry||!hasResearchLab||!chosenScience||currentEra<chosenScience.era||scienceLevel>=chosenScience.max;
   $('scienceStatus').textContent=hasResearchLab?'Laboratoire scientifique opérationnel.':'Université ou centre de recherche requis.';
+  const effectNames={agriculture:'Production alimentaire +12 % par niveau',medicine:'Santé urbaine +5 points par niveau',mathematics:'Fiscalité +4 % et éducation +3 points par niveau',architecture:'Capacité de logement +5 % par niveau',mechanics:'Production de bois +5 % par niveau',chemistry:'Production de pierre +8 % par niveau',navigation:'Navigation : effets maritimes à venir',electricity:'Énergie : effets industriels à venir',computing:'Informatique : effets de gestion à venir',aerospace:'Aérospatiale : effets avancés à venir'};
+  const activeEffects=scienceLevels.filter(row=>row.level>0).map(row=>(effectNames[row.technology]||row.technology)+' (niv. '+row.level+')');
+  $('scienceStatus').textContent=(hasResearchLab?'Laboratoire scientifique opérationnel. ':'Université ou centre de recherche requis. ')+(activeEffects.length?'Effets actifs : '+activeEffects.join(' · '):'Aucune amélioration scientifique active.');
+
   $('scienceResearchStatus').textContent=chosenScience?'Niveau '+scienceLevel+'/'+chosenScience.max+' · '+chosenScience.category+' · Coût du prochain niveau : '+Object.entries(chosenScience.cost).map(([k,v])=>(v*(scienceLevel+1))+' '+k).join(', '):'Choisissez une technologie.';
 
   const industry=(snapshot.militaryIndustry||[]).find(row=>row.country_code===selectedCountry);
