@@ -83,3 +83,11 @@ checks that the army is not in an active battle, confirms that the destination b
 a province you control, calculates the land route and broadcasts the updated world snapshot.
 Direct movement into foreign provinces is intentionally rejected; use the existing military
 campaign system for wartime advances. Middle mouse drag pans the map.
+
+## Territory coverage policy
+
+The bundled Natural Earth admin-1 layer does not contain subnational divisions for every
+country. For a country with no admin-1 feature, the server exposes its official country
+polygon as one national-level playable territory. This is a coverage fallback, not an
+invented province system: countries with available admin-1 data retain their real regional
+features. The protected source GeoJSON files are not changed.
