@@ -1602,10 +1602,12 @@ function advanceWorld() {
     if(industryHours>0){
       const completedMilitary=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 AND building_type IN ('armory','foundry','motor_works') GROUP BY building_type").all(player.country_code);
       const factories=Object.fromEntries(completedMilitary.map(row=>[row.building_type,row.count]));
-      const weapons=(factories.armory||0)*2*industryHours;
-      const armor=(factories.armory||0)*industryHours;
-      const artillery=Math.floor((factories.foundry||0)*industryHours/5);
-      const vehicles=Math.floor((factories.motor_works||0)*industryHours/4);
+      const metallurgy=db.prepare("SELECT level FROM military_technologies WHERE country_code=? AND technology='metallurgy'").get(player.country_code)?.level||0;
+      const engineering=db.prepare("SELECT level FROM military_technologies WHERE country_code=? AND technology='engineering'").get(player.country_code)?.level||0;
+      const weapons=(factories.armory||0)*(2+metallurgy)*industryHours;
+      const armor=(factories.armory||0)*(1+Math.floor(metallurgy/2))*industryHours;
+      const artillery=Math.floor((factories.foundry||0)*industryHours*(1+engineering)/5);
+      const vehicles=Math.floor((factories.motor_works||0)*industryHours*(1+engineering)/4);
       db.prepare("UPDATE country_military_industry SET weapons=weapons+?,armor=armor+?,artillery=artillery+?,vehicles=vehicles+?,last_tick_at=? WHERE country_code=?")
         .run(weapons,armor,artillery,vehicles,industry.last_tick_at+industryHours*3_600_000,player.country_code);
     }
