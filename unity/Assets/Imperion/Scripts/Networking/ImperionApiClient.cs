@@ -38,6 +38,13 @@ namespace Imperion.Client
             return result != null && result.items != null ? result.items : Array.Empty<CountryInfo>();
         }
 
+        public async Task<MapFeatureCollection> GetMapGeographyAsync(string layer)
+        {
+            if (layer != "countries" && layer != "provinces")
+                throw new ArgumentException("Couche cartographique invalide.", nameof(layer));
+            return await SendAsync<MapFeatureCollection>("GET", "/api/map/geography?layer=" + layer, null, false);
+        }
+
         public async Task<WorldSnapshot> GetWorldAsync()
         {
             return await SendAsync<WorldSnapshot>("GET", "/api/world", null, false);
