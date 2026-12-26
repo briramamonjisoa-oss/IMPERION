@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle}=require("../server/battle-tactics");
+const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory}=require("../server/battle-tactics");
 
 test("attack order increases attacker combat power",()=>{
   const result=calculateTacticFactors({attackerTactic:"attack"});
@@ -74,4 +74,10 @@ test("only surviving groups with broken morale are ordered to retreat",()=>{
   assert.equal(shouldRetreatFromBattle({quantity:12,morale:0}),true);
   assert.equal(shouldRetreatFromBattle({quantity:12,morale:19}),false);
   assert.equal(shouldRetreatFromBattle({quantity:0,morale:0}),false);
+});
+
+test("retreat destination must be a different friendly territory",()=>{
+  assert.equal(isSafeRetreatTerritory({territoryId:"friendly-2",battleTerritoryId:"battle-1"}),true);
+  assert.equal(isSafeRetreatTerritory({territoryId:"battle-1",battleTerritoryId:"battle-1"}),false);
+  assert.equal(isSafeRetreatTerritory({territoryId:null,battleTerritoryId:"battle-1"}),false);
 });
