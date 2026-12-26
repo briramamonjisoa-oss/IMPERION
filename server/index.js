@@ -142,6 +142,38 @@ db.exec(`
     contested INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
     PRIMARY KEY(battle_id,district_id)
   );
+  CREATE TABLE IF NOT EXISTS national_finance (
+    country_code TEXT PRIMARY KEY,
+    treasury INTEGER NOT NULL DEFAULT 5000 CHECK(treasury >= 0),
+    tax_rate INTEGER NOT NULL DEFAULT 15 CHECK(tax_rate BETWEEN 0 AND 40),
+    public_services INTEGER NOT NULL DEFAULT 30 CHECK(public_services BETWEEN 0 AND 100),
+    infrastructure INTEGER NOT NULL DEFAULT 25 CHECK(infrastructure BETWEEN 0 AND 100),
+    defense_budget INTEGER NOT NULL DEFAULT 20 CHECK(defense_budget BETWEEN 0 AND 100),
+    debt INTEGER NOT NULL DEFAULT 0 CHECK(debt >= 0),
+    interest_rate INTEGER NOT NULL DEFAULT 5 CHECK(interest_rate BETWEEN 1 AND 20),
+    inflation INTEGER NOT NULL DEFAULT 3 CHECK(inflation BETWEEN 0 AND 100),
+    unemployment INTEGER NOT NULL DEFAULT 8 CHECK(unemployment BETWEEN 0 AND 100),
+    gdp INTEGER NOT NULL DEFAULT 10000 CHECK(gdp >= 0),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS national_finance_ledger (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    entry_type TEXT NOT NULL CHECK(entry_type IN ('tax_revenue','public_spending','borrowing','debt_repayment','monetary_policy')),
+    amount INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS national_loans (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    principal INTEGER NOT NULL CHECK(principal > 0),
+    outstanding INTEGER NOT NULL CHECK(outstanding >= 0),
+    interest_rate INTEGER NOT NULL CHECK(interest_rate BETWEEN 1 AND 20),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','repaid')),
+    borrowed_at INTEGER NOT NULL,
+    repaid_at INTEGER
+  );
   CREATE TABLE IF NOT EXISTS country_economy (
     country_code TEXT PRIMARY KEY,
     food INTEGER NOT NULL DEFAULT 250,
@@ -3185,6 +3217,88 @@ const server = http.createServer((req, res) => {
     });return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/finance/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    db.prepare("INSERT OR IGNORE INTO national_finance(country_code,updated_at) VALUES(?,?)").run(country,now);
+    const finance=db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country);
+    const loans=db.prepare("SELECT id,principal,outstanding,interest_rate,status,borrowed_at FROM national_loans WHERE country_code=? ORDER BY borrowed_at DESC LIMIT 20").all(country);
+    const ledger=db.prepare("SELECT entry_type,amount,description,created_at FROM national_finance_ledger WHERE country_code=? ORDER BY created_at DESC LIMIT 30").all(country);
+    const population=db.prepare("SELECT population,happiness FROM country_population WHERE country_code=?").get(country)||null;
+    const economy=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(country)||null;
+    return json(res,200,{ok:true,countryCode:country,finance,population,economy,loans,ledger});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/finance/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action;
+        db.prepare("INSERT OR IGNORE INTO national_finance(country_code,updated_at) VALUES(?,?)").run(country,now);
+        ensureEconomy(country,now);
+        const amount=Number(input.amount);
+        if(action==="set_policy"){
+          const tax=Number(input.taxRate),services=Number(input.publicServices),infra=Number(input.infrastructure),defense=Number(input.defenseBudget);
+          if(![tax,services,infra,defense].every(Number.isInteger)||tax<0||tax>40||[services,infra,defense].some(v=>v<0||v>100)||services+infra+defense>200)return json(res,400,{error:"Paramètres budgétaires invalides (dépenses cumulées limitées à 200)."});
+          db.prepare("UPDATE national_finance SET tax_rate=?,public_services=?,infrastructure=?,defense_budget=?,updated_at=? WHERE country_code=?").run(tax,services,infra,defense,now,country);
+          db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'monetary_policy',0,?,?)").run(crypto.randomUUID(),country,"Révision de la fiscalité et des priorités budgétaires",now);
+        }else if(action==="collect_taxes"){
+          const finance=db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country);
+          const pop=db.prepare("SELECT population FROM country_population WHERE country_code=?").get(country)?.population||2500;
+          const baseRevenue=Math.max(10,Math.floor(pop*finance.tax_rate/100));
+          const revenue=Math.max(1,Math.floor(baseRevenue*(1-Math.max(0,finance.inflation-5)/100)));
+          db.prepare("UPDATE national_finance SET treasury=treasury+?,gdp=gdp+?,updated_at=? WHERE country_code=?").run(revenue,revenue*3,now,country);
+          db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'tax_revenue',?,?,?)").run(crypto.randomUUID(),country,revenue,"Recettes fiscales nationales",now);
+        }else if(action==="spend"){
+          const category=input.category;
+          if(!Number.isInteger(amount)||amount<1||amount>100000||!["public_services","infrastructure","defense"].includes(category))return json(res,400,{error:"Dépense ou catégorie invalide."});
+          const finance=db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country);
+          if(finance.treasury<amount)return json(res,409,{error:"Trésorerie insuffisante."});
+          const column=category==="defense"?"defense_budget":category;
+          const next=Math.min(100,finance[column]+Math.max(1,Math.floor(amount/100)));
+          const tx=db.transaction(()=>{
+            db.prepare("UPDATE national_finance SET treasury=treasury-?, "+column+"=?,updated_at=? WHERE country_code=? AND treasury>=?").run(amount,next,now,country,amount);
+            db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'public_spending',?,?,?)").run(crypto.randomUUID(),country,amount,"Dépenses : "+category,now);
+            if(category==="infrastructure")db.prepare("UPDATE national_finance SET gdp=gdp+? WHERE country_code=?").run(Math.floor(amount/2),country);
+            if(category==="public_services")db.prepare("UPDATE country_population SET happiness=MIN(100,happiness+?) WHERE country_code=?").run(Math.max(1,Math.floor(amount/1000)),country);
+          });tx();
+        }else if(action==="borrow"){
+          if(!Number.isInteger(amount)||amount<100||amount>50000)return json(res,400,{error:"Emprunt compris entre 100 et 50 000 pièces."});
+          const finance=db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country);
+          if(finance.debt+amount>Math.max(10000,finance.gdp*2))return json(res,409,{error:"Le plafond d'endettement national serait dépassé."});
+          const id=crypto.randomUUID();
+          const tx=db.transaction(()=>{
+            db.prepare("INSERT INTO national_loans(id,country_code,principal,outstanding,interest_rate,borrowed_at) VALUES(?,?,?,?,?,?)").run(id,country,amount,amount,finance.interest_rate,now);
+            db.prepare("UPDATE national_finance SET debt=debt+?,treasury=treasury+?,updated_at=? WHERE country_code=?").run(amount,amount,now,country);
+            db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'borrowing',?,?,?)").run(crypto.randomUUID(),country,amount,"Emprunt auprès des marchés",now);
+          });tx();
+        }else if(action==="repay"){
+          if(!Number.isInteger(amount)||amount<1)return json(res,400,{error:"Montant de remboursement invalide."});
+          const finance=db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country);
+          const loan=db.prepare("SELECT * FROM national_loans WHERE country_code=? AND status='active' ORDER BY borrowed_at LIMIT 1").get(country);
+          if(!loan)return json(res,404,{error:"Aucun emprunt actif."});
+          const payment=Math.min(amount,loan.outstanding);
+          if(finance.treasury<payment)return json(res,409,{error:"Trésorerie insuffisante pour rembourser."});
+          const tx=db.transaction(()=>{
+            const remaining=loan.outstanding-payment;
+            db.prepare("UPDATE national_loans SET outstanding=?,status=?,repaid_at=? WHERE id=?").run(remaining,remaining===0?"repaid":"active",remaining===0?now:null,loan.id);
+            db.prepare("UPDATE national_finance SET debt=MAX(0,debt-?),treasury=treasury-?,updated_at=? WHERE country_code=?").run(payment,payment,now,country);
+            db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'debt_repayment',?,?,?)").run(crypto.randomUUID(),country,payment,"Remboursement de dette",now);
+          });tx();
+        }else if(action==="set_interest_rate"){
+          const rate=Number(input.interestRate);
+          if(!Number.isInteger(rate)||rate<1||rate>20)return json(res,400,{error:"Taux directeur compris entre 1 et 20 %."});
+          db.prepare("UPDATE national_finance SET interest_rate=?,inflation=MAX(0,MIN(100,inflation+?)),updated_at=? WHERE country_code=?").run(rate,rate<4?-2:rate>8?2:0,now,country);
+          db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'monetary_policy',?,?,?)").run(crypto.randomUUID(),country,rate,"Modification du taux directeur de la banque centrale",now);
+        }else return json(res,400,{error:"Action financière inconnue."});
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,finance:db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country),snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération financière impossible."});}
+    });return;
+  }
   if(req.method==="GET"&&url.pathname==="/api/elections/status"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
