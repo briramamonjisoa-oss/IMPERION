@@ -652,10 +652,6 @@ const SCIENTIFIC_TECHNOLOGIES = [
  {id:"computing",name:"Informatique",category:"Numérique",era:5,max:5,cost:{iron:200,gold:350}},
  {id:"aerospace",name:"Aérospatiale",category:"Exploration",era:6,max:5,cost:{iron:300,oil:200,gold:500}}
 ];
-function getScienceLevel(countryCode,technology){
-  if(!countryCode)return 0;
-  return db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology=?").get(countryCode,technology)?.level||0;
-}
 const BUILDINGS = {
   farm: { label: "Ferme", cost: { wood: 30, stone: 5 }, duration: 60, production: { food: 12 } },
   lumber_mill: { label: "Camp de bûcherons", cost: { wood: 20, stone: 10 }, duration: 75, production: { wood: 10 } },
@@ -1688,10 +1684,11 @@ function advanceWorld() {
       continue;
     }
     const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(city.country_code);
+    const architectureLevel=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology='architecture'").get(city.country_code)?.level||0;
     const housing=db.prepare(`SELECT COALESCE(SUM(CASE building_type
       WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity
       FROM buildings WHERE territory_id=? AND durability>0`).get(city.territory_id).capacity;
-    const capacity=5000+housing;
+    const capacity=5000+Math.floor(housing*(100+architectureLevel*10)/100);
     const civic=db.prepare("SELECT building_type,COUNT(*) AS count FROM buildings WHERE territory_id=? AND durability>0 AND building_type IN ('school','hospital','civic_hall') GROUP BY building_type").all(city.territory_id);
     const civicBonus=civic.reduce((sum,row)=>sum+(BUILDINGS[row.building_type]?.cityHappiness||0)*row.count,0);
     const consumption=Math.ceil(city.population/1000)*2*hours;
@@ -1718,18 +1715,20 @@ function advanceWorld() {
     const buildings=db.prepare("SELECT building_type,COUNT(*) AS count FROM buildings WHERE territory_id=? AND durability>0 GROUP BY building_type").all(city.territory_id);
     const count=type=>buildings.find(row=>row.building_type===type)?.count||0;
     const population=Math.max(0,city.population);
-    const housing=Math.floor((5000+count("house")*2500+count("town_center")*10000)*(100+architectureTech*5)/100);
+    const housing=5000+count("house")*2500+count("town_center")*10000;
     const food=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(city.country_code)?.food||0;
     const foodSecure=food>=Math.ceil(population/1000)*2;
-    const medicineTech=getScienceLevel(city.country_code,"medicine");
-    const architectureTech=getScienceLevel(city.country_code,"architecture");
-    const healthBase=Math.min(100,45+count("hospital")*12+count("ambulance_depot")*8+medicineTech*5);
-    const mathematicsTech=getScienceLevel(city.country_code,"mathematics");
-    const educationBase=Math.min(100,10+count("school")*18+mathematicsTech*3);
+    const medicineLevel=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology='medicine'").get(city.country_code)?.level||0;
+    const mathematicsLevel=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology='mathematics'").get(city.country_code)?.level||0;
+    const healthBase=Math.min(100,45+count("hospital")*12+count("ambulance_depot")*8+medicineLevel*4);
+    const educationBase=Math.min(100,10+count("school")*18+mathematicsLevel*3);
     const nextHealth=Math.max(10,Math.min(100,healthBase+(foodSecure?5:-8)));
     const education=educationBase;
     const laborForce=Math.floor(population*0.62);
-    const jobs=count("workshop")*35+count("market")*25+count("farm")*20+count("lumber_mill")*15+count("quarry")*15+count("mine")*20+count("school")*12+count("hospital")*18;
+    const electricityLevel=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology='electricity'").get(city.country_code)?.level||0;
+    const computingLevel=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology='computing'").get(city.country_code)?.level||0;
+    const industrialJobBonus=1+(electricityLevel*0.04)+(computingLevel*0.06);
+    const jobs=Math.floor((count("workshop")*35+count("market")*25+count("farm")*20+count("lumber_mill")*15+count("quarry")*15+count("mine")*20+count("school")*12+count("hospital")*18)*industrialJobBonus);
     const employed=Math.min(laborForce,jobs);
     const unemployed=Math.max(0,laborForce-employed);
     const birthRate=nextHealth>=65?0.0012:0.0007;
@@ -1833,21 +1832,28 @@ function advanceWorld() {
     SET food_remainder=?,wood_remainder=?,stone_remainder=?,tax_remainder=?,last_tick_at=?
     WHERE territory_id=?
   `);
+  const scienceCache=new Map();
+  const scienceLevel=(country,technology)=>{
+    if(!scienceCache.has(country)){
+      const rows=db.prepare("SELECT technology,level FROM scientific_research WHERE country_code=?").all(country);
+      scienceCache.set(country,Object.fromEntries(rows.map(row=>[row.technology,row.level])));
+    }
+    return scienceCache.get(country)[technology]||0;
+  };
   for(const province of activeProvinceEconomies){
     const steps=Math.max(0,Math.floor((timestamp-province.last_tick_at)/60_000));
     if(!steps)continue;
     ensureEconomy(province.owner_country,timestamp);
-    const agricultureTech=getScienceLevel(province.owner_country,"agriculture");
-    const mathematicsTech=getScienceLevel(province.owner_country,"mathematics");
-    const mechanicsTech=getScienceLevel(province.owner_country,"mechanics");
-    const chemistryTech=getScienceLevel(province.owner_country,"chemistry");
     const developmentFactor=100+province.development;
-
-    const baseFoodNumerator=Math.floor(province.agriculture_level*12*developmentFactor*steps*(100+agricultureTech*12)/100);
+    const agricultureBonus=100+scienceLevel(province.owner_country,"agriculture")*12;
+    const mechanicsBonus=100+scienceLevel(province.owner_country,"mechanics")*8;
+    const chemistryBonus=100+scienceLevel(province.owner_country,"chemistry")*8;
+    const mathematicsBonus=100+scienceLevel(province.owner_country,"mathematics")*5;
+    const baseFoodNumerator=province.agriculture_level*12*developmentFactor*steps*agricultureBonus/100;
     const foodNumerator=Math.floor(baseFoodNumerator*climate.agriculturePermille/1000)+province.food_remainder;
-    const woodNumerator=Math.floor(province.forestry_level*6*developmentFactor*steps*(100+mechanicsTech*5)/100)+province.wood_remainder;
-    const stoneNumerator=Math.floor(province.mining_level*6*developmentFactor*steps*(100+chemistryTech*8)/100)+province.stone_remainder;
-    const taxNumerator=Math.floor(province.population*province.tax_rate*province.prosperity*steps*(100+mathematicsTech*4)/100)+province.tax_remainder;
+    const woodNumerator=Math.floor(province.forestry_level*6*developmentFactor*steps*mechanicsBonus/100)+province.wood_remainder;
+    const stoneNumerator=Math.floor(province.mining_level*6*developmentFactor*steps*chemistryBonus/100)+province.stone_remainder;
+    const taxNumerator=Math.floor(province.population*province.tax_rate*province.prosperity*steps*mathematicsBonus/100)+province.tax_remainder;
     const food=Math.floor(foodNumerator/6000);
     const wood=Math.floor(woodNumerator/6000);
     const stone=Math.floor(stoneNumerator/6000);
@@ -1937,8 +1943,6 @@ function getSnapshot() {
   const militaryTechnologies=db.prepare("SELECT * FROM military_technologies ORDER BY country_code,technology").all();
   const countryEras=db.prepare("SELECT * FROM country_eras ORDER BY country_code").all();
   const scientificResearch=db.prepare("SELECT * FROM scientific_research ORDER BY country_code,technology").all();
-  const scienceEffects=db.prepare("SELECT country_code,technology,level FROM scientific_research WHERE level>0 ORDER BY country_code,technology").all();
-
   const researchLabs=db.prepare("SELECT * FROM research_labs ORDER BY country_code").all();
 
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
@@ -1975,7 +1979,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, scienceEffects, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
