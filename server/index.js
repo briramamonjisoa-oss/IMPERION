@@ -3856,9 +3856,16 @@ const server = http.createServer((req, res) => {
         const movement=db.prepare("SELECT * FROM resistance_movements WHERE territory_id=? AND former_owner=?").get(input.territoryId,owner.country_code);
         const occupation=db.prepare("SELECT * FROM territory_occupations WHERE territory_id=? AND former_owner=?").get(input.territoryId,owner.country_code);
         if(!movement||!occupation)return json(res,403,{error:"Ce territoire n'est pas occupé par un autre pays ou ne relève pas de votre ancien territoire."});
-        const support=Math.max(1,Math.min(3,Number(input.support)||1));
-        if(!Number.isInteger(support))return json(res,400,{error:"Niveau de soutien invalide."});
-        const costs={gold: support*100,wood:support*50};
+        const requestedSupport=input.support===undefined?1:Number(input.support);
+        if(!Number.isInteger(requestedSupport)||requestedSupport<1||requestedSupport>3)return json(res,400,{error:"Le niveau de soutien doit être un entier de 1 à 3."});
+        const force=db.prepare("SELECT fighters,morale FROM resistance_forces WHERE territory_id=? AND former_owner=?").get(input.territoryId,owner.country_code);
+        if(!force)return json(res,409,{error:"Les forces locales de résistance ne sont pas disponibles."});
+        const remainingFighters=Math.max(0,500-force.fighters);
+        const remainingStrength=Math.max(0,100-movement.strength);
+        const usefulLevels=Math.min(3,Math.ceil(remainingFighters/5),Math.ceil(remainingStrength/10));
+        const support=Math.min(requestedSupport,usefulLevels);
+        if(support<1)return json(res,409,{error:"Ce mouvement a atteint sa capacité maximale."});
+        const costs={gold:support*100,wood:support*50};
         ensureEconomy(owner.country_code);
         const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
         for(const [resource,cost] of Object.entries(costs))if(economy[resource]<cost)return json(res,409,{error:"Ressources insuffisantes : "+resource,required:costs});
@@ -3866,10 +3873,8 @@ const server = http.createServer((req, res) => {
         const strength=Math.min(100,movement.strength+support*10);
         db.transaction(()=>{
           db.prepare("UPDATE country_economy SET gold=gold-?,wood=wood-? WHERE country_code=?").run(costs.gold,costs.wood,owner.country_code);
-          db.prepare("UPDATE resistance_movements SET strength=?,supporters=supporters+?,last_supported_at=?,updated_at=? WHERE territory_id=? AND former_owner=?")
-            .run(strength,support,now,now,input.territoryId,owner.country_code);
-          db.prepare("UPDATE resistance_forces SET fighters=MIN(500,fighters+?),morale=MIN(100,morale+5),updated_at=? WHERE territory_id=? AND former_owner=?")
-            .run(support*5,now,input.territoryId,owner.country_code);
+          db.prepare("UPDATE resistance_movements SET strength=?,supporters=supporters+?,last_supported_at=?,updated_at=? WHERE territory_id=? AND former_owner=?").run(strength,support,now,now,input.territoryId,owner.country_code);
+          db.prepare("UPDATE resistance_forces SET fighters=MIN(500,fighters+?),morale=MIN(100,morale+5),updated_at=? WHERE territory_id=? AND former_owner=?").run(support*5,now,input.territoryId,owner.country_code);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('resistance.supported',?,?)")
             .run(JSON.stringify({territoryId:input.territoryId,formerOwner:owner.country_code,strength,support,costs}),now);
         })();
