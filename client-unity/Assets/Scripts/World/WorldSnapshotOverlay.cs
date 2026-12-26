@@ -23,6 +23,8 @@ namespace Imperion.Client
             public Construction[] construction;
             public Recruitment[] recruitment;
             public ConstructionWorker[] constructionWorkers;
+            public Population[] populations;
+            public City[] cities;
         }
 
         [Serializable] private sealed class Economy
@@ -53,6 +55,24 @@ namespace Imperion.Client
             public int quantity;
             public bool completed;
             public long completes_at;
+        }
+
+        [Serializable] private sealed class Population
+        {
+            public string country_code;
+            public int population;
+            public int happiness;
+            public int housing_capacity;
+        }
+
+        [Serializable] private sealed class City
+        {
+            public string id;
+            public string country_code;
+            public string name;
+            public int population;
+            public int level;
+            public string territory_id;
         }
 
         [Serializable] private sealed class ConstructionWorker
@@ -139,6 +159,8 @@ namespace Imperion.Client
         private string countryCode = "FR";
         private string statusMessage = "Choisissez un pays pour commencer.";
         private Economy playerEconomy;
+        private Population playerPopulation;
+        private readonly List<City> playerCities = new List<City>();
         private readonly List<Construction> playerConstructions = new List<Construction>();
         private readonly List<Recruitment> playerRecruitments = new List<Recruitment>();
         private readonly List<UnitGroup> playerVillagers = new List<UnitGroup>();
@@ -273,6 +295,8 @@ namespace Imperion.Client
         private void UpdateManagementSnapshot(Snapshot snapshot)
         {
             playerEconomy = null;
+            playerPopulation = null;
+            playerCities.Clear();
             playerConstructions.Clear();
             playerRecruitments.Clear();
             playerVillagers.Clear();
@@ -285,6 +309,17 @@ namespace Imperion.Client
                         playerEconomy = economy;
                         break;
                     }
+            if (snapshot.populations != null)
+                foreach (Population population in snapshot.populations)
+                    if (population != null && population.country_code == activeCountry)
+                    {
+                        playerPopulation = population;
+                        break;
+                    }
+            if (snapshot.cities != null)
+                foreach (City city in snapshot.cities)
+                    if (city != null && city.country_code == activeCountry)
+                        playerCities.Add(city);
             if (snapshot.construction != null)
                 foreach (Construction project in snapshot.construction)
                     if (project != null && project.country_code == activeCountry && !project.completed)
@@ -656,6 +691,18 @@ namespace Imperion.Client
                     GUILayout.Label("ÉCONOMIE · " + countryCode.Trim().ToUpperInvariant());
                     GUILayout.Label("Nourriture " + playerEconomy.food.ToString("N0") + "  ·  Bois " + playerEconomy.wood.ToString("N0"));
                     GUILayout.Label("Pierre " + playerEconomy.stone.ToString("N0") + "  ·  Fer " + playerEconomy.iron.ToString("N0") + "  ·  Or " + playerEconomy.gold.ToString("N0"));
+                }
+                if (playerPopulation != null)
+                {
+                    GUILayout.Label("POPULATION · " + playerPopulation.population.ToString("N0") +
+                        " / " + playerPopulation.housing_capacity.ToString("N0") + " places");
+                    GUILayout.Label("Bonheur : " + playerPopulation.happiness + "% · Villes : " + playerCities.Count);
+                }
+                if (playerCities.Count > 0)
+                {
+                    GUILayout.Label("VILLES");
+                    foreach (City city in playerCities)
+                        GUILayout.Label(city.name + " · niv. " + city.level + " · " + city.population.ToString("N0") + " habitants");
                 }
                 if (playerConstructions.Count > 0)
                 {
