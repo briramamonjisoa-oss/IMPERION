@@ -3356,6 +3356,36 @@ const server = http.createServer((req, res) => {
       hasMore: events.length === requestedLimit
     });
   }
+  if (req.method === "GET" && url.pathname === "/api/map/geography") {
+    const layer=url.searchParams.get("layer")||"countries";
+    if(!["countries","provinces"].includes(layer))return json(res,400,{error:"Couche cartographique invalide."});
+    if(!globalThis.imperionMapCache)globalThis.imperionMapCache={};
+    if(!globalThis.imperionMapCache[layer]){
+      const source=layer==="countries"?geography.features:provinceGeo.features;
+      const features=source.map(feature=>{
+        const properties=feature.properties||{};
+        const geometry=feature.geometry;
+        if(!geometry)return null;
+        const rawPolygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
+        const polygons=rawPolygons.map(polygon=>({
+          rings:(polygon||[]).map(ring=>(ring||[]).map(point=>({x:Number(point[0]),y:Number(point[1])})))
+            .filter(ring=>ring.length>=4)
+        })).filter(polygon=>polygon.rings.length);
+        if(!polygons.length)return null;
+        if(layer==="countries"){
+          const code=properties["ISO3166-1-Alpha-2"];
+          return code&&code!=="-99"?{code,name:properties.name||code,polygons}:null;
+        }
+        const code=properties.adm1_code,countryCode=properties.iso_a2;
+        if(!code||!countryCode||countryCode==="-99")return null;
+        const center=provinceCenter(code);
+        return {code,countryCode,name:properties.name_fr||properties.name||code,center,polygons};
+      }).filter(Boolean);
+      globalThis.imperionMapCache[layer]=JSON.stringify({type:"FeatureCollection",layer,features});
+    }
+    res.writeHead(200,{"content-type":"application/geo+json; charset=utf-8","cache-control":"public, max-age=86400"});
+    return res.end(globalThis.imperionMapCache[layer]);
+  }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
   }
