@@ -20,6 +20,7 @@ namespace Imperion.Client
 
         public string SessionToken { get; private set; }
         public string PlayerId { get; private set; }
+        public string ClaimedCountryCode { get; private set; }
         public bool IsAuthenticated => !string.IsNullOrEmpty(SessionToken);
 
         [Serializable]
@@ -141,13 +142,25 @@ namespace Imperion.Client
             }
         }
 
-        public Task<string> ClaimCountryAsync(string countryCode)
+        public async Task<string> ClaimCountryAsync(string countryCode)
+        {
+            EnsureSession();
+            string response = await SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/claim-country",
+                JsonUtility.ToJson(new ClaimCountryRequest { countryCode = countryCode }),
+                true);
+            ClaimedCountryCode = countryCode == null ? null : countryCode.Trim().ToUpperInvariant();
+            return response;
+        }
+
+        public Task<string> ReleaseGarrisonAsync(string garrisonId, int quantity)
         {
             EnsureSession();
             return SendAsync(
                 UnityWebRequest.kHttpVerbPOST,
-                "/api/claim-country",
-                JsonUtility.ToJson(new ClaimCountryRequest { countryCode = countryCode }),
+                "/api/garrison/release",
+                JsonUtility.ToJson(new GarrisonReleaseRequest { garrisonId = garrisonId, quantity = quantity }),
                 true);
         }
 
@@ -158,6 +171,7 @@ namespace Imperion.Client
 
             SessionToken = null;
             PlayerId = null;
+            ClaimedCountryCode = null;
         }
 
         private async Task<string> SendAsync(string method, string path, string body, bool authenticated)
@@ -204,6 +218,7 @@ namespace Imperion.Client
         [Serializable] private sealed class GuestRequest { public string playerId; }
         [Serializable] private sealed class CredentialsRequest { public string email; public string password; }
         [Serializable] private sealed class ClaimCountryRequest { public string countryCode; }
+        [Serializable] private sealed class GarrisonReleaseRequest { public string garrisonId; public int quantity; }
         [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
     }
