@@ -500,6 +500,25 @@ db.exec(`
     founded_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS regional_councils (
+    territory_id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    council_type TEXT NOT NULL DEFAULT 'transitional' CHECK(council_type IN ('transitional','civic','autonomous')),
+    legitimacy INTEGER NOT NULL DEFAULT 50 CHECK(legitimacy BETWEEN 0 AND 100),
+    local_tax_rate INTEGER NOT NULL DEFAULT 5 CHECK(local_tax_rate BETWEEN 0 AND 15),
+    founded_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS regional_elections (
+    id TEXT PRIMARY KEY,
+    territory_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    held_at INTEGER NOT NULL,
+    turnout INTEGER NOT NULL CHECK(turnout BETWEEN 0 AND 100),
+    approval INTEGER NOT NULL CHECK(approval BETWEEN 0 AND 100),
+    result TEXT NOT NULL CHECK(result IN ('renewed','contested')),
+    next_election_at INTEGER NOT NULL
+  );
 `);
 
 
@@ -1347,6 +1366,8 @@ function advanceWorld() {
       db.prepare("DELETE FROM territory_occupations WHERE territory_id=?").run(occupation.territory_id);
       db.prepare("INSERT INTO liberated_governments(territory_id,country_code,institution_level,autonomy,local_treasury,founded_at,updated_at) VALUES(?,?,1,50,0,?,?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,institution_level=1,autonomy=50,local_treasury=0,founded_at=excluded.founded_at,updated_at=excluded.updated_at")
         .run(occupation.territory_id,occupation.former_owner,timestamp,timestamp);
+      db.prepare("INSERT INTO regional_councils(territory_id,country_code,council_type,legitimacy,local_tax_rate,founded_at,updated_at) VALUES(?,?,'transitional',50,5,?,?) ON CONFLICT(territory_id) DO NOTHING")
+        .run(occupation.territory_id,occupation.former_owner,timestamp,timestamp);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.liberated',?,?)")
         .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country,revoltId:latestUnresolvedRevolt.id}),timestamp);
       continue;
@@ -1359,6 +1380,28 @@ function advanceWorld() {
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.integrated',?,?)")
         .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country}),timestamp);
     }
+  }
+  // Autonomous regional elections run every 30 simulated days.
+  const dueCouncils=db.prepare("SELECT c.*,g.institution_level,g.autonomy FROM regional_councils c JOIN liberated_governments g ON g.territory_id=c.territory_id WHERE c.country_code=g.country_code").all();
+  for(const council of dueCouncils){
+    const previous=db.prepare("SELECT * FROM regional_elections WHERE territory_id=? ORDER BY held_at DESC LIMIT 1").get(council.territory_id);
+    const dueAt=previous?previous.next_election_at:council.founded_at+30*24*3_600_000;
+    if(timestamp<dueAt)continue;
+    const city=db.prepare("SELECT COALESCE(AVG(happiness),60) AS happiness,COALESCE(AVG(prosperity),50) AS prosperity FROM cities WHERE territory_id=?").get(council.territory_id);
+    const approval=Math.max(5,Math.min(95,Math.round(city.happiness*0.55+city.prosperity*0.25+council.legitimacy*0.2)));
+    const turnout=Math.max(20,Math.min(90,Math.round(35+council.institution_level*7+(100-council.autonomy)*0.08)));
+    const result=approval>=50?"renewed":"contested";
+    const nextElection=timestamp+30*24*3_600_000;
+    db.transaction(()=>{
+      db.prepare("INSERT INTO regional_elections(id,territory_id,country_code,held_at,turnout,approval,result,next_election_at) VALUES(?,?,?,?,?,?,?,?)")
+        .run(crypto.randomUUID(),council.territory_id,council.country_code,timestamp,turnout,approval,result,nextElection);
+      const legitimacy=Math.max(0,Math.min(100,council.legitimacy+(approval>=60?4:approval>=50?1:-5)));
+      db.prepare("UPDATE regional_councils SET legitimacy=?,updated_at=? WHERE territory_id=?").run(legitimacy,timestamp,council.territory_id);
+      db.prepare("UPDATE liberated_governments SET autonomy=MIN(100,MAX(0,autonomy+?)),updated_at=? WHERE territory_id=?")
+        .run(approval>=65?2:approval<40?-2:0,timestamp,council.territory_id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('regional.election',?,?)")
+        .run(JSON.stringify({territoryId:council.territory_id,countryCode:council.country_code,turnout,approval,result}),timestamp);
+    })();
   }
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
@@ -2238,6 +2281,8 @@ function getSnapshot() {
   const resistanceMovements=db.prepare("SELECT * FROM resistance_movements ORDER BY updated_at DESC").all();
   const resistanceForces=db.prepare("SELECT * FROM resistance_forces ORDER BY updated_at DESC").all();
   const liberatedGovernments=db.prepare("SELECT * FROM liberated_governments ORDER BY updated_at DESC").all();
+  const regionalCouncils=db.prepare("SELECT * FROM regional_councils ORDER BY territory_id").all();
+  const regionalElections=db.prepare("SELECT * FROM regional_elections ORDER BY held_at DESC LIMIT 100").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2253,7 +2298,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3621,6 +3666,35 @@ const server = http.createServer((req, res) => {
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/regional-council/establish") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,403,{error:"Connectez-vous pour établir un conseil régional."});
+        const government=db.prepare("SELECT * FROM liberated_governments WHERE territory_id=? AND country_code=?").get(input.territoryId,owner.country_code);
+        const territory=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(input.territoryId);
+        if(!government||territory?.owner_country!==owner.country_code)return json(res,403,{error:"Cette province libérée n'est pas sous votre contrôle."});
+        if(db.prepare("SELECT 1 FROM regional_councils WHERE territory_id=?").get(input.territoryId))return json(res,409,{error:"Un conseil régional existe déjà."});
+        const costs={gold:180,wood:80,stone:100};
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,cost] of Object.entries(costs))if(economy[resource]<cost)return json(res,409,{error:"Ressources insuffisantes : "+resource,required:costs});
+        const now=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET gold=gold-?,wood=wood-?,stone=stone-? WHERE country_code=?").run(costs.gold,costs.wood,costs.stone,owner.country_code);
+          db.prepare("INSERT INTO regional_councils(territory_id,country_code,council_type,legitimacy,local_tax_rate,founded_at,updated_at) VALUES(?,?,'civic',60,5,?,?)")
+            .run(input.territoryId,owner.country_code,now,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('regional.council_established',?,?)").run(JSON.stringify({territoryId:input.territoryId,countryCode:owner.country_code}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
