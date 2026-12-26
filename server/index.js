@@ -403,6 +403,18 @@ db.exec(`
     created_at INTEGER NOT NULL,
     expires_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS peace_treaties (
+    id TEXT PRIMARY KEY,
+    proposer_country TEXT NOT NULL,
+    recipient_country TEXT NOT NULL,
+    treaty_type TEXT NOT NULL CHECK(treaty_type IN ('armistice','capitulation')),
+    reparations_resource TEXT NOT NULL DEFAULT '',
+    reparations_amount INTEGER NOT NULL DEFAULT 0 CHECK(reparations_amount>=0),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected')),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+
   CREATE TABLE IF NOT EXISTS trade_embargoes (
     id TEXT PRIMARY KEY,
     issuer_country TEXT NOT NULL,
@@ -2517,6 +2529,7 @@ function getSnapshot() {
   const battleUrbanBuildingOrders=db.prepare("SELECT battle_id,building_id,group_id,country_code,action,updated_at FROM battle_urban_building_orders").all();
   const battleUrbanBuildingGarrisons=db.prepare("SELECT battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at FROM battle_urban_building_garrisons").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
+  const peaceTreaties=db.prepare("SELECT * FROM peace_treaties ORDER BY created_at DESC LIMIT 100").all();
   const internationalOrganizations=db.prepare("SELECT * FROM international_organizations ORDER BY created_at").all();
   const organizationMembers=db.prepare("SELECT * FROM organization_members ORDER BY organization_id,country_code").all();
   const organizationSanctions=db.prepare("SELECT * FROM organization_sanctions WHERE status='active' AND expires_at>? ORDER BY created_at DESC").all(Date.now());
@@ -2553,7 +2566,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2760,6 +2773,116 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,side,quantity,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Intervention militaire impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/peace/propose"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||"");
+        const treatyType=input.treatyType||"armistice";
+        const resources=["","food","wood","stone","gold","iron","coal","oil"];
+        const resource=input.reparationsResource||"";
+        const amount=Number(input.reparationsAmount||0);
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        const atWar=owner&&Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
+        if(!owner||!exists||target===owner.country_code||!atWar||!["armistice","capitulation"].includes(treatyType)||!resources.includes(resource)||!Number.isInteger(amount)||amount<0||amount>100000||(amount>0&&!resource))
+          return json(res,400,{error:"Conditions ou termes du traité invalides."});
+        const now=Date.now(),id=crypto.randomUUID();
+        const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
+        if(targetPlayer){
+          db.prepare("INSERT INTO peace_treaties(id,proposer_country,recipient_country,treaty_type,reparations_resource,reparations_amount,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)")
+            .run(id,owner.country_code,target,treatyType,resource,amount,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.peace_proposed',?,?)")
+            .run(JSON.stringify({treatyId:id,from:owner.country_code,to:target,treatyType,reparationsResource:resource,reparationsAmount:amount}),now);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,202,{ok:true,pending:true,treatyId:id,snapshot});
+        }
+        const recipientEconomy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(target);
+        const proposerStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM unit_groups WHERE country_code=?").get(owner.country_code).n;
+        const recipientStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM unit_groups WHERE country_code=?").get(target).n;
+        const recipientResource=resource&&recipientEconomy?Number(recipientEconomy[resource]||0):0;
+        const affordable=amount===0||(recipientResource>=amount&&amount<=Math.max(25,Math.floor(recipientResource*0.1)));
+        const accepts=treatyType==="armistice"?affordable:(affordable&&proposerStrength>recipientStrength*1.25);
+        if(!accepts){
+          db.prepare("INSERT INTO peace_treaties(id,proposer_country,recipient_country,treaty_type,reparations_resource,reparations_amount,status,created_at,resolved_at) VALUES(?,?,?,?,?,?,'rejected',?,?)")
+            .run(id,owner.country_code,target,treatyType,resource,amount,now,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.peace_rejected',?,?)")
+            .run(JSON.stringify({treatyId:id,from:owner.country_code,to:target,treatyType}),now);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,409,{error:"Le gouvernement adverse refuse ces conditions de paix.",rejected:true,snapshot});
+        }
+        const result=db.transaction(()=>{
+          if(amount>0){
+            ensureEconomy(target);
+            ensureEconomy(owner.country_code);
+            const balance=db.prepare("SELECT "+resource+" AS amount FROM country_economy WHERE country_code=?").get(target).amount;
+            if(balance<amount)throw new Error("Le pays adverse ne dispose plus des ressources promises.");
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,target);
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,owner.country_code);
+          }
+          db.prepare("INSERT INTO peace_treaties(id,proposer_country,recipient_country,treaty_type,reparations_resource,reparations_amount,status,created_at,resolved_at) VALUES(?,?,?,?,?,?,'accepted',?,?)")
+            .run(id,owner.country_code,target,treatyType,resource,amount,now,now);
+          db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
+            .run(owner.country_code,target,target,owner.country_code);
+          if(treatyType==="capitulation"){
+            db.prepare("UPDATE country_governments SET legitimacy=MAX(0,legitimacy-10),stability=MAX(0,stability-15),updated_at=? WHERE country_code=?")
+              .run(now,target);
+          }
+          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,'peace','active',?)")
+            .run(crypto.randomUUID(),owner.country_code,target,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.peace_accepted',?,?)")
+            .run(JSON.stringify({treatyId:id,from:owner.country_code,to:target,treatyType,reparationsResource:resource,reparationsAmount:amount}),now);
+        });
+        result();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,accepted:true,treatyId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Négociation impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/peace/resolve"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        if(typeof input.treatyId!=="string"||typeof input.accept!=="boolean")return json(res,400,{error:"Décision de paix invalide."});
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const treaty=db.prepare("SELECT * FROM peace_treaties WHERE id=? AND status='pending'").get(input.treatyId);
+        if(!owner||!treaty||treaty.recipient_country!==owner.country_code)return json(res,403,{error:"Traité introuvable ou non destiné à votre pays."});
+        const now=Date.now();
+        db.transaction(()=>{
+          const pending=db.prepare("SELECT * FROM peace_treaties WHERE id=? AND status='pending'").get(treaty.id);
+          if(!pending)throw new Error("Ce traité a déjà été traité.");
+          if(input.accept){
+            if(treaty.reparations_amount>0){
+              ensureEconomy(owner.country_code);
+              ensureEconomy(treaty.proposer_country);
+              const balance=db.prepare("SELECT "+treaty.reparations_resource+" AS amount FROM country_economy WHERE country_code=?").get(owner.country_code).amount;
+              if(balance<treaty.reparations_amount)throw new Error("Votre pays ne possède pas assez de ressources pour ces réparations.");
+              db.prepare("UPDATE country_economy SET "+treaty.reparations_resource+"="+treaty.reparations_resource+"-? WHERE country_code=?").run(treaty.reparations_amount,owner.country_code);
+              db.prepare("UPDATE country_economy SET "+treaty.reparations_resource+"="+treaty.reparations_resource+"+? WHERE country_code=?").run(treaty.reparations_amount,treaty.proposer_country);
+            }
+            db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
+              .run(treaty.proposer_country,owner.country_code,owner.country_code,treaty.proposer_country);
+            if(treaty.treaty_type==="capitulation"){
+              db.prepare("UPDATE country_governments SET legitimacy=MAX(0,legitimacy-10),stability=MAX(0,stability-15),updated_at=? WHERE country_code=?")
+                .run(now,owner.country_code);
+            }
+            db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,'peace','active',?)")
+              .run(crypto.randomUUID(),treaty.proposer_country,owner.country_code,now);
+          }
+          db.prepare("UPDATE peace_treaties SET status=?,resolved_at=? WHERE id=? AND status='pending'")
+            .run(input.accept?'accepted':'rejected',now,treaty.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?, ?, ?)")
+            .run(input.accept?'diplomacy.peace_accepted':'diplomacy.peace_rejected',JSON.stringify({treatyId:treaty.id,from:treaty.proposer_country,to:owner.country_code,treatyType:treaty.treaty_type}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,accepted:input.accept,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Impossible de traiter le traité de paix."});}
     });return;
   }
   if (req.method === "POST" && url.pathname === "/api/diplomacy") {
