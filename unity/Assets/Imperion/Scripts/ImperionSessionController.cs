@@ -81,6 +81,18 @@ namespace Imperion.Client
             return await api.GetReliefGridAsync(width, height);
         }
 
+        public async Task MoveUnitAsync(string groupId, float x, float y)
+        {
+            if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
+            var result = await api.MoveUnitAsync(groupId, x, y);
+            if (result.snapshot != null)
+            {
+                CurrentWorld = result.snapshot;
+                WorldUpdated?.Invoke(CurrentWorld);
+            }
+            StatusChanged?.Invoke("Ordre de déplacement envoyé à l'armée.");
+        }
+
         public async Task RefreshWorldAsync()
         {
             if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
