@@ -2696,6 +2696,51 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/disaster-repair") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,403,{error:"Connectez-vous pour organiser la reconstruction."});
+        const building=db.prepare("SELECT * FROM buildings WHERE id=? AND country_code=?").get(input.buildingId,owner.country_code);
+        if(!building)return json(res,404,{error:"Bâtiment introuvable ou non contrôlé."});
+        const control=db.prepare("SELECT 1 FROM territory_control WHERE territory_id=? AND owner_country=?").get(building.territory_id,owner.country_code);
+        if(!control)return json(res,403,{error:"Vous devez contrôler la province pour la reconstruire."});
+        const damage=Math.max(0,100-building.durability);
+        if(damage===0)return json(res,409,{error:"Ce bâtiment n'a pas besoin de réparation."});
+        let worker=null;
+        if(input.workerGroupId){
+          worker=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type='villager' AND quantity>0").get(input.workerGroupId,owner.country_code);
+          if(!worker)return json(res,400,{error:"Groupe de villageois de secours invalide."});
+          if(db.prepare("SELECT 1 FROM construction_workers WHERE group_id=? AND status='working'").get(worker.id))
+            return json(res,409,{error:"Ces villageois sont déjà affectés à un chantier."});
+        }
+        ensureEconomy(owner.country_code);
+        const protection=db.prepare("SELECT COUNT(*) AS count FROM buildings WHERE territory_id=? AND country_code=? AND completed=1 AND building_type IN ('hospital','civic_hall')").get(building.territory_id,owner.country_code)?.count||0;
+        const factor=protection?0.8:1;
+        const costs={wood:Math.ceil(damage*0.8*factor),stone:Math.ceil(damage*0.55*factor),gold:Math.ceil(damage*0.25*factor)};
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,cost] of Object.entries(costs))if(economy[resource]<cost)
+          return json(res,409,{error:"Ressources insuffisantes : "+resource,required:costs});
+        const now=Date.now();
+        db.transaction(()=>{
+          for(const [resource,cost] of Object.entries(costs)){
+            const debit=db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=? AND "+resource+">=?").run(cost,owner.country_code,cost);
+            if(debit.changes!==1)throw new Error("Ressources insuffisantes : "+resource);
+          }
+          db.prepare("UPDATE buildings SET durability=100 WHERE id=? AND country_code=?").run(building.id,owner.country_code);
+          db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+?) WHERE territory_id=?").run(Math.max(1,Math.floor(damage/20)),building.territory_id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('disaster.repair_completed',?,?)")
+            .run(JSON.stringify({buildingId:building.id,territoryId:building.territory_id,countryCode:owner.country_code,workerGroupId:worker?.id||null,costs,protectionBonus:Boolean(protection)}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/province-upgrade") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });

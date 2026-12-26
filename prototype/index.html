@@ -51,6 +51,13 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 </div>
 <div id="provinceUpgradeStatus" class="statusline" aria-live="polite">Sélectionnez une province pour lancer une amélioration.</div>
 </div>
+<div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
+<div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
+<select id="disasterRepairBuilding" aria-label="Bâtiment à réparer"><option value="">Choisir un bâtiment endommagé</option></select>
+<select id="disasterReliefWorkers" aria-label="Groupe de villageois pour les secours"><option value="">Mobiliser des villageois (facultatif)</option></select>
+<button id="repairDisasterBuilding" disabled>Réparer / reconstruire le bâtiment</button>
+<div id="disasterRepairStatus" class="statusline" aria-live="polite">Les hôpitaux et administrations locales réduisent le coût des réparations.</div>
+</div>
 <div class="online"><h2>VILLES ET DÉMOGRAPHIE</h2>
 <select id="citySelect" aria-label="Choisir une ville"><option value="">Choisir une ville</option></select>
 <div id="cityInfo" class="statusline" aria-live="polite">Les villes de votre pays apparaîtront ici.</div>
@@ -1036,6 +1043,18 @@ resize();requestAnimationFrame(loop);
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   renderProvinceEconomy(snapshot,ownTerritories);
   renderCities(snapshot);
+  const damaged=(snapshot.structures||[]).filter(building=>building.country_code===selectedCountry&&building.durability<100&&(snapshot.territories||[]).some(t=>t.territory_id===building.territory_id&&t.owner_country===selectedCountry));
+  const repairSelect=$('disasterRepairBuilding'),previousRepair=repairSelect.value;
+  repairSelect.innerHTML='<option value="">Choisir un bâtiment endommagé</option>'+damaged.map(b=>'<option value="'+b.id+'">'+(snapshot.buildings?.[b.building_type]?.label||b.building_type)+' · '+provinceLabel(b.territory_id)+' · '+b.durability+'% de solidité</option>').join('');
+  if(damaged.some(b=>b.id===previousRepair))repairSelect.value=previousRepair;
+  const reliefSelect=$('disasterReliefWorkers'),previousRelief=reliefSelect.value;
+  const reliefGroups=(snapshot.units||[]).filter(g=>g.country_code===selectedCountry&&g.unit_type==='villager'&&g.quantity>0);
+  reliefSelect.innerHTML='<option value="">Mobiliser des villageois (facultatif)</option>'+reliefGroups.map(g=>'<option value="'+g.id+'">'+g.quantity+' villageois disponibles</option>').join('');
+  if(reliefGroups.some(g=>g.id===previousRelief))reliefSelect.value=previousRelief;
+  $('repairDisasterBuilding').disabled=!damaged.some(b=>b.id===repairSelect.value);
+  const disasters=snapshot.naturalDisasters||[];
+  $('disasterRecoveryInfo').textContent=(disasters.length? 'Catastrophes récentes : '+disasters.slice(0,4).map(d=>({earthquake:'Séisme',volcanic_eruption:'Éruption',major_flood:'Inondation',wildfire:'Incendie',cyclone:'Cyclone'}[d.disaster_type]||d.disaster_type)+' · intensité '+d.severity).join(' | '):'Aucune catastrophe enregistrée.')+' · Bâtiments endommagés : '+damaged.length;
+
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
   fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===oldFortTerritory))fortSelect.value=oldFortTerritory;
@@ -1257,6 +1276,17 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
   finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
  }));
+ $('disasterRepairBuilding').addEventListener('change',()=>{$('repairDisasterBuilding').disabled=!$('disasterRepairBuilding').value});
+ $('repairDisasterBuilding').addEventListener('click',async()=>{
+  const buildingId=$('disasterRepairBuilding').value;
+  if(!buildingId)return;
+  const button=$('repairDisasterBuilding');button.disabled=true;$('disasterRepairStatus').textContent='Les équipes de secours interviennent…';
+  try{
+   const result=await api('/api/disaster-repair',{method:'POST',body:JSON.stringify({buildingId,workerGroupId:$('disasterReliefWorkers').value||null})});
+   renderWorld(result.snapshot);
+   $('disasterRepairStatus').textContent='Bâtiment réparé à 100 %. Ressources utilisées : '+Object.entries(result.costs).map(([k,v])=>k+' '+v).join(' · ');
+  }catch(error){$('disasterRepairStatus').textContent=error.message;button.disabled=false;}
+ });
  $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['house','palisade','stone_wall','watchtower','fortress','town_center','school','hospital','civic_hall','workshop','port','shipyard'].includes($('buildingSelect').value)?'block':'none'});
  $('constructionProject').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
  $('constructionWorkerGroup').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
