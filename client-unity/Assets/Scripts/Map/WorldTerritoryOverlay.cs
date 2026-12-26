@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -50,6 +51,10 @@ namespace Imperion.Client
         private Material lineMaterial;
         private Camera mapCamera;
         private TerritoryFeature selectedTerritory;
+        private readonly List<Garrison> selectedGarrisons = new List<Garrison>();
+        private ImperionApiClient api;
+        private bool releasingGarrison;
+        private string garrisonActionMessage;
         private string selectionDetails = "Cliquez sur une province pour consulter ses informations militaires.";
         private bool loadingDetails;
 
@@ -66,6 +71,7 @@ namespace Imperion.Client
         private void Awake()
         {
             mapCamera = Camera.main;
+            api = GetComponent<ImperionApiClient>();
             lineRoot = new GameObject("IMPERION owned administrative territories").transform;
             Shader shader = Shader.Find("Sprites/Default");
             if (shader != null) lineMaterial = new Material(shader);
@@ -238,12 +244,13 @@ namespace Imperion.Client
                     yield break;
                 }
 
+                selectedGarrisons.Clear();
                 List<string> lines = new List<string>();
                 int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0;
                 if (snapshot.cities != null) foreach (City city in snapshot.cities)
                     if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add("Ville : " + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level); }
                 if (snapshot.garrisons != null) foreach (Garrison garrison in snapshot.garrisons)
-                    if (garrison != null && garrison.territory_id == feature.id) { garrisonCount++; troopCount += garrison.quantity; lines.Add("Garnison " + garrison.owner_country + " : " + garrison.unit_type + " ×" + garrison.quantity); }
+                    if (garrison != null && garrison.territory_id == feature.id) { garrisonCount++; troopCount += garrison.quantity; selectedGarrisons.Add(garrison); lines.Add("Garnison " + garrison.owner_country + " : " + garrison.unit_type + " ×" + garrison.quantity); }
                 if (snapshot.structures != null) foreach (Structure building in snapshot.structures)
                     if (building != null && building.territory_id == feature.id) { buildingCount++; lines.Add("Bâtiment : " + building.building_type + " · niv. " + building.level + " · intégrité " + building.durability + "%"); }
                 if (snapshot.battles != null) foreach (Battle battle in snapshot.battles)
@@ -262,13 +269,54 @@ namespace Imperion.Client
         private void OnGUI()
         {
             if (selectedTerritory == null) return;
-            GUILayout.BeginArea(new Rect(Screen.width - 360f, 16f, 344f, 330f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(Screen.width - 380f, 16f, 364f, 430f), GUI.skin.box);
             GUILayout.Label("IMPERION · FICHE TERRITORIALE");
             GUILayout.Label(selectedTerritory.name + " (" + selectedTerritory.id + ")");
             GUILayout.Label("Pays : " + selectedTerritory.countryCode + " · Contrôle : " + selectedTerritory.ownerCountry);
             GUILayout.Label(loadingDetails ? "Actualisation…" : selectionDetails);
+            if (!string.IsNullOrEmpty(garrisonActionMessage)) GUILayout.Label(garrisonActionMessage);
+            string playerCountry = api != null ? api.ClaimedCountryCode : null;
+            if (!string.IsNullOrEmpty(playerCountry) && selectedGarrisons.Count > 0)
+            {
+                GUILayout.Space(6f);
+                GUILayout.Label("GESTION DES GARNISONS");
+                foreach (Garrison garrison in selectedGarrisons)
+                {
+                    if (garrison == null || string.IsNullOrEmpty(garrison.id) ||
+                        garrison.owner_country != playerCountry || garrison.quantity < 1)
+                        continue;
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label(garrison.unit_type + " ×" + garrison.quantity, GUILayout.Width(190f));
+                    if (GUILayout.Button(releasingGarrison ? "..." : "Libérer 1", GUILayout.Width(110f)) && !releasingGarrison)
+                        _ = ReleaseGarrisonAsync(garrison.id);
+                    GUILayout.EndHorizontal();
+                }
+            }
             if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
             GUILayout.EndArea();
+        }
+
+        private async Task ReleaseGarrisonAsync(string garrisonId)
+        {
+            if (api == null || !api.IsAuthenticated || releasingGarrison) return;
+            releasingGarrison = true;
+            garrisonActionMessage = "Libération de l'unité…";
+            try
+            {
+                await api.ReleaseGarrisonAsync(garrisonId, 1);
+                garrisonActionMessage = "Une unité a été libérée au centre de la province.";
+                if (selectedTerritory != null)
+                    StartCoroutine(LoadTerritoryDetails(selectedTerritory));
+            }
+            catch (Exception exception)
+            {
+                garrisonActionMessage = exception.Message;
+                Debug.LogWarning("IMPERION garrison release failed: " + exception.Message);
+            }
+            finally
+            {
+                releasingGarrison = false;
+            }
         }
 
         private static Color ColorForOwner(string owner)
