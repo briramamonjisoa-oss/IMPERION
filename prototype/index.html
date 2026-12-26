@@ -77,6 +77,15 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button type="button" data-province-upgrade="development">Développer province</button>
 </div>
 <div id="provinceUpgradeStatus" class="statusline" aria-live="polite">Sélectionnez une province pour lancer une amélioration.</div>
+<div id="territoryAdministrationControls" style="margin-top:12px;padding-top:10px;border-top:1px solid #34414b">
+ <b>ADMINISTRATION NATIONALE DE LA PROVINCE</b>
+ <div id="territoryAdministrationInfo" class="statusline">Administration provinciale.</div>
+ <select id="territoryAdministrationModel"><option value="centralized">Administration centralisée</option><option value="decentralized">Administration décentralisée</option><option value="autonomous">Autonomie régionale</option></select>
+ <select id="territoryAdministrationLevel"><option value="1">Niveau 1</option><option value="2">Niveau 2</option><option value="3">Niveau 3</option><option value="4">Niveau 4</option><option value="5">Niveau 5</option></select>
+ <input id="territoryGovernorName" maxlength="80" placeholder="Nom du gouverneur / administrateur" style="width:100%;margin:5px 0">
+ <button type="button" id="saveTerritoryAdministration">Enregistrer l'administration</button>
+ <div id="territoryAdministrationStatus" class="statusline">Amélioration : 60 or, 30 bois et 25 pierre par niveau.</div>
+</div>
 <div id="occupationGovernanceControls" style="display:none;margin-top:10px">
  <b>ADMINISTRATION DE LA PROVINCE OCCUPÉE</b>
  <select id="occupationPolicy" aria-label="Politique de gouvernance">
@@ -1122,6 +1131,13 @@ resize();requestAnimationFrame(loop);
   const revoltInfo=lastRevolt
    ?'<br>Dernier soulèvement : '+new Date(lastRevolt.started_at).toLocaleDateString('fr-FR')+' · Intensité '+lastRevolt.severity+'/5'
    :'';
+  const territoryAdmin=(snapshot.territoryAdministration||[]).find(item=>item.territory_id===province.territory_id&&item.country_code===selectedCountry);
+  const adminModels={centralized:"Centralisée",decentralized:"Décentralisée",autonomous:"Autonomie régionale"};
+  $('territoryAdministrationInfo').textContent=territoryAdmin?'Modèle : '+(adminModels[territoryAdmin.administrative_model]||territoryAdmin.administrative_model)+' · Niveau '+territoryAdmin.administration_level+'/5 · Administrateur : '+(territoryAdmin.governor_name||'Non nommé'):'Administration non configurée.';
+  $('territoryAdministrationModel').value=territoryAdmin?.administrative_model||'centralized';
+  $('territoryAdministrationLevel').value=String(territoryAdmin?.administration_level||1);
+  $('territoryGovernorName').value=territoryAdmin?.governor_name||'';
+  $('territoryAdministrationControls').style.display=occupation?'none':'block';
   const governance=(snapshot.territoryGovernance||[]).find(item=>item.territory_id===province.territory_id);
   const governanceControls=$('occupationGovernanceControls');
   governanceControls.style.display=occupation?'block':'none';
@@ -1584,7 +1600,16 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('resistanceStatus').textContent=error.message;}
   finally{button.disabled=false;}
  });
- $('saveOccupationGovernance').addEventListener('click',async()=>{
+ $('saveTerritoryAdministration').addEventListener('click',async()=>{
+  const territoryId=$('provinceEconomySelect').value;if(!territoryId)return;
+  $('saveTerritoryAdministration').disabled=true;$('territoryAdministrationStatus').textContent='Mise à jour de l’administration…';
+  try{
+   const result=await api('/api/territory/administration',{method:'POST',body:JSON.stringify({territoryId,model:$('territoryAdministrationModel').value,level:Number($('territoryAdministrationLevel').value),governorName:$('territoryGovernorName').value})});
+   renderWorld(result.snapshot);$('territoryAdministrationStatus').textContent='Administration provinciale enregistrée.';
+  }catch(error){$('territoryAdministrationStatus').textContent=error.message;}
+  finally{$('saveTerritoryAdministration').disabled=false;}
+ });
+$('saveOccupationGovernance').addEventListener('click',async()=>{
   const territoryId=$('provinceEconomySelect').value;
   if(!territoryId){$('occupationGovernanceStatus').textContent='Choisissez une province.';return;}
   const button=$('saveOccupationGovernance');button.disabled=true;
