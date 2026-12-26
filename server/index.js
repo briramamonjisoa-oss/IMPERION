@@ -1034,20 +1034,35 @@ function advanceAI(timestamp) {
       }
     }
     if(!atWar){
-      const capital=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(ai.country_code);
-      if(capital&&db.prepare("SELECT 1 FROM territory_control WHERE territory_id=? AND owner_country=?").get(capital.territory_id,ai.country_code)){
-        const defensiveGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>=3 ORDER BY CASE unit_type WHEN 'infantry' THEN 0 WHEN 'archer' THEN 1 ELSE 2 END,created_at").all(ai.country_code);
+      // Secure every city, not only the capital, while keeping a mobile reserve.
+      const defensiveCities=db.prepare("SELECT c.territory_id,c.population FROM cities c JOIN territory_control t ON t.territory_id=c.territory_id AND t.owner_country=c.country_code WHERE c.country_code=? ORDER BY c.population DESC,c.founded_at")
+        .all(ai.country_code);
+      const defensiveGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code=? AND quantity>=3 AND unit_type<>'villager' ORDER BY CASE unit_type WHEN 'infantry' THEN 0 WHEN 'archer' THEN 1 WHEN 'cavalry' THEN 2 ELSE 3 END,created_at")
+        .all(ai.country_code);
+      for(const city of defensiveCities){
         for(const group of defensiveGroups){
-          const already=db.prepare("SELECT id FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?").get(capital.territory_id,ai.country_code,group.unit_type);
-          if(already)continue;
-          const quantity=Math.max(1,Math.floor(group.quantity/3));
-          if(group.quantity-quantity<2)continue;
+          const current=db.prepare("SELECT quantity FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?")
+            .get(city.territory_id,ai.country_code,group.unit_type);
+          const missing=4-(current?.quantity||0);
+          if(missing<=0)continue;
+          const liveGroup=db.prepare("SELECT quantity FROM unit_groups WHERE id=? AND country_code=?").get(group.id,ai.country_code);
+          if(!liveGroup||liveGroup.quantity<=2)continue;
+          const quantity=Math.min(missing,Math.max(1,Math.floor(liveGroup.quantity/3)),liveGroup.quantity-2);
+          if(quantity<=0)continue;
           db.transaction(()=>{
-            db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
-            db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
-              .run(crypto.randomUUID(),capital.territory_id,ai.country_code,group.unit_type,quantity,timestampNow);
+            const debit=db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=? AND quantity>=?")
+              .run(quantity,group.id,quantity+2);
+            if(debit.changes!==1)return;
+            if(current){
+              db.prepare("UPDATE garrisons SET quantity=quantity+? WHERE id=?").run(quantity,
+                db.prepare("SELECT id FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?")
+                  .get(city.territory_id,ai.country_code,group.unit_type).id);
+            }else{
+              db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+                .run(crypto.randomUUID(),city.territory_id,ai.country_code,group.unit_type,quantity,timestampNow);
+            }
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.garrison_deployed',?,?)")
-              .run(JSON.stringify({countryCode:ai.country_code,territoryId:capital.territory_id,unitType:group.unit_type,quantity}),timestampNow);
+              .run(JSON.stringify({countryCode:ai.country_code,territoryId:city.territory_id,unitType:group.unit_type,quantity,cityDefense:true}),timestampNow);
           })();
         }
       }
