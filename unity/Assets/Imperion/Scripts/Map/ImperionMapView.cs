@@ -250,9 +250,9 @@ namespace Imperion.Client
         {
             unchecked
             {
-                int hash = 2166136261;
-                if (!string.IsNullOrEmpty(code)) foreach (char character in code) hash = (hash ^ character) * 16777619;
-                float hue = (hash & 0x7fffffff) % 1000 / 1000f;
+                uint hash = 2166136261u;
+                if (!string.IsNullOrEmpty(code)) foreach (char character in code) hash = (hash ^ character) * 16777619u;
+                float hue = (hash % 1000u) / 1000f;
                 return Color.HSVToRGB(hue, 0.34f, 0.72f);
             }
         }
