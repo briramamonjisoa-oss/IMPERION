@@ -307,7 +307,7 @@ function drawWorldMap(){
   const offsets=[[-13,-12],[13,-12],[-13,12],[13,12]];
   districts.forEach((district,index)=>{
    const style=styles[district.district_type],o=offsets[index]||[0,0];
-   ctx.fillStyle=style.color;ctx.globalAlpha=.88;ctx.fillRect(center.x+o[0]-5,center.y+o[1]-5,10,10);ctx.globalAlpha=1;
+   ctx.fillStyle=style.color;ctx.globalAlpha=.88;const size=6+Math.min(10,Number(district.level)||1)*1.1;ctx.fillRect(center.x+o[0]-size/2,center.y+o[1]-size/2,size,size);ctx.globalAlpha=1;
    ctx.strokeStyle='#18232a';ctx.lineWidth=1;ctx.strokeRect(center.x+o[0]-5,center.y+o[1]-5,10,10);
    ctx.fillStyle='#18232a';ctx.font='bold 7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(style.label,center.x+o[0],center.y+2);
   });
@@ -739,12 +739,15 @@ resize();requestAnimationFrame(loop);
   const housing=(snapshot.structures||[]).filter(building=>building.territory_id===city.territory_id&&building.durability>0).reduce((sum,building)=>sum+(building.building_type==='house'?2500:building.building_type==='town_center'?10000:0),0);
   const capacity=5000+housing;
   const levels={1:'Village',2:'Bourg',3:'Ville',4:'Grande ville',5:'Métropole'};
+  const districts=(snapshot.cityDistricts||[]).filter(d=>d.city_id===city.id);
+  const districtNames={residential:'Résidentiel',commercial:'Commercial',industrial:'Industriel',agricultural:'Agricole'};
+  const districtMarkup=districts.map(d=>'<div style="margin-top:5px;padding:5px;border:1px solid #34414b;border-radius:6px"><b>'+districtNames[d.district_type]+'</b> · Niveau '+d.level+'/10 <button type="button" data-city-district="'+d.id+'">Développer</button></div>').join('');
   $('cityInfo').innerHTML='<b>'+city.name+'</b><br>'+
    (levels[city.level]||'Ville')+' · Niveau '+city.level+'<br>'+
    'Population : '+Number(city.population).toLocaleString('fr-FR')+' / '+capacity.toLocaleString('fr-FR')+' habitants<br>'+
    'Bonheur : '+Number(city.happiness??65)+' % · Prospérité : '+city.prosperity+' %<br>'+
    'Ère : '+city.era+'<br>'+
-   'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent');
+   'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent')+'<br><b>Quartiers urbains</b>'+districtMarkup;
  }
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
@@ -994,6 +997,18 @@ $('recruitButton').addEventListener('click',async()=>{
  });
  $('provinceEconomySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderProvinceEconomy(window.lastImperionSnapshot,(window.lastImperionSnapshot.territories||[]).filter(t=>t.owner_country===selectedCountry))});
  $('citySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderCities(window.lastImperionSnapshot)});
+ $('cityInfo').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-city-district]');if(!button)return;
+  button.disabled=true;
+  try{
+   const result=await api('/api/city-district-upgrade',{method:'POST',body:JSON.stringify({districtId:button.dataset.cityDistrict})});
+   renderWorld(result.snapshot);
+   renderCities(result.snapshot);
+  }catch(error){
+   const message=document.createElement('div');message.className='statusline';message.textContent=error.message;$('cityInfo').appendChild(message);button.disabled=false;
+  }
+ });
+
  document.querySelectorAll('[data-province-upgrade]').forEach(button=>button.addEventListener('click',async()=>{
   const territoryId=$('provinceEconomySelect').value,upgradeType=button.dataset.provinceUpgrade;
   if(!territoryId){$('provinceUpgradeStatus').textContent='Choisissez d’abord une province contrôlée.';return;}
