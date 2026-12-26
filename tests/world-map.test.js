@@ -91,3 +91,17 @@ test("territory map serializer defaults unrecorded province ownership to its rea
   }]}, []);
   assert.equal(result.features[0].ownerCountry, "MG");
 });
+
+
+test("territory map serializer preserves polygon groups and interior holes", () => {
+  const result = buildTerritoryMap({ features: [{
+    properties: { adm1_code: "XY.1", iso_a2: "XY", name: "Test province" },
+    geometry: { type: "Polygon", coordinates: [
+      [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]],
+      [[3, 3], [7, 3], [7, 7], [3, 7], [3, 3]]
+    ] }
+  }]});
+  assert.equal(result.features[0].polygons.length, 1);
+  assert.equal(result.features[0].polygons[0].length, 2);
+  assert.equal(result.features[0].rings.length, 2);
+});
