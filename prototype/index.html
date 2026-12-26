@@ -222,8 +222,27 @@ function drawCityScene(){
  const city=(window.imperionCities||[]).find(c=>c.id===selectedCitySceneId);
  if(!city){selectedCitySceneId=null;return;}
  ctx.fillStyle='#18252b';ctx.fillRect(0,0,W,H);ctx.fillStyle='#39483e';ctx.fillRect(0,H*.12,W,H*.76);
- ctx.strokeStyle='#594d3d';ctx.lineWidth=24;ctx.beginPath();ctx.moveTo(W*.5,H*.12);ctx.lineTo(W*.5,H*.88);ctx.moveTo(W*.12,H*.5);ctx.lineTo(W*.88,H*.5);ctx.stroke();
- ctx.strokeStyle='#d5c49c';ctx.lineWidth=1.5;ctx.setLineDash([8,8]);ctx.stroke();ctx.setLineDash([]);
+ const cityEra=String(city.era||'Antiquité').toLowerCase();
+ const medievalRoad=/moyen|médiéval/.test(cityEra),modernRoad=/moderne|industri|contemporain|futur/.test(cityEra);
+ const roadPalette=modernRoad?{edge:'#343c40',surface:'#737b7c',mark:'#e7d9a8'}:medievalRoad?{edge:'#463f36',surface:'#827765',mark:'#b8a98c'}:{edge:'#493e32',surface:'#a18a69',mark:'#cdbb91'};
+ function cityRoad(x1,y1,x2,y2,width){
+  ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.strokeStyle=roadPalette.edge;ctx.lineWidth=width+6;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  ctx.strokeStyle=roadPalette.surface;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  if(modernRoad){ctx.strokeStyle=roadPalette.mark;ctx.lineWidth=1.5;ctx.setLineDash([10,9]);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);}
+  else if(medievalRoad){ctx.strokeStyle='#c2b49a';ctx.lineWidth=1;ctx.setLineDash([2,5]);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);}
+ }
+ const hubX=W*.5,hubY=H*.5;
+ cityRoad(hubX,H*.12,hubX,H*.88,modernRoad?25:medievalRoad?20:16);
+ cityRoad(W*.12,hubY,W*.88,hubY,modernRoad?25:medievalRoad?20:16);
+ // Liaisons entre le centre civique et chaque quartier.
+ citySceneLayout().forEach(({x,y})=>cityRoad(hubX,hubY,x,y,modernRoad?11:medievalRoad?9:7));
+ // Petites rues locales dans les quartiers.
+ citySceneLayout().forEach(({x,y,w,h})=>{
+  cityRoad(x-w*.32,y-h*.28,x+w*.32,y-h*.28,modernRoad?5:4);
+  cityRoad(x-w*.32,y+h*.28,x+w*.32,y+h*.28,modernRoad?5:4);
+  cityRoad(x-w*.32,y-h*.28,x-w*.32,y+h*.28,modernRoad?5:4);
+ });
  const colors={residential:['#806b55','#d9c39b','#9b5942','RÉSIDENTIEL'],commercial:['#527783','#d8d0b4','#527f9a','COMMERCIAL'],industrial:['#665d59','#aaa39a','#766d68','INDUSTRIEL'],agricultural:['#657b54','#c8bb8d','#8a9d57','AGRICOLE']};
  const districtBuildings=window.lastImperionSnapshot?.cityDistrictBuildings||[];
  citySceneLayout().forEach(({district,x,y,w,h})=>{
