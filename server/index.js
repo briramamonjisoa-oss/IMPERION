@@ -2355,6 +2355,14 @@ function advanceWorld() {
         .run(totalSpend,deficit,timestamp,account.country_code);
       if(totalSpend)db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
         .run(crypto.randomUUID(),account.country_code,"expenditure",totalSpend,"Dépenses quotidiennes des ministères",timestamp);
+      for(const allocation of allocations){
+        const ministrySpend=Math.floor(dailyRevenue*allocation.budget_percent/100);
+        if(ministrySpend>0){
+          const ministryName=db.prepare("SELECT ministry_name FROM government_ministries WHERE country_code=? AND ministry_key=?").get(account.country_code,allocation.ministry_key)?.ministry_name||allocation.ministry_key;
+          db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
+            .run(crypto.randomUUID(),account.country_code,"ministry_spending",ministrySpend,"Budget quotidien : "+ministryName,timestamp);
+        }
+      }
       if(deficit)db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
         .run(crypto.randomUUID(),account.country_code,"deficit",deficit,"Déficit financé par la dette publique",timestamp);
     });
@@ -3922,6 +3930,8 @@ const server = http.createServer((req, res) => {
       db.prepare("INSERT OR IGNORE INTO fiscal_accounts(country_code,last_settlement_at) VALUES(?,?)").run(owner.country_code,Date.now());
       const account=db.prepare("SELECT debt FROM fiscal_accounts WHERE country_code=?").get(owner.country_code);
       const treasury=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(owner.country_code);
+      const creditLimit=Math.max(10000,account.tax_revenue_total*3);
+      if(action==="borrow"&&account.debt+amount>creditLimit)return json(res,409,{error:"Plafond d’endettement atteint. Il est fixé à trois fois les recettes fiscales cumulées, avec un minimum de 10 000 or."});
       if(action==="repay"&&(account.debt<amount||!treasury||treasury.gold<amount))return json(res,409,{error:"Dette ou trésorerie insuffisante pour ce remboursement."});
       const transaction=db.transaction(()=>{
         if(action==="borrow"){
