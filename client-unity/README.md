@@ -12,7 +12,9 @@ This directory is the beginning of the final PC-first Unity client. The browser 
 - retrieve the shared world snapshot;
 - retrieve available countries;
 - claim a country;
-- log out;\n- poll the authoritative world snapshot every five seconds and publish it through a Unity event;\n- send validated unit movement orders.
+- log out;
+- poll the authoritative world snapshot every five seconds and publish it through a Unity event;
+- send validated unit movement orders.
 
 The client sends commands only. Country ownership, account identity, resources, movement, construction and combat outcomes remain server-authoritative.
 
