@@ -759,6 +759,9 @@ namespace Imperion.Client
                 if (GUILayout.Button("Cavalerie ×5")) _ = RecruitUnitAsync("cavalry", 5);
                 if (GUILayout.Button("Éclaireurs ×5")) _ = RecruitUnitAsync("scout", 5);
                 GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Machine de siège ×1")) _ = RecruitUnitAsync("siege", 1);
+                GUILayout.EndHorizontal();
             }
             if (!string.IsNullOrEmpty(selectedBattleId))
                 GUILayout.Label("BATAILLE · " + selectedBattleSummary);
