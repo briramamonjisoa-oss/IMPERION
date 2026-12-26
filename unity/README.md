@@ -74,3 +74,12 @@ contains the importer and sampler, but no validated Copernicus source tile is bu
 therefore a real relief mesh will appear only after an operator imports and configures
 licensed DEM data with its required attribution. Height exaggeration can be adjusted
 through the `Relief Height Scale` field on `ImperionMapView`.
+
+## Army selection and movement
+
+Select one of your own army markers with a left click. With an army selected, right-click
+inside a province you control to issue a movement order. The server verifies ownership,
+checks that the army is not in an active battle, confirms that the destination belongs to
+a province you control, calculates the land route and broadcasts the updated world snapshot.
+Direct movement into foreign provinces is intentionally rejected; use the existing military
+campaign system for wartime advances. Middle mouse drag pans the map.
