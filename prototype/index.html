@@ -218,6 +218,31 @@ function citySceneLayout(){
  const spots=[{x:W*.32,y:H*.30},{x:W*.68,y:H*.30},{x:W*.32,y:H*.70},{x:W*.68,y:H*.70}];
  return ds.map((district,i)=>({district,x:spots[i].x,y:spots[i].y,w:W*.28,h:H*.25}));
 }
+// Météo et saisons visuelles du monde de jeu : cycle cosmétique local.
+function imperionWeatherState(){
+ const t=performance.now()/1000,phase=Math.floor(t/55)%5;
+ const season=Math.floor(t/220)%4;
+ return {kind:['clear','rain','fog','snow','storm'][phase],season:['printemps','été','automne','hiver'][season],time:t};
+}
+function drawWeatherOverlay(){
+ const weather=imperionWeatherState(),seasonTint=['#6c9d6330','#d8b45a18','#a66c3b28','#a9c8d833'][['printemps','été','automne','hiver'].indexOf(weather.season)];
+ ctx.save();
+ // Teinte saisonnière légère.
+ ctx.fillStyle=seasonTint;ctx.fillRect(0,0,W,H);
+ if(weather.kind==='fog'){
+  const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#d7e0dc22');grad.addColorStop(.5,'#d7e0dc66');grad.addColorStop(1,'#d7e0dc22');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#e6ece533';for(let n=0;n<4;n++){const y=(H*.18+n*H*.22+Math.sin(weather.time*.25+n)*12);ctx.fillRect(0,y,W,18);}
+ }
+ if(weather.kind==='rain'||weather.kind==='storm'){
+  ctx.strokeStyle=weather.kind==='storm'?'#c5d9e899':'#b9d5e866';ctx.lineWidth=1.2;
+  for(let n=0;n<115;n++){const x=(n*83+weather.time*145)%W,y=(n*47+weather.time*310)%H;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-5,y+13);ctx.stroke();}
+  if(weather.kind==='storm'&&Math.sin(weather.time*1.7)>0.985){ctx.fillStyle='#e7f2ff55';ctx.fillRect(0,0,W,H);}
+ }
+ if(weather.kind==='snow'){
+  ctx.fillStyle='#f4f8ffcc';for(let n=0;n<75;n++){const x=(n*97+Math.sin(weather.time+n)*13)%W,y=(n*59+weather.time*35*(1+(n%3)*.25))%H;ctx.beginPath();ctx.arc(x,y,1+(n%3)*.55,0,Math.PI*2);ctx.fill();}
+ }
+ ctx.restore();
+}
 function drawCityScene(){
  const city=(window.imperionCities||[]).find(c=>c.id===selectedCitySceneId);
  if(!city){selectedCitySceneId=null;return;}
@@ -368,7 +393,7 @@ function drawCityScene(){
  ctx.font='12px Inter,system-ui,sans-serif';ctx.fillStyle='#d4ded8';ctx.fillText('VUE URBAINE SCHÉMATIQUE · Touchez un quartier pour le sélectionner',W*.5,60);
 }
 function drawWorldMap(){
- if(selectedCitySceneId){drawCityScene();return;}
+ if(selectedCitySceneId){drawCityScene();drawWeatherOverlay();return;}
  ctx.fillStyle='#101820';ctx.fillRect(0,0,W,H);
  ctx.strokeStyle='#263640';ctx.lineWidth=1;
  for(let lon=-150;lon<=180;lon+=30){let x=projectGeo(lon,0).x;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
@@ -699,6 +724,7 @@ function drawWorldMap(){
   ctx.restore();
  }
  ctx.fillStyle='#f1e7d0';ctx.font='12px Inter,system-ui,sans-serif';ctx.textAlign='left';ctx.fillText('PROVINCES · CAPITALES · GISEMENTS DE JEU (POINTS DORÉS) · OR : SÉLECTION · ROUGE : PAYS CONTRÔLÉ',18,Math.max(34,H-22));
+ drawWeatherOverlay();
 }
 function draw(){ctx.clearRect(0,0,W,H);if(mapMode){drawWorldMap();return}let a=world(0,0),b=world(W,H);for(let y=Math.max(0,Math.floor(a.y/tile)-1);y<Math.min(rows,Math.ceil(b.y/tile)+1);y++)for(let x=Math.max(0,Math.floor(a.x/tile)-1);x<Math.min(cols,Math.ceil(b.x/tile)+1);x++)drawTile(x,y,map[y][x]);
 let v=screen(village.x,village.y),u=screen(unit.x,unit.y),s=tile*zoom;
