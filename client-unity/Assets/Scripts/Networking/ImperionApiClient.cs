@@ -164,6 +164,26 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> AssignConstructionWorkersAsync(string groupId, string constructionId)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/construction-workers",
+                JsonUtility.ToJson(new ConstructionWorkersRequest { groupId = groupId, constructionId = constructionId, action = "assign" }),
+                true);
+        }
+
+        public Task<string> StopConstructionWorkersAsync(string groupId)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/construction-workers",
+                JsonUtility.ToJson(new ConstructionWorkersRequest { groupId = groupId, action = "stop" }),
+                true);
+        }
+
         public Task<string> StartConstructionAsync(string buildingType, string territoryId)
         {
             EnsureSession();
@@ -251,6 +271,7 @@ namespace Imperion.Client
         [Serializable] private sealed class GarrisonReleaseRequest { public string garrisonId; public int quantity; }
         [Serializable] private sealed class RecruitmentRequest { public string unitType; public int quantity; }
         [Serializable] private sealed class ConstructionRequest { public string buildingType; public string territoryId; }
+        [Serializable] private sealed class ConstructionWorkersRequest { public string groupId; public string constructionId; public string action; }
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
         [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
