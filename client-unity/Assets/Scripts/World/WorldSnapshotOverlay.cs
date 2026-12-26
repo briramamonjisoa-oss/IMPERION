@@ -87,6 +87,7 @@ namespace Imperion.Client
         private string selectedBattleId;
         private string selectedBattleSummary;
         private bool selectedGroupInBattle;
+        private bool selectedGroupIsBattleAttacker;
         private string selectedOrderStatus = "Aucun ordre de déplacement actif.";
         private bool selectedOrderActive;
         private bool sendingOrder;
@@ -151,6 +152,8 @@ namespace Imperion.Client
 
         private void ApplySnapshot(Snapshot snapshot)
         {
+            selectedGroupInBattle = false;
+            selectedGroupIsBattleAttacker = false;
             HashSet<string> active = new HashSet<string>();
             if (snapshot.units != null)
             {
@@ -185,7 +188,10 @@ namespace Imperion.Client
                     string key = "battle:" + battle.id;
                     active.Add(key);
                     if (battle.id == selectedBattleId)
+                    {
                         selectedGroupInBattle = selectedGroupId == battle.attacker_group_id || selectedGroupId == battle.defender_group_id;
+                        selectedGroupIsBattleAttacker = selectedGroupId == battle.attacker_group_id;
+                    }
                     UpdateBattleMarker(key, battle);
                 }
             }
@@ -320,6 +326,7 @@ namespace Imperion.Client
                         {
                             selectedBattleId = marker.Key.Substring(7);
                             selectedGroupInBattle = false;
+                            selectedGroupIsBattleAttacker = false;
                             selectedBattleSummary = "Combat sélectionné : " + selectedBattleId;
                             statusMessage = "Bataille sélectionnée. Consultez la fiche territoriale pour les détails.";
                             return;
@@ -354,7 +361,7 @@ namespace Imperion.Client
 
         private bool IsPointerOverCommandPanel()
         {
-            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 350f;
+            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 390f;
         }
 
         private async Task SendMoveOrderAsync(string groupId, float x, float y)
@@ -430,7 +437,7 @@ namespace Imperion.Client
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 330f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 370f), GUI.skin.box);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
             GUILayout.BeginHorizontal();
@@ -468,6 +475,15 @@ namespace Imperion.Client
                 if (selectedGroupType == "siege" && GUILayout.Button("Bombarder")) _ = SendBattleCommandAsync("bombard");
                 if (GUILayout.Button("Retraite")) _ = SendBattleCommandAsync("retreat");
                 GUILayout.EndHorizontal();
+                if (selectedGroupIsBattleAttacker)
+                {
+                    GUILayout.BeginHorizontal();
+                    if (selectedGroupType == "infantry" && GUILayout.Button("Assaut avec échelles"))
+                        _ = SendBattleCommandAsync("ladder");
+                    if (selectedGroupType == "siege" && GUILayout.Button("Ouvrir une brèche"))
+                        _ = SendBattleCommandAsync("breach");
+                    GUILayout.EndHorizontal();
+                }
             }
             else if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId))
                 GUILayout.Label("Sélectionnez un groupe engagé dans cette bataille pour donner des ordres.");
