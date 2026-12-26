@@ -55,6 +55,8 @@ namespace Imperion.Client
             public float x;
             public float y;
             public string status;
+            public string attacker_group_id;
+            public string defender_group_id;
         }
 
         [Serializable] private sealed class FleetPosition
@@ -320,7 +322,6 @@ namespace Imperion.Client
                         }
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("army:", StringComparison.Ordinal))
                         {
-                            selectedBattleId = null;
                             selectedGroupId = marker.Key.Substring(5);
                             string[] label = hit.collider.gameObject.name.Split(' ');
                             selectedGroupCountry = label.Length > 2 ? label[2] : "";
@@ -376,6 +377,28 @@ namespace Imperion.Client
             }
         }
 
+        private async Task SendBattleCommandAsync(string action)
+        {
+            if (sendingOrder) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.SendBattleCommandAsync(selectedBattleId, selectedGroupId, action);
+                statusMessage = "Ordre de combat envoyé : " + action + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION battle command failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
         private async Task ClaimCountryAsync()
         {
             if (claimingCountry)
@@ -424,6 +447,23 @@ namespace Imperion.Client
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
                     ? "Prête à recevoir un ordre."
                     : "Unité étrangère : commande indisponible.");
+            }
+            if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId))
+            {
+                GUILayout.Space(6f);
+                GUILayout.Label("ORDRES DE COMBAT");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Attaquer")) _ = SendBattleCommandAsync("attack");
+                if (GUILayout.Button("Défendre")) _ = SendBattleCommandAsync("defend");
+                if (GUILayout.Button("Tenir")) _ = SendBattleCommandAsync("hold");
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (selectedGroupType == "infantry" && GUILayout.Button("Se protéger")) _ = SendBattleCommandAsync("brace");
+                if (selectedGroupType == "archer" && GUILayout.Button("Salve")) _ = SendBattleCommandAsync("volley");
+                if (selectedGroupType == "cavalry" && GUILayout.Button("Charge")) _ = SendBattleCommandAsync("charge");
+                if (selectedGroupType == "siege" && GUILayout.Button("Bombarder")) _ = SendBattleCommandAsync("bombard");
+                if (GUILayout.Button("Retraite")) _ = SendBattleCommandAsync("retreat");
+                GUILayout.EndHorizontal();
             }
             GUILayout.Label("Clic droit : ordre de déplacement · Molette : zoom · Bouton central : déplacer la carte");
             GUILayout.EndArea();
