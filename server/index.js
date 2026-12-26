@@ -276,6 +276,18 @@ db.exec(`
     updated_at INTEGER NOT NULL,
     PRIMARY KEY(country_code,technology)
   );
+  CREATE TABLE IF NOT EXISTS scientific_research (
+    country_code TEXT NOT NULL,
+    technology TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 0 CHECK(level BETWEEN 0 AND 5),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(country_code,technology)
+  );
+  CREATE TABLE IF NOT EXISTS research_labs (
+    country_code TEXT PRIMARY KEY,
+    science_points REAL NOT NULL DEFAULT 0 CHECK(science_points >= 0),
+    last_tick_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS country_eras (
     country_code TEXT PRIMARY KEY,
     era INTEGER NOT NULL DEFAULT 0 CHECK(era BETWEEN 0 AND 6),
@@ -628,6 +640,18 @@ const HISTORICAL_ERAS = [
   {id:6,name:"Ère futuriste",cost:{food:3000,wood:1800,stone:1800,gold:3000,iron:2500}}
 ];
 const BUILDING_ERA_REQUIREMENTS = {barracks:1,military_academy:2,armory:2,foundry:3,motor_works:4,oil_well:3,shipyard:2,port:1};
+const SCIENTIFIC_TECHNOLOGIES = [
+ {id:"agriculture",name:"Agriculture avancée",category:"Économie",era:0,max:5,cost:{food:80,wood:40,gold:25}},
+ {id:"medicine",name:"Médecine",category:"Société",era:1,max:5,cost:{food:100,gold:60}},
+ {id:"mathematics",name:"Mathématiques",category:"Sciences",era:0,max:5,cost:{wood:60,gold:40}},
+ {id:"architecture",name:"Architecture",category:"Industrie",era:1,max:5,cost:{wood:100,stone:100,gold:50}},
+ {id:"navigation",name:"Navigation",category:"Exploration",era:1,max:5,cost:{wood:120,stone:30,gold:70}},
+ {id:"mechanics",name:"Mécanique",category:"Industrie",era:2,max:5,cost:{wood:120,iron:80,gold:100}},
+ {id:"chemistry",name:"Chimie",category:"Sciences",era:3,max:5,cost:{wood:100,iron:120,gold:160}},
+ {id:"electricity",name:"Électricité",category:"Énergie",era:4,max:5,cost:{iron:180,coal:100,gold:220}},
+ {id:"computing",name:"Informatique",category:"Numérique",era:5,max:5,cost:{iron:200,gold:350}},
+ {id:"aerospace",name:"Aérospatiale",category:"Exploration",era:6,max:5,cost:{iron:300,oil:200,gold:500}}
+];
 const BUILDINGS = {
   farm: { label: "Ferme", cost: { wood: 30, stone: 5 }, duration: 60, production: { food: 12 } },
   lumber_mill: { label: "Camp de bûcherons", cost: { wood: 20, stone: 10 }, duration: 75, production: { wood: 10 } },
@@ -642,6 +666,8 @@ const BUILDINGS = {
   hospital: { label: "Hôpital", cost: { wood: 90, stone: 80, gold: 35 }, duration: 240, production: {}, requiresTerritory: true, cityHappiness: 3 },
   civic_hall: { label: "Administration urbaine", cost: { wood: 80, stone: 100, gold: 50 }, duration: 210, production: {}, requiresTerritory: true, cityHappiness: 1 },
   workshop: { label: "Atelier artisanal", cost: { wood: 65, stone: 45, gold: 15 }, duration: 150, production: { gold: 1 }, requiresTerritory: true },
+  university: { label: "Université", cost: { wood: 180, stone: 140, gold: 100 }, duration: 360, production: {}, requiresTerritory: true },
+  research_center: { label: "Centre de recherche", cost: { wood: 260, stone: 220, gold: 220, iron: 100 }, duration: 540, production: {}, requiresTerritory: true },
   barracks: { label: "Caserne militaire", cost: { wood: 110, stone: 90, gold: 35 }, duration: 210, production: {}, requiresTerritory: true },
   military_academy: { label: "Académie militaire", cost: { wood: 140, stone: 120, gold: 90 }, duration: 300, production: {}, requiresTerritory: true },
   armory: { label: "Arsenal", cost: { wood: 120, stone: 100, iron: 35 }, duration: 240, production: {}, requiresTerritory: true },
@@ -1595,6 +1621,8 @@ function advanceWorld() {
     db.prepare("UPDATE recruitment SET completed=1 WHERE id=?").run(order.id);
   }
   for (const player of db.prepare("SELECT country_code FROM players").all()) {
+    db.prepare("INSERT OR IGNORE INTO research_labs(country_code,last_tick_at) VALUES(?,?)").run(player.country_code,timestamp);
+
     db.prepare("INSERT OR IGNORE INTO country_eras(country_code,era,updated_at) VALUES(?,0,?)").run(player.country_code,timestamp);
 
     ensureEconomy(player.country_code);
@@ -1896,6 +1924,9 @@ function getSnapshot() {
   const militaryIndustry=db.prepare("SELECT * FROM country_military_industry ORDER BY country_code").all();
   const militaryTechnologies=db.prepare("SELECT * FROM military_technologies ORDER BY country_code,technology").all();
   const countryEras=db.prepare("SELECT * FROM country_eras ORDER BY country_code").all();
+  const scientificResearch=db.prepare("SELECT * FROM scientific_research ORDER BY country_code,technology").all();
+  const researchLabs=db.prepare("SELECT * FROM research_labs ORDER BY country_code").all();
+
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
@@ -1930,7 +1961,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3021,6 +3052,35 @@ const server = http.createServer((req, res) => {
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,technology,level:next,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Recherche impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/science/research"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const tech=SCIENTIFIC_TECHNOLOGIES.find(item=>item.id===input.technology);
+        if(!owner||!tech)return json(res,400,{error:"Recherche inconnue ou connexion requise."});
+        const era=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(owner.country_code)?.era||0;
+        if(era<tech.era)return json(res,409,{error:"Cette découverte nécessite l'époque : "+HISTORICAL_ERAS[tech.era].name+"."});
+        const lab=db.prepare("SELECT COUNT(*) AS count FROM construction WHERE country_code=? AND building_type IN ('university','research_center') AND completed=1").get(owner.country_code).count;
+        if(!lab)return json(res,409,{error:"Construisez une université ou un centre de recherche pour étudier."});
+        const current=db.prepare("SELECT level FROM scientific_research WHERE country_code=? AND technology=?").get(owner.country_code,tech.id)?.level||0;
+        if(current>=tech.max)return json(res,409,{error:"Cette technologie est au niveau maximal."});
+        const cost=Object.fromEntries(Object.entries(tech.cost).map(([key,value])=>[key,value*(current+1)]));
+        const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,amount] of Object.entries(cost))if((stock?.[resource]||0)<amount)return json(res,409,{error:"Ressources insuffisantes : "+resource});
+        const now=Date.now();
+        db.transaction(()=>{
+          for(const [resource,amount] of Object.entries(cost))db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("INSERT INTO scientific_research(country_code,technology,level,updated_at) VALUES(?,?,1,?) ON CONFLICT(country_code,technology) DO UPDATE SET level=level+1,updated_at=excluded.updated_at").run(owner.country_code,tech.id,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('science.research_completed',?,?)").run(JSON.stringify({countryCode:owner.country_code,technology:tech.id,level:current+1}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,technology:tech.name,level:current+1,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Recherche impossible."});}
     });return;
   }
