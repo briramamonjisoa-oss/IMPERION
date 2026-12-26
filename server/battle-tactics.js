@@ -28,8 +28,12 @@ function calculateBattleCasualties({
   return {attackerLoss,defenderLoss};
 }
 
+function isSafeRetreatTerritory({territoryId,battleTerritoryId}={}){
+  return Boolean(territoryId)&&territoryId!==battleTerritoryId;
+}
+
 function shouldRetreatFromBattle({quantity=0,morale=0,threshold=18}={}){
   return Number(quantity)>0&&Number(morale)<=threshold;
 }
 
-module.exports={calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle};
+module.exports={calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory};
