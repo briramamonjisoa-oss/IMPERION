@@ -232,7 +232,46 @@ function drawCityScene(){
   const count=Math.min(18,4+Math.floor(level*1.4));
   for(let n=0;n<count;n++){const col=n%6,row=Math.floor(n/6),bx=x-w*.39+col*w*.155,by=y-h*.28+row*h*.27;ctx.fillStyle=c[1];ctx.fillRect(bx-8,by-7,16,14);ctx.fillStyle=c[2];ctx.beginPath();ctx.moveTo(bx-10,by-6);ctx.lineTo(bx,by-14);ctx.lineTo(bx+10,by-6);ctx.closePath();ctx.fill();}
   const placed=districtBuildings.filter(b=>b.district_id===district.id);
-  placed.forEach((building,n)=>{const bx=x-w*.39+(n%6)*w*.155,by=y-h*.28+Math.floor(n/6)*h*.27;ctx.fillStyle='#f6e5a7';ctx.fillRect(bx-4,by-5,8,9);ctx.strokeStyle='#352b20';ctx.strokeRect(bx-4,by-5,8,9);});
+  const era=String((window.imperionCities||[]).find(city=>city.id===selectedCitySceneId)?.era||'Antiquité').toLowerCase();
+  const medieval=/moyen|médiéval/.test(era),modern=/moderne|industri|contemporain|futur/.test(era);
+  placed.forEach((building,n)=>{
+   const bx=x-w*.39+(n%6)*w*.155,by=y-h*.28+Math.floor(n/6)*h*.27;
+   const lv=Math.max(1,Math.min(10,Number(building.level)||1));
+   const bw=8+Math.min(5,lv)*.65,bh=7+Math.min(6,lv)*.75;
+   const palette={
+    house:{wall:'#d9c39b',roof:'#9b5942',accent:'#5b4431'},
+    market:{wall:'#d8d0b4',roof:'#527f9a',accent:'#8b6a43'},
+    workshop:{wall:'#aaa39a',roof:'#766d68',accent:'#4d4945'},
+    farm:{wall:'#c8bb8d',roof:'#8a9d57',accent:'#657b43'}
+   };
+   const look=palette[building.building_type]||palette.house;
+   // Ombre et volume de façade.
+   ctx.fillStyle='#18201b';ctx.globalAlpha=.5;ctx.fillRect(bx-bw/2+2,by+bh/2,bw+4,3);ctx.globalAlpha=1;
+   ctx.fillStyle=look.wall;ctx.fillRect(bx-bw/2,by-bh/2,bw,bh);
+   ctx.strokeStyle='#302b25';ctx.lineWidth=.8;ctx.strokeRect(bx-bw/2,by-bh/2,bw,bh);
+   // Toit distinct selon le type de bâtiment et l'époque.
+   ctx.fillStyle=look.roof;ctx.beginPath();
+   if(modern){ctx.rect(bx-bw*.62,by-bh*.72,bw*1.24,bh*.3);}
+   else if(medieval){ctx.moveTo(bx-bw*.7,by-bh*.35);ctx.lineTo(bx,by-bh*1.05);ctx.lineTo(bx+bw*.7,by-bh*.35);}
+   else{ctx.moveTo(bx-bw*.65,by-bh*.35);ctx.lineTo(bx,by-bh*.88);ctx.lineTo(bx+bw*.65,by-bh*.35);}
+   ctx.closePath();ctx.fill();
+   // Ouvertures, vitrines et cheminée selon l'usage.
+   if(building.building_type==='market'){
+    ctx.fillStyle='#f0d99a';ctx.fillRect(bx-bw*.38,by-bh*.05,bw*.76,bh*.2);
+    ctx.strokeStyle=look.accent;ctx.beginPath();ctx.moveTo(bx-bw*.5,by-bh*.05);ctx.lineTo(bx+bw*.5,by-bh*.05);ctx.stroke();
+   }else if(building.building_type==='workshop'){
+    ctx.fillStyle='#51443a';ctx.fillRect(bx+bw*.22,by-bh*.18,bw*.18,bh*.68);
+    ctx.fillStyle='#6b6258';ctx.fillRect(bx-bw*.42,by-bh*1.12,bw*.2,bh*.5);
+   }else if(building.building_type==='farm'){
+    ctx.fillStyle='#f4e3bd';ctx.fillRect(bx-bw*.15,by,bw*.3,bh*.5);
+    ctx.strokeStyle='#657b43';ctx.beginPath();ctx.moveTo(bx+bw*.6,by+bh*.4);ctx.lineTo(bx+bw*.95,by+bh*.1);ctx.stroke();
+   }else{
+    ctx.fillStyle='#594a36';ctx.fillRect(bx-bw*.12,by+bh*.05,bw*.24,bh*.45);
+    ctx.fillStyle='#b9d1d2';ctx.fillRect(bx-bw*.38,by-bh*.05,bw*.18,bh*.2);
+   }
+   if(lv>=3){ctx.fillStyle=look.accent;ctx.fillRect(bx+bw*.28,by-bh*.95,bw*.13,bh*.42);}
+   if(lv>=6){ctx.fillStyle='#d9bd79';ctx.fillRect(bx-bw*.08,by-bh*1.22,bw*.16,bh*.24);}
+  });
   ctx.fillStyle='#f4e3bd';ctx.font='10px Inter,system-ui,sans-serif';ctx.fillText('Bâtiments construits : '+placed.length,x,y+h/2+34);
   ctx.fillStyle='#fff';ctx.font='bold 12px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(c[3]+' · NIVEAU '+level,x,y+h/2+18);
  });
