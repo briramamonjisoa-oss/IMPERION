@@ -597,6 +597,18 @@ db.exec(`
     updated_at INTEGER NOT NULL,
     UNIQUE(upheaval_id,territory_id)
   );
+  CREATE TABLE IF NOT EXISTS civil_war_interventions (
+    id TEXT PRIMARY KEY,
+    upheaval_id TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    supporting_country TEXT NOT NULL,
+    faction_id TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    unit_group_id TEXT NOT NULL,
+    unit_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    created_at INTEGER NOT NULL
+  );
 `);
 
 
@@ -2525,6 +2537,7 @@ function getSnapshot() {
   const civilWarFactions=db.prepare("SELECT * FROM civil_war_factions ORDER BY created_at DESC").all();
   const civilWarForces=db.prepare("SELECT * FROM civil_war_forces WHERE quantity>0 ORDER BY territory_id,faction_id").all();
   const civilWarFronts=db.prepare("SELECT * FROM civil_war_fronts ORDER BY updated_at DESC LIMIT 500").all();
+  const civilWarInterventions=db.prepare("SELECT * FROM civil_war_interventions ORDER BY created_at DESC LIMIT 200").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2540,7 +2553,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2708,6 +2721,46 @@ const server = http.createServer((req, res) => {
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/civil-war/intervention"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||"");
+        const side=input.side;
+        const territoryId=String(input.territoryId||"");
+        const quantity=Math.floor(Number(input.quantity));
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if(!owner||!group||group.country_code!==owner.country_code||!countries.some(country=>country.code===target)||target===owner.country_code||!["government","rebel"].includes(side)||!Number.isInteger(quantity)||quantity<1||quantity>group.quantity)
+          return json(res,400,{error:"Intervention militaire invalide."});
+        const alliance=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='alliance' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
+          .get(owner.country_code,target,target,owner.country_code);
+        if(!alliance)return json(res,403,{error:"Une alliance active avec le pays concerné est nécessaire."});
+        const engaged=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?) LIMIT 1").get(group.id,group.id);
+        if(engaged)return json(res,409,{error:"Ce groupe est déjà engagé dans une bataille."});
+        const upheaval=db.prepare("SELECT * FROM political_upheavals WHERE country_code=? AND upheaval_type='civil_war' AND status='active'").get(target);
+        if(!upheaval)return json(res,409,{error:"Ce pays ne connaît pas de guerre civile active."});
+        const front=db.prepare("SELECT * FROM civil_war_fronts WHERE upheaval_id=? AND territory_id=? AND status NOT IN ('government_victory','rebel_victory','abandoned')").get(upheaval.id,territoryId);
+        if(!front)return json(res,404,{error:"Aucun front actif dans cette province."});
+        const factionId=side==="government"?front.government_faction_id:front.rebel_faction_id;
+        const now=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=? AND quantity>=?").run(quantity,group.id,quantity);
+          const foreignUnitType="expeditionary:"+owner.country_code+":"+group.unit_type;
+          db.prepare("INSERT INTO civil_war_forces(id,faction_id,country_code,territory_id,unit_type,quantity,morale,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(faction_id,territory_id,unit_type) DO UPDATE SET quantity=quantity+excluded.quantity,updated_at=excluded.updated_at")
+            .run(crypto.randomUUID(),factionId,owner.country_code,territoryId,foreignUnitType,quantity,75,now);
+          db.prepare("INSERT INTO civil_war_interventions(id,upheaval_id,target_country,supporting_country,faction_id,territory_id,unit_group_id,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .run(crypto.randomUUID(),upheaval.id,target,owner.country_code,factionId,territoryId,group.id,group.unit_type,quantity,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('civil_war.foreign_intervention',?,?)")
+            .run(JSON.stringify({upheavalId:upheaval.id,targetCountry:target,supportingCountry:owner.country_code,side,territoryId,unitType:group.unit_type,quantity}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,side,quantity,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Intervention militaire impossible."});}
+    });return;
   }
   if (req.method === "POST" && url.pathname === "/api/diplomacy") {
     let body="";

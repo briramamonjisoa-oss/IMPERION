@@ -21,6 +21,8 @@ function resolveCivilWarFront(governmentStrength, rebelStrength) {
   const rebels = Math.max(0, Math.floor(Number(rebelStrength) || 0));
   const losses = (strength, rate) => strength > 0 ? Math.min(strength, Math.max(1, Math.floor(strength * rate))) : 0;
   if (rebels === 0 && government === 0) return { governmentLosses: 0, rebelLosses: 0, controller: null, status: "abandoned" };
+  if (rebels === 0) return { governmentLosses: 0, rebelLosses: 0, controller: "government", status: "government_victory" };
+  if (government === 0) return { governmentLosses: 0, rebelLosses: 0, controller: "rebel", status: "rebel_victory" };
   if (rebels > government * 1.2) return { governmentLosses: losses(government, 0.08), rebelLosses: losses(rebels, 0.02), controller: "rebel", status: "rebel_advantage" };
   if (government > rebels * 1.2) return { governmentLosses: losses(government, 0.02), rebelLosses: losses(rebels, 0.08), controller: "government", status: "government_advantage" };
   return { governmentLosses: losses(government, 0.03), rebelLosses: losses(rebels, 0.03), controller: null, status: "contested" };
