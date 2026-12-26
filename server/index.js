@@ -800,6 +800,15 @@ function advanceAI(timestamp) {
         else if(!hasTower&&canAfford("watchtower")){buildingType="watchtower";buildTerritory=aiCity.territory_id;}
         else if(!hasWall&&canAfford("stone_wall")){buildingType="stone_wall";buildTerritory=aiCity.territory_id;}
       }
+      const aiAtWarForIndustry=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code,ai.country_code));
+      const hasBarracks=db.prepare("SELECT 1 FROM construction WHERE country_code=? AND building_type='barracks' AND completed=1 LIMIT 1").get(ai.country_code);
+      const hasArmory=db.prepare("SELECT 1 FROM construction WHERE country_code=? AND building_type='armory' AND completed=1 LIMIT 1").get(ai.country_code);
+      if(aiCity&&!hasBarracks&&(aiAtWarForIndustry||infantry<3)&&canAfford("barracks")){
+        buildingType="barracks";buildTerritory=aiCity.territory_id;
+      }else if(aiCity&&hasBarracks&&!hasArmory&&aiAtWarForIndustry&&canAfford("armory")){
+        const aiEra=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(ai.country_code)?.era||0;
+        if(aiEra>=2){buildingType="armory";buildTerritory=aiCity.territory_id;}
+      }
       if(buildingType){
         const spec=BUILDINGS[buildingType];
         if(Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
@@ -1010,6 +1019,21 @@ function advanceAI(timestamp) {
         }
       }
     }
+    db.prepare("INSERT OR IGNORE INTO country_military_industry(country_code,last_tick_at) VALUES(?,?)").run(ai.country_code,timestampNow);
+    const aiIndustry=db.prepare("SELECT * FROM country_military_industry WHERE country_code=?").get(ai.country_code);
+    const aiIndustryHours=Math.max(0,Math.floor((timestampNow-aiIndustry.last_tick_at)/3_600_000));
+    if(aiIndustryHours>0){
+      const factories=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 AND building_type IN ('armory','foundry','motor_works') GROUP BY building_type").all(ai.country_code);
+      const factoryCounts=Object.fromEntries(factories.map(row=>[row.building_type,row.count]));
+      const metallurgy=db.prepare("SELECT level FROM military_technologies WHERE country_code=? AND technology='metallurgy'").get(ai.country_code)?.level||0;
+      const engineering=db.prepare("SELECT level FROM military_technologies WHERE country_code=? AND technology='engineering'").get(ai.country_code)?.level||0;
+      const weapons=(factoryCounts.armory||0)*(2+metallurgy)*aiIndustryHours;
+      const armor=(factoryCounts.armory||0)*(1+Math.floor(metallurgy/2))*aiIndustryHours;
+      const artillery=Math.floor((factoryCounts.foundry||0)*aiIndustryHours*(1+engineering)/5);
+      const vehicles=Math.floor((factoryCounts.motor_works||0)*aiIndustryHours*(1+engineering)/4);
+      db.prepare("UPDATE country_military_industry SET weapons=weapons+?,armor=armor+?,artillery=artillery+?,vehicles=vehicles+?,last_tick_at=? WHERE country_code=?")
+        .run(weapons,armor,artillery,vehicles,aiIndustry.last_tick_at+aiIndustryHours*3_600_000,ai.country_code);
+    }
     const army=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM unit_groups WHERE country_code=? GROUP BY unit_type").all(ai.country_code);
     const armyCounts=Object.fromEntries(army.map(unit=>[unit.unit_type,unit.quantity]));
     const personality=ai.personality||"balanced";
@@ -1019,14 +1043,29 @@ function advanceAI(timestamp) {
     const unitSpec=UNITS[preferredUnit];
     const unitTarget=atWar?24:12;
     const preferredCount=armyCounts[preferredUnit]||0;
+    const currentEra=db.prepare("SELECT era FROM country_eras WHERE country_code=?").get(ai.country_code)?.era||0;
+    const requiredEra={villager:0,infantry:0,archer:0,cavalry:1,scout:0}[preferredUnit]||0;
+    const hasMilitaryBarracks=Boolean(db.prepare("SELECT 1 FROM construction WHERE country_code=? AND building_type='barracks' AND completed=1 LIMIT 1").get(ai.country_code));
+    const militaryIndustry=db.prepare("SELECT weapons,armor FROM country_military_industry WHERE country_code=?").get(ai.country_code)||{weapons:0,armor:0};
+    const equipmentPerUnit=preferredUnit==="infantry"||preferredUnit==="archer"?{weapons:1,armor:0}:preferredUnit==="cavalry"?{weapons:0,armor:2}:{weapons:0,armor:0};
+    const equipmentCapacity=Math.min(
+      equipmentPerUnit.weapons?Math.floor(militaryIndustry.weapons/equipmentPerUnit.weapons):Infinity,
+      equipmentPerUnit.armor?Math.floor(militaryIndustry.armor/equipmentPerUnit.armor):Infinity
+    );
+    const recruitAllowed=preferredUnit==="villager"||(hasMilitaryBarracks&&currentEra>=requiredEra);
     const affordableCount=Math.min(3,unitTarget-preferredCount,
-      ...Object.entries(unitSpec.cost).map(([resource,cost])=>Math.floor(economy[resource]/cost)));
-    if(activeRecruit===0&&preferredCount<unitTarget&&population.population>100&&affordableCount>0){
+      ...Object.entries(unitSpec.cost).map(([resource,cost])=>Math.floor(economy[resource]/cost)),
+      equipmentCapacity);
+    if(activeRecruit===0&&preferredCount<unitTarget&&population.population>100&&affordableCount>0&&recruitAllowed){
       const count=affordableCount,id=crypto.randomUUID();
       db.prepare("INSERT INTO recruitment(id,country_code,unit_type,quantity,started_at,completes_at) VALUES(?,?,?,?,?,?)")
         .run(id,ai.country_code,preferredUnit,count,timestampNow,timestampNow+unitSpec.duration*1000*count);
       for(const [resource,cost] of Object.entries(unitSpec.cost))
         db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost*count,ai.country_code);
+      if(preferredUnit!=="villager"){
+        db.prepare("UPDATE country_military_industry SET weapons=weapons-?,armor=armor-? WHERE country_code=?")
+          .run(equipmentPerUnit.weapons*count,equipmentPerUnit.armor*count,ai.country_code);
+      }
       db.prepare("UPDATE country_population SET population=population-? WHERE country_code=?").run(count*unitSpec.population,ai.country_code);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.recruitment',?,?)")
         .run(JSON.stringify({countryCode:ai.country_code,unitType:preferredUnit,quantity:count,atWar,personality}),timestampNow);
