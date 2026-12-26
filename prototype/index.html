@@ -212,7 +212,32 @@ function drawTile(x,y,t){
  }
 }
 function projectGeo(lon,lat){return{x:W*(lon+180)/360,y:H*(90-lat)/180}}
+let selectedCitySceneId=null,selectedCityDistrictId=null;
+function citySceneLayout(){
+ const ds=worldCityDistricts.filter(d=>d.city_id===selectedCitySceneId);
+ const spots=[{x:W*.32,y:H*.30},{x:W*.68,y:H*.30},{x:W*.32,y:H*.70},{x:W*.68,y:H*.70}];
+ return ds.map((district,i)=>({district,x:spots[i].x,y:spots[i].y,w:W*.28,h:H*.25}));
+}
+function drawCityScene(){
+ const city=(window.imperionCities||[]).find(c=>c.id===selectedCitySceneId);
+ if(!city){selectedCitySceneId=null;return;}
+ ctx.fillStyle='#18252b';ctx.fillRect(0,0,W,H);ctx.fillStyle='#39483e';ctx.fillRect(0,H*.12,W,H*.76);
+ ctx.strokeStyle='#594d3d';ctx.lineWidth=24;ctx.beginPath();ctx.moveTo(W*.5,H*.12);ctx.lineTo(W*.5,H*.88);ctx.moveTo(W*.12,H*.5);ctx.lineTo(W*.88,H*.5);ctx.stroke();
+ ctx.strokeStyle='#d5c49c';ctx.lineWidth=1.5;ctx.setLineDash([8,8]);ctx.stroke();ctx.setLineDash([]);
+ const colors={residential:['#806b55','#d9c39b','#9b5942','RÉSIDENTIEL'],commercial:['#527783','#d8d0b4','#527f9a','COMMERCIAL'],industrial:['#665d59','#aaa39a','#766d68','INDUSTRIEL'],agricultural:['#657b54','#c8bb8d','#8a9d57','AGRICOLE']};
+ citySceneLayout().forEach(({district,x,y,w,h})=>{
+  const c=colors[district.district_type]||colors.residential,level=Math.max(1,Number(district.level)||1);
+  ctx.fillStyle=c[0];ctx.fillRect(x-w/2,y-h/2,w,h);ctx.strokeStyle=selectedCityDistrictId===district.id?'#ffe08a':'#1c2727';ctx.lineWidth=selectedCityDistrictId===district.id?4:2;ctx.strokeRect(x-w/2,y-h/2,w,h);
+  const count=Math.min(18,4+Math.floor(level*1.4));
+  for(let n=0;n<count;n++){const col=n%6,row=Math.floor(n/6),bx=x-w*.39+col*w*.155,by=y-h*.28+row*h*.27;ctx.fillStyle=c[1];ctx.fillRect(bx-8,by-7,16,14);ctx.fillStyle=c[2];ctx.beginPath();ctx.moveTo(bx-10,by-6);ctx.lineTo(bx,by-14);ctx.lineTo(bx+10,by-6);ctx.closePath();ctx.fill();}
+  ctx.fillStyle='#fff';ctx.font='bold 12px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(c[3]+' · NIVEAU '+level,x,y+h/2+18);
+ });
+ ctx.fillStyle='#d9bd79';ctx.fillRect(W*.5-32,H*.5-23,64,46);ctx.fillStyle='#8c543b';ctx.beginPath();ctx.moveTo(W*.5-38,H*.5-23);ctx.lineTo(W*.5,H*.5-52);ctx.lineTo(W*.5+38,H*.5-23);ctx.fill();
+ ctx.fillStyle='#fff0c8';ctx.font='bold 22px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,W*.5,38);
+ ctx.font='12px Inter,system-ui,sans-serif';ctx.fillStyle='#d4ded8';ctx.fillText('VUE URBAINE SCHÉMATIQUE · Touchez un quartier pour le sélectionner',W*.5,60);
+}
 function drawWorldMap(){
+ if(selectedCitySceneId){drawCityScene();return;}
  ctx.fillStyle='#101820';ctx.fillRect(0,0,W,H);
  ctx.strokeStyle='#263640';ctx.lineWidth=1;
  for(let lon=-150;lon<=180;lon+=30){let x=projectGeo(lon,0).x;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
@@ -565,6 +590,10 @@ if(urbanSceneRect&&selectedBattleId){
  buildings.forEach((building,index)=>{const slot=slots[index%slots.length],bx=urbanSceneRect.x+urbanSceneRect.w*slot[0],by=urbanSceneRect.y+urbanSceneRect.h*slot[1],distance=Math.hypot(p.x-bx,p.y-by);if(distance<15&&distance<best){hit=building;best=distance}});
  if(hit){selectedUrbanBuildingId=hit.building_id;window.selectedUrbanBuildingId=hit.building_id;window.selectedUrbanBattleId=selectedBattleId;const own=hit.country_code===($('countrySelect')?.value||'');const stationed=worldBattleUrbanBuildingGarrisons.filter(g=>g.battle_id===selectedBattleId&&g.building_id===hit.building_id);const total=stationed.reduce((n,g)=>n+g.quantity,0);const caps={watchtower:12,palisade:12,stone_wall:20,curtain_wall:24,gatehouse:16,fortress:50,bastion:24};const cap=caps[hit.building_type]||0;$('urbanBuildingPanel').textContent=(hit.building_type||'Bâtiment')+' · '+(own?'Votre bâtiment':'Bâtiment adverse')+' · Durabilité '+hit.durability+'% · Niveau '+hit.level+' · Garnison '+total+'/'+cap+' ('+stationed.map(g=>g.unit_type+' '+g.quantity).join(', ')+')';$('urbanBuildingAttack').disabled=own||Number(hit.durability)<=0;$('urbanBuildingDefend').disabled=!own;$('urbanGarrisonDeploy').disabled=!own||!cap||!$('urbanGarrisonSource').value||Number(hit.durability)<=0;draw();return;}
 }
+if(selectedCitySceneId&&button!==2){
+ const hit=citySceneLayout().find(item=>Math.abs(p.x-item.x)<=item.w/2&&Math.abs(p.y-item.y)<=item.h/2);
+ if(hit){selectedCityDistrictId=hit.district.id;$('status').textContent='Quartier sélectionné : '+hit.district.district_type+' · Niveau '+hit.district.level+'.';draw();return;}
+}
 if(mapMode&&button!==2){
  if(tacticalCommandMode){
   const country=$('countrySelect')?.value||'',lon=p.x/W*360-180,lat=90-p.y/H*180;
@@ -621,7 +650,7 @@ let q=world(p.x,p.y);if(button===2){unit.target={x:q.x,y:q.y};$('status').textCo
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('wheel',e=>{e.preventDefault();let old=zoom;zoom=Math.max(.55,Math.min(2.2,zoom*(e.deltaY<0?1.12:.89)));draw()},{passive:false});
 cam.x=cols*tile/2;cam.y=rows*tile/2;
-$('worldMapToggle').addEventListener('click',()=>{mapMode=!mapMode;$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays pour le sélectionner.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
+$('worldMapToggle').addEventListener('click',()=>{if(selectedCitySceneId){selectedCitySceneId=null;selectedCityDistrictId=null;mapMode=true;}else{mapMode=!mapMode;}$('worldMapToggle').textContent=mapMode?'Revenir au terrain':'Voir la carte du monde';$('status').textContent=mapMode?'Carte mondiale : touchez un pays ou ouvrez une ville.':'Terrain local : sélectionnez et déplacez vos unités.';draw()});
 fetch('/data/countries-110m.geojson').then(r=>{if(!r.ok)throw new Error('GeoJSON indisponible');return r.json()}).then(data=>{geoFeatures=data.features||[];draw()}).catch(()=>{$('status').textContent='Carte mondiale indisponible : vérifiez le fichier géographique.'});
 fetch('/data/populated-places-110m.geojson').then(r=>{if(!r.ok)throw new Error('Villes indisponibles');return r.json()}).then(data=>{geoPlaces=data.features||[];draw()}).catch(()=>{});
 fetch('/data/admin1-50m.geojson').then(r=>{if(!r.ok)throw new Error('Provinces indisponibles');return r.json()}).then(data=>{provinceFeatures=data.features||[];draw();window.imperionView?.refresh()}).catch(()=>{});
@@ -784,7 +813,7 @@ resize();requestAnimationFrame(loop);
    'Population : '+Number(city.population).toLocaleString('fr-FR')+' / '+capacity.toLocaleString('fr-FR')+' habitants<br>'+
    'Bonheur : '+Number(city.happiness??65)+' % · Prospérité : '+city.prosperity+' %<br>'+
    'Ère : '+city.era+'<br>'+
-   'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent')+'<br><b>Quartiers urbains</b>'+districtMarkup;
+   'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent')+'<br><b>Quartiers urbains</b>'+districtMarkup+'<br><button type="button" data-open-city="'+city.id+'">Ouvrir la ville</button>';
  }
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
@@ -1035,6 +1064,7 @@ $('recruitButton').addEventListener('click',async()=>{
  $('provinceEconomySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderProvinceEconomy(window.lastImperionSnapshot,(window.lastImperionSnapshot.territories||[]).filter(t=>t.owner_country===selectedCountry))});
  $('citySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderCities(window.lastImperionSnapshot)});
  $('cityInfo').addEventListener('click',async event=>{
+  const openButton=event.target.closest('[data-open-city]');if(openButton){selectedCitySceneId=openButton.dataset.openCity;selectedCityDistrictId=null;mapMode=true;$('worldMapToggle').textContent='Revenir à la carte';draw();return;}
   const button=event.target.closest('[data-city-district]');if(!button)return;
   button.disabled=true;
   try{
