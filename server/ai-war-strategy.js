@@ -1,0 +1,46 @@
+"use strict";
+
+const DEFENSE_POWER = Object.freeze({
+  palisade: 15,
+  stone_wall: 35,
+  watchtower: 20,
+  fortress: 80,
+  gatehouse: 45,
+  curtain_wall: 55,
+  bastion: 65
+});
+
+const UNIT_POWER = Object.freeze({
+  villager: 1,
+  infantry: 5,
+  archer: 4,
+  cavalry: 7,
+  scout: 2
+});
+
+function calculateTerritoryDefenseScore(garrisons = [], buildings = []) {
+  const garrisonPower = garrisons.reduce((total, garrison) => {
+    const quantity = Math.max(0, Number(garrison.quantity ?? garrison.soldiers ?? 0));
+    return total + quantity * (UNIT_POWER[garrison.unit_type ?? garrison.unitType] || 0);
+  }, 0);
+
+  const buildingPower = buildings.reduce((total, building) => {
+    const type = building.building_type ?? building.type;
+    const basePower = DEFENSE_POWER[type] || 0;
+    const durability = Math.max(0, Math.min(100, Number(building.durability ?? 100)));
+    return total + basePower * durability / 100;
+  }, 0);
+
+  return garrisonPower + buildingPower;
+}
+
+function scoreAIAttackTarget({ distance = 0, defenseScore = 0, isCapital = false } = {}) {
+  return Number(distance || 0) + Number(defenseScore || 0) * 0.12 - (isCapital ? 4 : 0);
+}
+
+module.exports = {
+  DEFENSE_POWER,
+  UNIT_POWER,
+  calculateTerritoryDefenseScore,
+  scoreAIAttackTarget
+};
