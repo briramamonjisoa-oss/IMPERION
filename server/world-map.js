@@ -25,4 +25,35 @@ function buildCountryMap(source) {
   return { projection: "equirectangular", features };
 }
 
-module.exports = { buildCountryMap };
+function buildCityMap(source) {
+  const features = (source && Array.isArray(source.features) ? source.features : [])
+    .map(feature => {
+      const properties = feature?.properties || {};
+      const coordinates = feature?.geometry?.coordinates || [];
+      const lon = Number(coordinates[0] ?? properties.LONGITUDE);
+      const lat = Number(coordinates[1] ?? properties.LATITUDE);
+      const name = String(properties.NAME_FR || properties.NAME || "").trim();
+      const countryCode = String(properties.ISO_A2 || "");
+      if (!name || !countryCode || countryCode === "-99" ||
+          !Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+
+      return {
+        name,
+        countryCode,
+        countryName: String(properties.ADM0NAME || properties.SOV0NAME || ""),
+        isCapital: Number(properties.ADM0CAP) === 1,
+        isCapitalAlternative: Number(properties.CAPALT) === 1,
+        featureClass: String(properties.FEATURECLA || ""),
+        population: Math.max(0, Number(properties.POP_MAX) || 0),
+        lon,
+        lat
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => Number(b.isCapital) - Number(a.isCapital) ||
+      b.population - a.population || a.name.localeCompare(b.name, "fr"));
+
+  return { projection: "equirectangular", features };
+}
+
+module.exports = { buildCountryMap, buildCityMap };
