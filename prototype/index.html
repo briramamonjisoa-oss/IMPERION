@@ -329,7 +329,41 @@ function drawCityScene(){
   ctx.fillStyle='#f4e3bd';ctx.font='10px Inter,system-ui,sans-serif';ctx.fillText('Bâtiments construits : '+placed.length,x,y+h/2+34);
   ctx.fillStyle='#fff';ctx.font='bold 12px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(c[3]+' · NIVEAU '+level,x,y+h/2+18);
  });
- ctx.fillStyle='#d9bd79';ctx.fillRect(W*.5-32,H*.5-23,64,46);ctx.fillStyle='#8c543b';ctx.beginPath();ctx.moveTo(W*.5-38,H*.5-23);ctx.lineTo(W*.5,H*.5-52);ctx.lineTo(W*.5+38,H*.5-23);ctx.fill();
+ // Monument emblématique central : son style suit l'époque de la ville.
+ const landmarkEra=/futur/.test(cityEra)?'future':/moderne|industri|contemporain/.test(cityEra)?'modern':medievalRoad?'medieval':'ancient';
+ const landmarkLevel=Math.max(1,Math.min(10,Number(city.level)||1));
+ const lx=W*.5,ly=H*.5-2,scale=1+Math.min(landmarkLevel-1,9)*.055;
+ ctx.save();ctx.translate(lx,ly);ctx.scale(scale,scale);
+ ctx.fillStyle='#1b241f';ctx.globalAlpha=.45;ctx.fillRect(-42,23,84,7);ctx.globalAlpha=1;
+ if(landmarkEra==='ancient'){
+  // Temple à colonnes et fronton.
+  ctx.fillStyle='#cbb98e';ctx.fillRect(-34,-8,68,31);
+  ctx.fillStyle='#e2d3ad';ctx.beginPath();ctx.moveTo(-42,-8);ctx.lineTo(0,-34);ctx.lineTo(42,-8);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#8b7654';for(let x=-25;x<=25;x+=17)ctx.fillRect(x-3,-5,6,27);
+  ctx.fillStyle='#d8c49a';ctx.fillRect(-39,20,78,5);
+ }else if(landmarkEra==='medieval'){
+  // Château fort avec tours crénelées.
+  ctx.fillStyle='#9b927f';ctx.fillRect(-30,-7,60,31);
+  ctx.fillRect(-43,-22,17,47);ctx.fillRect(26,-22,17,47);
+  ctx.fillStyle='#756d61';ctx.fillRect(-43,-27,17,7);ctx.fillRect(26,-27,17,7);
+  ctx.fillStyle='#c3b79d';ctx.fillRect(-8,5,16,19);
+  ctx.fillStyle='#4b453d';ctx.fillRect(-5,11,10,13);
+ }else if(landmarkEra==='modern'){
+  // Hôtel de ville / monument civique à coupole.
+  ctx.fillStyle='#d1c5a6';ctx.fillRect(-34,-8,68,32);
+  ctx.fillStyle='#a18a69';ctx.fillRect(-40,19,80,5);
+  ctx.fillStyle='#b9aa89';ctx.beginPath();ctx.arc(0,-8,20,Math.PI,0);ctx.fill();
+  ctx.fillStyle='#77634a';ctx.fillRect(-3,-34,6,8);
+  ctx.fillStyle='#e8ddc1';for(let x=-22;x<=22;x+=11)ctx.fillRect(x-2,0,4,13);
+ }else{
+  // Tour civique futuriste avec plateforme lumineuse.
+  ctx.fillStyle='#426b83';ctx.fillRect(-22,-17,44,41);
+  ctx.fillStyle='#72c9d4';ctx.fillRect(-13,-30,26,13);
+  ctx.fillStyle='#b8f5f0';ctx.fillRect(-3,-43,6,13);
+  ctx.fillStyle='#8fe7ef';ctx.globalAlpha=.8;ctx.fillRect(-34,23,68,3);ctx.globalAlpha=1;
+  ctx.fillStyle='#c9faff';for(let x=-12;x<=12;x+=12)ctx.fillRect(x-2,-10,4,21);
+ }
+ ctx.restore();
  ctx.fillStyle='#fff0c8';ctx.font='bold 22px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,W*.5,38);
  ctx.font='12px Inter,system-ui,sans-serif';ctx.fillStyle='#d4ded8';ctx.fillText('VUE URBAINE SCHÉMATIQUE · Touchez un quartier pour le sélectionner',W*.5,60);
 }
