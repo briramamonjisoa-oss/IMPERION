@@ -1424,6 +1424,24 @@ function advanceWorld() {
         .run(JSON.stringify({territoryId:council.territory_id,countryCode:council.country_code,turnout,approval,result}),timestamp);
     })();
   }
+  // Resolve national elections after their seven-day campaign period.
+  const closingElections=db.prepare("SELECT * FROM national_elections WHERE status='open' AND closes_at<=?").all(timestamp);
+  for(const election of closingElections){
+    const candidates=db.prepare("SELECT c.*,p.name AS party_name FROM national_candidates c JOIN political_parties p ON p.id=c.party_id WHERE c.election_id=?").all(election.id);
+    if(!candidates.length){db.prepare("UPDATE national_elections SET status='completed' WHERE id=?").run(election.id);continue;}
+    const ranked=candidates.map(candidate=>{
+      const votes=db.prepare("SELECT COUNT(*) AS n FROM national_votes WHERE election_id=? AND candidate_id=?").get(election.id,candidate.id).n;
+      return {...candidate,score:votes*100+candidate.support*2};
+    }).sort((a,b)=>b.score-a.score);
+    const winner=ranked[0];
+    db.transaction(()=>{
+      db.prepare("UPDATE national_elections SET status='completed',winner_candidate_id=? WHERE id=?").run(winner.id,election.id);
+      db.prepare("INSERT INTO national_governments(country_code,party_id,president_name,approval,mandate_started_at) VALUES(?,?,?,?,?) ON CONFLICT(country_code) DO UPDATE SET party_id=excluded.party_id,president_name=excluded.president_name,approval=excluded.approval,mandate_started_at=excluded.mandate_started_at")
+        .run(election.country_code,winner.party_id,winner.candidate_name,Math.max(35,Math.min(85,winner.support)),timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.national_election',?,?)")
+        .run(JSON.stringify({countryCode:election.country_code,electionId:election.id,winner:winner.candidate_name,party:winner.party_name}),timestamp);
+    })();
+  }
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
@@ -2304,6 +2322,11 @@ function getSnapshot() {
   const liberatedGovernments=db.prepare("SELECT * FROM liberated_governments ORDER BY updated_at DESC").all();
   const regionalCouncils=db.prepare("SELECT * FROM regional_councils ORDER BY territory_id").all();
   const regionalElections=db.prepare("SELECT * FROM regional_elections ORDER BY held_at DESC LIMIT 100").all();
+  const politicalParties=db.prepare("SELECT * FROM political_parties ORDER BY popularity DESC,name").all();
+  const partyMembers=db.prepare("SELECT * FROM political_party_members").all();
+  const nationalElections=db.prepare("SELECT * FROM national_elections ORDER BY opened_at DESC LIMIT 100").all();
+  const nationalCandidates=db.prepare("SELECT * FROM national_candidates ORDER BY support DESC,candidate_name").all();
+  const nationalGovernments=db.prepare("SELECT * FROM national_governments ORDER BY country_code").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2319,7 +2342,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
