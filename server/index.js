@@ -517,7 +517,8 @@ const UNITS = {
   infantry: { label: "Fantassin", cost: { food: 60, gold: 15 }, population: 1, duration: 30 },
   archer: { label: "Archer", cost: { food: 45, wood: 25, gold: 10 }, population: 1, duration: 35 },
   cavalry: { label: "Cavalier", cost: { food: 80, gold: 35 }, population: 2, duration: 50 },
-  scout: { label: "Éclaireur", cost: { food: 35, gold: 10 }, population: 1, duration: 20 }
+  scout: { label: "Éclaireur", cost: { food: 35, gold: 10 }, population: 1, duration: 20 },
+  siege: { label: "Machine de siège", cost: { food: 100, wood: 100, iron: 80, gold: 50 }, population: 3, duration: 90 }
 };
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
@@ -841,11 +842,15 @@ function advanceAI(timestamp) {
     const army=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM unit_groups WHERE country_code=? GROUP BY unit_type").all(ai.country_code);
     const armyCounts=Object.fromEntries(army.map(unit=>[unit.unit_type,unit.quantity]));
     const personality=ai.personality||"balanced";
-    const preferredUnit=atWar&&personality==="military"&&economy.gold>=100?"cavalry":
+    const enemyFortified=atWar&&db.prepare("SELECT 1 FROM buildings b JOIN diplomacy d ON d.status='active' AND d.relation='war' AND ((d.from_country=? AND d.to_country=b.country_code) OR (d.to_country=? AND d.from_country=b.country_code)) WHERE b.durability>0 AND b.building_type IN ('palisade','stone_wall','curtain_wall','gatehouse','bastion','fortress') LIMIT 1")
+      .get(ai.country_code,ai.country_code);
+    const canProduceSiege=economy.food>=100&&economy.wood>=100&&economy.iron>=80&&economy.gold>=50;
+    const preferredUnit=atWar&&enemyFortified&&canProduceSiege&&(armyCounts.siege||0)<2?"siege":
+      atWar&&personality==="military"&&economy.gold>=100?"cavalry":
       personality==="industrial"&&economy.wood>=100?"archer":
       personality==="balanced"&&economy.wood>=80?"archer":"infantry";
     const unitSpec=UNITS[preferredUnit];
-    const unitTarget=atWar?24:12;
+    const unitTarget=preferredUnit==="siege"?2:atWar?24:12;
     const preferredCount=armyCounts[preferredUnit]||0;
     const affordableCount=Math.min(3,unitTarget-preferredCount,
       ...Object.entries(unitSpec.cost).map(([resource,cost])=>Math.floor(economy[resource]/cost)));
