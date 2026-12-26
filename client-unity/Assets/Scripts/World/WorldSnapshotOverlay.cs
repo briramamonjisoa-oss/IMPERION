@@ -22,6 +22,7 @@ namespace Imperion.Client
             public Economy[] economies;
             public Construction[] construction;
             public Recruitment[] recruitment;
+            public ConstructionWorker[] constructionWorkers;
         }
 
         [Serializable] private sealed class Economy
@@ -52,6 +53,15 @@ namespace Imperion.Client
             public int quantity;
             public bool completed;
             public long completes_at;
+        }
+
+        [Serializable] private sealed class ConstructionWorker
+        {
+            public string id;
+            public string construction_id;
+            public string group_id;
+            public string country_code;
+            public string status;
         }
 
         [Serializable] private sealed class UnitGroup
@@ -131,6 +141,8 @@ namespace Imperion.Client
         private Economy playerEconomy;
         private readonly List<Construction> playerConstructions = new List<Construction>();
         private readonly List<Recruitment> playerRecruitments = new List<Recruitment>();
+        private readonly List<UnitGroup> playerVillagers = new List<UnitGroup>();
+        private readonly List<ConstructionWorker> playerConstructionWorkers = new List<ConstructionWorker>();
         private Vector2 commandScrollPosition;
 
         private void Awake()
@@ -263,6 +275,8 @@ namespace Imperion.Client
             playerEconomy = null;
             playerConstructions.Clear();
             playerRecruitments.Clear();
+            playerVillagers.Clear();
+            playerConstructionWorkers.Clear();
             string activeCountry = countryCode.Trim().ToUpperInvariant();
             if (snapshot.economies != null)
                 foreach (Economy economy in snapshot.economies)
@@ -279,6 +293,14 @@ namespace Imperion.Client
                 foreach (Recruitment order in snapshot.recruitment)
                     if (order != null && order.country_code == activeCountry && !order.completed)
                         playerRecruitments.Add(order);
+            if (snapshot.units != null)
+                foreach (UnitGroup group in snapshot.units)
+                    if (group != null && group.country_code == activeCountry && group.unit_type == "villager" && group.quantity > 0)
+                        playerVillagers.Add(group);
+            if (snapshot.constructionWorkers != null)
+                foreach (ConstructionWorker worker in snapshot.constructionWorkers)
+                    if (worker != null && worker.country_code == activeCountry && worker.status == "working")
+                        playerConstructionWorkers.Add(worker);
         }
 
         private string FormatProgress(float progress)
@@ -465,6 +487,49 @@ namespace Imperion.Client
             }
         }
 
+        private async Task AssignVillagersAsync(string groupId, string constructionId)
+        {
+            if (sendingOrder || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.AssignConstructionWorkersAsync(groupId, constructionId);
+                statusMessage = "Villageois affectés au chantier. La durée de construction est réduite.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION worker assignment failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
+        private async Task StopVillagerWorkAsync(string groupId)
+        {
+            if (sendingOrder || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.StopConstructionWorkersAsync(groupId);
+                statusMessage = "Le groupe de villageois a cessé de travailler sur le chantier.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION worker stop failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
+        private ConstructionWorker FindWorkerForGroup(string groupId)
+        {
+            foreach (ConstructionWorker worker in playerConstructionWorkers)
+                if (worker.group_id == groupId) return worker;
+            return null;
+        }
+
         private async Task RecruitUnitAsync(string unitType, int quantity)
         {
             if (sendingOrder || !countryClaimed) return;
@@ -603,6 +668,36 @@ namespace Imperion.Client
                     GUILayout.Label("RECRUTEMENTS EN COURS");
                     foreach (Recruitment order in playerRecruitments)
                         GUILayout.Label(order.unit_type + " ×" + order.quantity);
+                }
+                if (playerConstructions.Count > 0)
+                {
+                    GUILayout.Label("MAIN-D'ŒUVRE DES CHANTIERS");
+                    if (playerVillagers.Count == 0)
+                        GUILayout.Label("Recrutez des villageois pour accélérer vos constructions.");
+                    foreach (Construction project in playerConstructions)
+                    {
+                        GUILayout.Label(project.building_type + " · " + project.territory_id);
+                        foreach (UnitGroup villagers in playerVillagers)
+                        {
+                            ConstructionWorker assigned = FindWorkerForGroup(villagers.id);
+                            if (assigned != null && assigned.construction_id == project.id)
+                            {
+                                GUILayout.BeginHorizontal();
+                                GUILayout.Label("Villageois ×" + villagers.quantity + " · au travail", GUILayout.Width(250f));
+                                if (GUILayout.Button("Arrêter", GUILayout.Width(95f)) && !sendingOrder)
+                                    _ = StopVillagerWorkAsync(villagers.id);
+                                GUILayout.EndHorizontal();
+                            }
+                            else if (assigned == null)
+                            {
+                                GUILayout.BeginHorizontal();
+                                GUILayout.Label("Villageois ×" + villagers.quantity, GUILayout.Width(250f));
+                                if (GUILayout.Button("Affecter", GUILayout.Width(95f)) && !sendingOrder)
+                                    _ = AssignVillagersAsync(villagers.id, project.id);
+                                GUILayout.EndHorizontal();
+                            }
+                        }
+                    }
                 }
                 GUILayout.Space(5f);
                 GUILayout.Label("RECRUTEMENT MILITAIRE");
