@@ -2544,6 +2544,49 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+
+  if (req.method === "POST" && url.pathname === "/api/city-district-upgrade") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const playerId = authenticatedPlayerId(req);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        if (!owner) return json(res,403,{error:"Connectez-vous pour développer un quartier."});
+        const district = db.prepare("SELECT d.*,c.country_code,c.territory_id FROM city_districts d JOIN cities c ON c.id=d.city_id WHERE d.id=?").get(input.districtId);
+        if (!district || district.country_code !== owner.country_code)
+          return json(res,403,{error:"Ce quartier n'appartient pas à votre pays."});
+        const control = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(district.territory_id);
+        if (!control || control.owner_country !== owner.country_code)
+          return json(res,403,{error:"Vous devez contrôler la province de cette ville."});
+        if (district.level >= 10) return json(res,409,{error:"Ce quartier a déjà atteint le niveau maximal."});
+        const costsByType = {
+          residential:{wood:30,stone:10,gold:5},
+          commercial:{wood:25,stone:15,gold:10},
+          industrial:{wood:40,stone:25,gold:10},
+          agricultural:{wood:20,stone:10,gold:5}
+        };
+        const multiplier = district.level;
+        const costs = Object.fromEntries(Object.entries(costsByType[district.district_type]).map(([key,value])=>[key,value*multiplier]));
+        ensureEconomy(owner.country_code);
+        const now = Date.now();
+        db.transaction(() => {
+          for (const [resource,cost] of Object.entries(costs)) {
+            const debit=db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=? AND "+resource+">=?").run(cost,owner.country_code,cost);
+            if (debit.changes !== 1) throw new Error("Ressources insuffisantes : "+resource);
+          }
+          db.prepare("UPDATE city_districts SET level=? WHERE id=? AND level=?").run(district.level+1,district.id,district.level);
+          db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+1) WHERE id=?").run(district.city_id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.district_upgraded',?,?)")
+            .run(JSON.stringify({districtId:district.id,cityId:district.city_id,countryCode:owner.country_code,districtType:district.district_type,level:district.level+1,cost:costs}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,districtId:district.id,level:district.level+1,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/province-upgrade") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
