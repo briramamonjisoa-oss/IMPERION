@@ -58,6 +58,9 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="repairDisasterBuilding" disabled>Réparer / reconstruire le bâtiment</button>
 <div id="disasterRepairStatus" class="statusline" aria-live="polite">Les hôpitaux et administrations locales réduisent le coût des réparations.</div>
 </div>
+<div class="online"><h2>RESSOURCES NATURELLES</h2>
+<div id="naturalResourcesInfo" class="statusline">Réserves, exploitation et renouvellement des ressources.</div>
+</div>
 <div class="online"><h2>POPULATION CIVILE</h2>
 <div id="demographyInfo" class="statusline">Naissances, migrations, emploi, santé et éducation seront calculés pour chaque ville.</div>
 </div>
@@ -1046,6 +1049,14 @@ resize();requestAnimationFrame(loop);
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   renderProvinceEconomy(snapshot,ownTerritories);
   renderCities(snapshot);
+  const resourceNodes=snapshot.naturalResources||[];
+  $('naturalResourcesInfo').textContent=resourceNodes.length?resourceNodes.map(node=>{
+    const territory=(snapshot.territories||[]).find(t=>t.territory_id===node.territory_id);
+    const province=provinceLabel(node.territory_id||'Zone maritime');
+    const status=node.remaining_amount<=0?'Épuisé':node.remaining_amount<node.initial_amount*0.2?'Réserve faible':'Disponible';
+    return node.name+' · '+province+' · '+node.remaining_amount.toLocaleString('fr-FR')+'/'+node.initial_amount.toLocaleString('fr-FR')+' · '+(node.renewable?'renouvelable':'non renouvelable')+' · '+status+(territory?' · '+(territory.owner_country||'Neutre'):'');
+  }).join(' | '):'Aucun gisement chargé.';
+
   const ownedCities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry);
   const demographics=snapshot.cityDemographics||[];
   $('demographyInfo').textContent=ownedCities.length?ownedCities.map(city=>{
