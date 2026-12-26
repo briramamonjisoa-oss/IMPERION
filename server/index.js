@@ -9,6 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
+const { assessPoliticalCrisis } = require("./political-stability");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -537,6 +538,18 @@ db.exec(`
     result TEXT NOT NULL CHECK(result IN ('renewed','contested')),
     next_election_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS national_political_crises (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK(severity IN ('moderate','severe')),
+    cause TEXT NOT NULL CHECK(cause IN ('legitimacy','stability')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','resolved')),
+    started_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS one_active_political_crisis_per_country
+    ON national_political_crises(country_code) WHERE status='active';
 `);
 
 
@@ -2224,6 +2237,25 @@ function advanceWorld() {
     const legitimacy=Math.max(0,Math.min(100,Math.round(metrics.prosperity*0.35+metrics.happiness*0.35+metrics.development*0.15+metrics.administration*3)));
     const stability=Math.max(0,Math.min(100,Math.round(metrics.prosperity*0.35+metrics.happiness*0.3+metrics.development*0.15+metrics.administration*4+20)));
     db.prepare("UPDATE country_governments SET legitimacy=?,stability=?,updated_at=? WHERE country_code=?").run(legitimacy,stability,timestamp,state.country_code);
+    const assessment=assessPoliticalCrisis(legitimacy,stability);
+    const activeCrisis=db.prepare("SELECT * FROM national_political_crises WHERE country_code=? AND status='active'").get(state.country_code);
+    if(assessment&&!activeCrisis){
+      const crisisId=crypto.randomUUID();
+      db.prepare("INSERT INTO national_political_crises(id,country_code,severity,cause,status,started_at,updated_at) VALUES(?,?,?,?,'active',?,?)")
+        .run(crisisId,state.country_code,assessment.severity,assessment.cause,timestamp,timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('government.crisis_started',?,?)")
+        .run(JSON.stringify({crisisId,countryCode:state.country_code,severity:assessment.severity,cause:assessment.cause}),timestamp);
+    }else if(assessment&&activeCrisis){
+      if(activeCrisis.severity!==assessment.severity||activeCrisis.cause!==assessment.cause){
+        db.prepare("UPDATE national_political_crises SET severity=?,cause=?,updated_at=? WHERE id=?")
+          .run(assessment.severity,assessment.cause,timestamp,activeCrisis.id);
+      }
+    }else if(!assessment&&activeCrisis){
+      db.prepare("UPDATE national_political_crises SET status='resolved',updated_at=?,resolved_at=? WHERE id=?")
+        .run(timestamp,timestamp,activeCrisis.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('government.crisis_resolved',?,?)")
+        .run(JSON.stringify({crisisId:activeCrisis.id,countryCode:state.country_code}),timestamp);
+    }
   }
   return getSnapshot();
 }
@@ -2327,6 +2359,7 @@ function getSnapshot() {
   const liberatedGovernments=db.prepare("SELECT * FROM liberated_governments ORDER BY updated_at DESC").all();
   const regionalCouncils=db.prepare("SELECT * FROM regional_councils ORDER BY territory_id").all();
   const regionalElections=db.prepare("SELECT * FROM regional_elections ORDER BY held_at DESC LIMIT 100").all();
+  const nationalPoliticalCrises=db.prepare("SELECT * FROM national_political_crises ORDER BY started_at DESC LIMIT 100").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2342,7 +2375,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
