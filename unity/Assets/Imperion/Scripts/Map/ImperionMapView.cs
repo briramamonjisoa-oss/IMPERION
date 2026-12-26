@@ -22,6 +22,8 @@ namespace Imperion.Client
         [SerializeField] private float countryBorderWidth = 0.035f;
         [SerializeField] private float provinceBorderWidth = 0.012f;
         [SerializeField] private float markerScale = 0.16f;
+        [SerializeField] private bool loadValidatedRelief = true;
+        [SerializeField] private float reliefHeightScale = 0.00015f;
 
         public event Action<string, string> CountrySelected;
         public string SelectedCountryCode { get; private set; }
@@ -32,6 +34,8 @@ namespace Imperion.Client
         private readonly List<Material> countryMaterials = new List<Material>();
         private Material lineMaterial;
         private Material fillMaterial;
+        private GameObject reliefObject;
+        private Material reliefMaterial;
         private MapFeature selectedFeature;
         private bool loading;
         private string status = "Chargement de la carte…";
@@ -46,7 +50,7 @@ namespace Imperion.Client
             mapCamera.orthographic = true;
             mapCamera.orthographicSize = 10f;
             mapCamera.transform.position = new Vector3(0, 0, -20);
-            mapCamera.transform.rotation = Quaternion.identity;
+            mapCamera.transform.rotation = Quaternion.Euler(12f, 0f, 0f);
             lineMaterial = new Material(Shader.Find("Sprites/Default"));
             fillMaterial = new Material(Shader.Find("Sprites/Default"));
             if (session == null)
@@ -86,6 +90,7 @@ namespace Imperion.Client
                 }
 
                 FitWorldCamera();
+                if (loadValidatedRelief) await LoadReliefAsync();
                 RebuildMarkers(session.CurrentWorld);
                 status = "Carte du monde chargée — " + countryFeatures.Count + " pays.";
             }
@@ -264,6 +269,81 @@ namespace Imperion.Client
             mapCamera.transform.position = new Vector3(0, 0, -20);
         }
 
+        private async Task LoadReliefAsync()
+        {
+            status = "Recherche d'un relief altimétrique validé…";
+            try
+            {
+                var grid = await session.GetReliefGridAsync(160, 160);
+                if (grid == null || !grid.available || grid.values == null || grid.bounds == null)
+                {
+                    status = grid != null && !string.IsNullOrEmpty(grid.message)
+                        ? grid.message : "Relief indisponible : aucune grille DEM validée.";
+                    return;
+                }
+                BuildReliefMesh(grid);
+                status = "Relief 3D chargé depuis " + grid.source + " (" + grid.width + " × " + grid.height + ").";
+            }
+            catch (Exception exception)
+            {
+                status = "Relief non chargé : " + exception.Message;
+            }
+        }
+
+        private void BuildReliefMesh(ReliefGrid grid)
+        {
+            if (grid.width < 2 || grid.height < 2 || grid.values.Length != grid.width * grid.height)
+                throw new InvalidOperationException("Grille de relief invalide.");
+
+            var vertices = new Vector3[grid.values.Length];
+            var valid = new bool[grid.values.Length];
+            for (int row = 0; row < grid.height; row++)
+            {
+                float latitude = grid.bounds.north -
+                    (grid.bounds.north - grid.bounds.south) * row / (grid.height - 1);
+                for (int column = 0; column < grid.width; column++)
+                {
+                    int index = row * grid.width + column;
+                    float longitude = grid.bounds.west +
+                        (grid.bounds.east - grid.bounds.west) * column / (grid.width - 1);
+                    float elevation = grid.values[index];
+                    valid[index] = !float.IsNaN(elevation) && !float.IsInfinity(elevation) && elevation != grid.noData;
+                    vertices[index] = new Vector3(longitude * mapScale, latitude * mapScale,
+                        0.35f + (valid[index] ? elevation * reliefHeightScale : 0f));
+                }
+            }
+
+            var triangles = new List<int>();
+            for (int row = 0; row < grid.height - 1; row++)
+            for (int column = 0; column < grid.width - 1; column++)
+            {
+                int a = row * grid.width + column;
+                int b = a + 1;
+                int c = a + grid.width;
+                int d = c + 1;
+                if (valid[a] && valid[b] && valid[c]) { triangles.Add(a); triangles.Add(c); triangles.Add(b); }
+                if (valid[b] && valid[c] && valid[d]) { triangles.Add(b); triangles.Add(c); triangles.Add(d); }
+            }
+            if (triangles.Count == 0) throw new InvalidOperationException("La grille ne contient aucune zone altimétrique valide.");
+
+            var mesh = new Mesh { name = "ImperionValidatedRelief" };
+            if (vertices.Length > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.vertices = vertices;
+            mesh.triangles = triangles.ToArray();
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            if (reliefObject != null) Destroy(reliefObject);
+            reliefObject = new GameObject("Validated_3D_Relief");
+            reliefObject.transform.SetParent(transform, false);
+            var filter = reliefObject.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            var renderer = reliefObject.AddComponent<MeshRenderer>();
+            reliefMaterial = new Material(Shader.Find("Standard"));
+            reliefMaterial.color = new Color(0.42f, 0.48f, 0.40f);
+            renderer.sharedMaterial = reliefMaterial;
+        }
+
         private void HandleWorldUpdated(WorldSnapshot snapshot) { RebuildMarkers(snapshot); }
 
         private void RebuildMarkers(WorldSnapshot snapshot)
@@ -414,6 +494,8 @@ namespace Imperion.Client
             foreach (var item in markers) if (item != null) Destroy(item);
             if (lineMaterial != null) Destroy(lineMaterial);
             if (fillMaterial != null) Destroy(fillMaterial);
+            if (reliefObject != null) Destroy(reliefObject);
+            if (reliefMaterial != null) Destroy(reliefMaterial);
             foreach (var material in countryMaterials) if (material != null) Destroy(material);
         }
     }
