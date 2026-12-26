@@ -342,6 +342,18 @@ db.exec(`
     previous_owner TEXT,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS natural_resource_deposits (
+    id TEXT PRIMARY KEY,
+    resource_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lon REAL NOT NULL,
+    lat REAL NOT NULL,
+    territory_id TEXT,
+    initial_amount INTEGER NOT NULL CHECK(initial_amount >= 0),
+    remaining_amount INTEGER NOT NULL CHECK(remaining_amount >= 0),
+    renewable INTEGER NOT NULL DEFAULT 0 CHECK(renewable IN (0,1)),
+    last_regenerated_at INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS province_economy (
     territory_id TEXT PRIMARY KEY,
     population INTEGER NOT NULL DEFAULT 0 CHECK(population >= 0),
@@ -1621,6 +1633,43 @@ function advanceWorld() {
     db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+?) WHERE id IN (?,?)").run(Math.min(2,hours),fromCity.id,toCity.id);
     db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(road.last_income_at+hours*3_600_000,road.id);
   }
+  // Extract from the existing strategic gameplay nodes without changing their source file.
+  const deposits=db.prepare("SELECT * FROM natural_resource_deposits WHERE remaining_amount>0 AND territory_id IS NOT NULL").all();
+  for(const deposit of deposits){
+    const owner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(deposit.territory_id);
+    if(!owner)continue;
+    const buildings=db.prepare("SELECT building_type,COUNT(*) AS count FROM buildings WHERE territory_id=? AND durability>0").all(deposit.territory_id);
+    const count=type=>buildings.find(row=>row.building_type===type)?.count||0;
+    const extractor=deposit.resource_type==="timber"?"lumber_mill":
+      deposit.resource_type==="stone"?"quarry":
+      deposit.resource_type==="fish"?"farm":
+      ["iron","coal","gold","uranium","bauxite","copper","rare_earth"].includes(deposit.resource_type)?"mine":
+      ["oil","gas"].includes(deposit.resource_type)?"oil_well":null;
+    if(!extractor||!count(extractor))continue;
+    const elapsed=Math.max(0,Math.floor((timestamp-(deposit.last_regenerated_at||timestamp))/60_000));
+    if(!elapsed)continue;
+    const baseRate=deposit.resource_type==="fish"?2:deposit.resource_type==="timber"?3:2;
+    const amount=Math.min(deposit.remaining_amount,baseRate*count(extractor)*elapsed);
+    if(!amount)continue;
+    const resource=deposit.resource_type==="timber"?"wood":
+      deposit.resource_type==="stone"?"stone":
+      deposit.resource_type==="fish"?"food":
+      deposit.resource_type==="oil"?"oil":
+      deposit.resource_type==="gas"?"oil":
+      deposit.resource_type==="coal"?"coal":
+      deposit.resource_type==="iron"?"iron":
+      deposit.resource_type==="gold"?"gold":
+      deposit.resource_type==="uranium"?"iron":
+      deposit.resource_type==="bauxite"?"iron":
+      deposit.resource_type==="copper"?"iron":"iron";
+    ensureEconomy(owner.owner_country,timestamp);
+    db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,owner.owner_country);
+    db.prepare("UPDATE natural_resource_deposits SET remaining_amount=MAX(0,remaining_amount-?),last_regenerated_at=? WHERE id=?")
+      .run(amount,deposit.last_regenerated_at+elapsed*60_000,deposit.id);
+  }
+  // Fishing and forests renew slowly; mineral and fossil deposits are finite.
+  db.prepare("UPDATE natural_resource_deposits SET remaining_amount=MIN(initial_amount,remaining_amount+?),last_regenerated_at=? WHERE renewable=1 AND remaining_amount<initial_amount")
+    .run(1,timestamp);
   // Provincial production and taxes are calculated from elapsed simulation minutes.
   // Fractional remainders prevent resources and tax from being lost between short ticks.
   const climate=getWorldClimate(timestamp);
@@ -1672,6 +1721,42 @@ function advanceWorld() {
   return getSnapshot();
 }
 
+function seedNaturalResourceDeposits(){
+  const file=path.join(ROOT,"data","strategic-resources.json");
+  if(!fs.existsSync(file))return;
+  const parsed=JSON.parse(fs.readFileSync(file,"utf8"));
+  const insert=db.prepare(`INSERT OR IGNORE INTO natural_resource_deposits
+    (id,resource_type,name,lon,lat,territory_id,initial_amount,remaining_amount,renewable,last_regenerated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`);
+  const transaction=db.transaction(()=>{
+    for(const node of parsed.resources||[]){
+      const point={x:Number(node.lon),y:Number(node.lat)};
+      const candidates=provinces.map(province=>({id:province.id,center:provinceCenter(province.id)}))
+        .filter(item=>item.center);
+      let nearest=null,distance=Infinity;
+      for(const item of candidates){
+        const dx=((item.center.x-point.x+540)%360)-180;
+        const dy=item.center.y-point.y;
+        const d=Math.hypot(dx*Math.cos(point.y*Math.PI/180),dy);
+        if(d<distance){distance=d;nearest=item.id;}
+      }
+      const resourceType=/fish|pêcher/i.test(node.id+" "+node.name)?"fish":
+        /timber|bois/i.test(node.id+" "+node.name)?"timber":
+        /stone|pierre/i.test(node.id+" "+node.name)?"stone":
+        /oil|pétrole/i.test(node.id+" "+node.name)?"oil":
+        /gas|gaz/i.test(node.id+" "+node.name)?"gas":
+        /coal|charbon/i.test(node.id+" "+node.name)?"coal":
+        /iron|fer/i.test(node.id+" "+node.name)?"iron":
+        /gold|or/i.test(node.id+" "+node.name)?"gold":
+        /uranium/i.test(node.id+" "+node.name)?"uranium":
+        /bauxite/i.test(node.id+" "+node.name)?"bauxite":
+        /copper|cuivre/i.test(node.id+" "+node.name)?"copper":"rare_earth";
+      insert.run(node.id,resourceType,node.name,point.x,point.y,nearest,Math.max(0,Math.floor(node.amount)),Math.max(0,Math.floor(node.amount)),resourceType==="fish"||resourceType==="timber"?1:0,Date.now());
+    }
+  });
+  transaction();
+}
+seedNaturalResourceDeposits();
 function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
   const climate=getWorldClimate(Date.now());
@@ -1703,6 +1788,7 @@ function getSnapshot() {
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
+  const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
@@ -1716,7 +1802,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, naturalDisasters, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
