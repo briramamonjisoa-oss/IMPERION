@@ -28,4 +28,8 @@ function calculateBattleCasualties({
   return {attackerLoss,defenderLoss};
 }
 
-module.exports={calculateTacticFactors,calculateBattleCasualties};
+function shouldRetreatFromBattle({quantity=0,morale=0,threshold=18}={}){
+  return Number(quantity)>0&&Number(morale)<=threshold;
+}
+
+module.exports={calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle};
