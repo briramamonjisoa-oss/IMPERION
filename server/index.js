@@ -386,6 +386,13 @@ db.exec(`
     joined_at INTEGER NOT NULL,
     PRIMARY KEY(organization_id,country_code)
   );
+  CREATE TABLE IF NOT EXISTS organization_defense_pacts (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','suspended')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS organization_sanctions (
     id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL,
@@ -2542,6 +2549,7 @@ function getSnapshot() {
   const foreignAidTransfers=db.prepare("SELECT * FROM foreign_aid_transfers ORDER BY created_at DESC LIMIT 200").all();
   const internationalOrganizations=db.prepare("SELECT * FROM international_organizations ORDER BY created_at").all();
   const organizationMembers=db.prepare("SELECT * FROM organization_members ORDER BY organization_id,country_code").all();
+  const collectiveDefensePacts=db.prepare("SELECT p.*,o.name AS organization_name,o.founder_country FROM organization_defense_pacts p JOIN international_organizations o ON o.id=p.organization_id ORDER BY p.created_at DESC").all();
   const organizationSanctions=db.prepare("SELECT * FROM organization_sanctions WHERE status='active' AND expires_at>? ORDER BY created_at DESC").all(Date.now());
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
@@ -2576,7 +2584,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3001,10 +3009,12 @@ const server = http.createServer((req, res) => {
             db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
               .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
             if(proposal.relation==="war"){
-              const allies=db.prepare("SELECT DISTINCT m.country_code FROM organization_members m JOIN organization_members own ON own.organization_id=m.organization_id WHERE own.country_code=? AND m.country_code<>?").all(proposal.from_country,proposal.from_country);
+              const allies=db.prepare("SELECT DISTINCT m.country_code FROM organization_defense_pacts p JOIN organization_members own ON own.organization_id=p.organization_id JOIN organization_members m ON m.organization_id=p.organization_id WHERE p.status='active' AND own.country_code=? AND m.country_code<>?").all(proposal.to_country,proposal.to_country);
               for(const ally of allies){
-                db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").run(ally.country_code,proposal.from_country,proposal.from_country,ally.country_code);
+                const alreadyAtWar=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1").get(ally.country_code,proposal.from_country,proposal.from_country,ally.country_code);
+                if(alreadyAtWar)continue;
                 db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,'war','active',?)").run(crypto.randomUUID(),ally.country_code,proposal.from_country,Date.now());
+                db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.collective_defense_activated',?,?)").run(JSON.stringify({organizationMember:ally.country_code,protectedCountry:proposal.to_country,attacker:proposal.from_country}),Date.now());
               }
             }
             db.prepare("UPDATE diplomacy SET status='active',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
@@ -3040,6 +3050,33 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,organizationId:id,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Impossible de créer l'organisation."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/defense-pact"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT * FROM international_organizations WHERE id=?").get(input.organizationId);
+        if(!owner||!organization||organization.founder_country!==owner.country_code)
+          return json(res,403,{error:"Seul le fondateur peut modifier le pacte de défense."});
+        if(typeof input.enabled!=="boolean")return json(res,400,{error:"Le champ enabled doit être booléen."});
+        const now=Date.now();
+        db.transaction(()=>{
+          if(input.enabled){
+            db.prepare("INSERT INTO organization_defense_pacts(id,organization_id,status,created_at,updated_at) VALUES(?,?,'active',?,?) ON CONFLICT(organization_id) DO UPDATE SET status='active',updated_at=excluded.updated_at")
+              .run(crypto.randomUUID(),organization.id,now,now);
+          }else{
+            db.prepare("UPDATE organization_defense_pacts SET status='suspended',updated_at=? WHERE organization_id=?").run(now,organization.id);
+          }
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+            .run(input.enabled?"diplomacy.collective_defense_pact_activated":"diplomacy.collective_defense_pact_suspended",JSON.stringify({organizationId:organization.id,founder:owner.country_code}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,enabled:input.enabled,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Impossible de modifier le pacte de défense."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/organization/invite"){
