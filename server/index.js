@@ -760,6 +760,25 @@ db.exec(`
     gold_cost INTEGER NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS geopolitical_blocs (
+    organization_id TEXT PRIMARY KEY,
+    doctrine TEXT NOT NULL CHECK(doctrine IN ('economic','defensive','cultural','non_aligned','strategic')),
+    public_statement TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS secret_diplomatic_proposals (
+    id TEXT PRIMARY KEY,
+    proposer_country TEXT NOT NULL,
+    recipient_country TEXT NOT NULL,
+    agreement_type TEXT NOT NULL CHECK(agreement_type IN ('non_aggression','strategic_partnership','mediation')),
+    terms TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected','expired')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+
   CREATE TABLE IF NOT EXISTS organization_resolutions (
     id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL,
@@ -4261,6 +4280,110 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,status,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Réponse à la crise impossible."});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/world/blocs"){
+    const blocs=db.prepare("SELECT b.*,o.name,o.founder_country,(SELECT COUNT(*) FROM organization_members m WHERE m.organization_id=b.organization_id) AS members FROM geopolitical_blocs b JOIN international_organizations o ON o.id=b.organization_id ORDER BY members DESC,b.created_at").all();
+    return json(res,200,{ok:true,blocs});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/bloc"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const organization=db.prepare("SELECT * FROM international_organizations WHERE id=?").get(input.organizationId);
+        const doctrine=input.doctrine,statement=String(input.publicStatement||"").trim().slice(0,500);
+        if(!owner||!organization||organization.founder_country!==owner.country_code||!["economic","defensive","cultural","non_aligned","strategic"].includes(doctrine))return json(res,403,{error:"Seul le fondateur peut définir la doctrine du bloc."});
+        const now=Date.now();
+        db.prepare("INSERT INTO geopolitical_blocs(organization_id,doctrine,public_statement,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(organization_id) DO UPDATE SET doctrine=excluded.doctrine,public_statement=excluded.public_statement,updated_at=excluded.updated_at").run(organization.id,doctrine,statement,now,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.bloc_updated',?,?)").run(JSON.stringify({organizationId:organization.id,doctrine}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,organizationId:organization.id,doctrine,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Mise à jour du bloc impossible."});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/diplomacy/secret"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    db.prepare("UPDATE secret_diplomatic_proposals SET status='expired' WHERE status='pending' AND expires_at<=? AND (proposer_country=? OR recipient_country=?)").run(now,country,country);
+    const proposals=db.prepare("SELECT * FROM secret_diplomatic_proposals WHERE proposer_country=? OR recipient_country=? ORDER BY created_at DESC LIMIT 100").all(country,country);
+    return json(res,200,{ok:true,proposals});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/secret/propose"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||""),type=input.agreementType,terms=String(input.terms||"").trim().slice(0,1000);
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!exists||target===owner.country_code||!["non_aggression","strategic_partnership","mediation"].includes(type)||terms.length<10)return json(res,400,{error:"Proposition diplomatique confidentielle invalide."});
+        const war=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code);
+        if(type==="strategic_partnership"&&war)return json(res,409,{error:"Un partenariat stratégique exige la fin du conflit."});
+        const embassy=db.prepare("SELECT 1 FROM diplomatic_embassies WHERE sending_country=? AND host_country=?").get(owner.country_code,target);
+        if(!embassy)return json(res,403,{error:"Une ambassade est nécessaire pour ouvrir un canal diplomatique confidentiel."});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.prepare("INSERT INTO secret_diplomatic_proposals(id,proposer_country,recipient_country,agreement_type,terms,status,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?)").run(id,owner.country_code,target,type,terms,now,now+7*86400000);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.secret_proposal_sent',?,?)").run(JSON.stringify({proposalId:id,from:owner.country_code,to:target,type}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,proposalId:id,expiresAt:now+7*86400000,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Envoi de la proposition impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/secret/resolve"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(typeof input.accept!=="boolean")return json(res,400,{error:"Décision invalide."});
+        const proposal=db.prepare("SELECT * FROM secret_diplomatic_proposals WHERE id=? AND status='pending'").get(input.proposalId);
+        if(!owner||!proposal||proposal.recipient_country!==owner.country_code)return json(res,403,{error:"Proposition introuvable ou accès refusé."});
+        const now=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE secret_diplomatic_proposals SET status=?,resolved_at=? WHERE id=? AND status='pending'").run(input.accept?"accepted":"rejected",now,proposal.id);
+          if(input.accept&&proposal.agreement_type==="non_aggression"){
+            db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").run(proposal.proposer_country,proposal.recipient_country,proposal.recipient_country,proposal.proposer_country);
+            db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at) VALUES(?,?,?,'non_aggression','active',?,?)").run(crypto.randomUUID(),proposal.proposer_country,proposal.recipient_country,now,now+90*86400000);
+          }
+          if(input.accept&&proposal.agreement_type==="strategic_partnership"){
+            db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at) VALUES(?,?,?,'alliance','active',?,?)").run(crypto.randomUUID(),proposal.proposer_country,proposal.recipient_country,now,now+90*86400000);
+          }
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(input.accept?"diplomacy.secret_proposal_accepted":"diplomacy.secret_proposal_rejected",JSON.stringify({proposalId:proposal.id,by:owner.country_code,type:proposal.agreement_type}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,accepted:input.accept,agreementType:proposal.agreement_type,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Décision diplomatique impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/diplomacy/cultural-influence"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||""),campaign=String(input.campaign||"").trim().slice(0,120);
+        const embassy=db.prepare("SELECT * FROM diplomatic_embassies WHERE sending_country=? AND host_country=?").get(owner?.country_code||"",target);
+        if(!owner||!embassy||campaign.length<5)return json(res,400,{error:"Campagne culturelle invalide : une ambassade et un nom de campagne sont requis."});
+        const war=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code);
+        if(war)return json(res,409,{error:"L'influence culturelle est suspendue entre pays en guerre."});
+        const previous=db.prepare("SELECT created_at FROM diplomatic_missions WHERE embassy_id=? AND mission_type='cultural' ORDER BY created_at DESC LIMIT 1").get(embassy.id);
+        const now=Date.now();
+        if(previous&&now-previous.created_at<48*3600000)return json(res,429,{error:"Une campagne culturelle par ambassade est possible toutes les 48 heures."});
+        const cost=180;
+        ensureEconomy(owner.country_code);
+        const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+        if(debit.changes!==1)return json(res,409,{error:"Or insuffisant pour financer la campagne culturelle.",requiredGold:cost});
+        const education=db.prepare("SELECT education FROM national_demographics WHERE country_code=?").get(owner.country_code)?.education||40;
+        const gained=Math.min(30,8+Math.floor(education/15)+embassy.level*2);
+        db.prepare("UPDATE diplomatic_embassies SET influence=MIN(100,influence+?),updated_at=? WHERE id=?").run(gained,now,embassy.id);
+        db.prepare("INSERT INTO diplomatic_missions(id,embassy_id,mission_type,influence_gained,gold_cost,created_at) VALUES(?,?,'cultural',?,?,?)").run(crypto.randomUUID(),embassy.id,gained,cost,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.cultural_campaign',?,?)").run(JSON.stringify({from:owner.country_code,to:target,campaign,influenceGained:gained}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,campaign,influenceGained:gained,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Campagne culturelle impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/embassy"){
