@@ -2739,6 +2739,8 @@ const server = http.createServer((req, res) => {
         const alliance=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='alliance' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
           .get(owner.country_code,target,target,owner.country_code);
         if(!alliance)return json(res,403,{error:"Une alliance active avec le pays concerné est nécessaire."});
+        const engaged=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?) LIMIT 1").get(group.id,group.id);
+        if(engaged)return json(res,409,{error:"Ce groupe est déjà engagé dans une bataille."});
         const upheaval=db.prepare("SELECT * FROM political_upheavals WHERE country_code=? AND upheaval_type='civil_war' AND status='active'").get(target);
         if(!upheaval)return json(res,409,{error:"Ce pays ne connaît pas de guerre civile active."});
         const front=db.prepare("SELECT * FROM civil_war_fronts WHERE upheaval_id=? AND territory_id=? AND status NOT IN ('government_victory','rebel_victory','abandoned')").get(upheaval.id,territoryId);
