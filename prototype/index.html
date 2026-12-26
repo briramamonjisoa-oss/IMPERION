@@ -293,8 +293,8 @@ function drawWorldMap(){
    ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(health)+'%',0,16);ctx.restore();
   });
  }
- // Quartiers urbains schématiques : représentation de jeu, sans prétention géographique.
- const citiesForDistricts=worldCityDistricts;
+ // Ville 2.5D : quartiers, voies locales et bâtiments individuels.
+ // Implantation volontairement schématique autour du centre provincial ; aucune géométrie réelle n'est inventée.
  const cityRows=window.imperionCities||[];
  for(const city of cityRows){
   const feature=provinceFeatures.find(item=>item.properties?.adm1_code===city.territory_id);
@@ -302,16 +302,53 @@ function drawWorldMap(){
   const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
   const coords=rings.flat();if(!coords.length)continue;
   const center=projectGeo(coords.reduce((n,c)=>n+c[0],0)/coords.length,coords.reduce((n,c)=>n+c[1],0)/coords.length);
-  const districts=citiesForDistricts.filter(d=>d.city_id===city.id);
-  const styles={residential:{color:'#d9b77a',label:'H'},commercial:{color:'#7eb6c9',label:'C'},industrial:{color:'#b18c83',label:'I'},agricultural:{color:'#91b77c',label:'A'}};
-  const offsets=[[-13,-12],[13,-12],[-13,12],[13,12]];
-  districts.forEach((district,index)=>{
-   const style=styles[district.district_type],o=offsets[index]||[0,0];
-   ctx.fillStyle=style.color;ctx.globalAlpha=.88;const size=6+Math.min(10,Number(district.level)||1)*1.1;ctx.fillRect(center.x+o[0]-size/2,center.y+o[1]-size/2,size,size);ctx.globalAlpha=1;
-   ctx.strokeStyle='#18232a';ctx.lineWidth=1;ctx.strokeRect(center.x+o[0]-5,center.y+o[1]-5,10,10);
-   ctx.fillStyle='#18232a';ctx.font='bold 7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(style.label,center.x+o[0],center.y+2);
+  const districts=worldCityDistricts.filter(d=>d.city_id===city.id);
+  const offsets=[[-18,-15],[18,-15],[-18,15],[18,15]];
+  const palette={
+   residential:{ground:'#806b55',wall:'#d9c39b',roof:'#9b5942'},
+   commercial:{ground:'#527783',wall:'#d8d0b4',roof:'#527f9a'},
+   industrial:{ground:'#665d59',wall:'#aaa39a',roof:'#766d68'},
+   agricultural:{ground:'#657b54',wall:'#c8bb8d',roof:'#8a9d57'}
+  };
+  const era=String(city.era||'Antiquité').toLowerCase();
+  const medieval=/moyen|médiéval/.test(era),modern=/moderne|industri|contemporain|futur/.test(era);
+  const scale=Math.min(1.65,0.75+(Number(city.level)||1)*0.12);
+  const districtPoints=districts.map((district,index)=>({district,index,x:center.x+offsets[index][0]*scale,y:center.y+offsets[index][1]*scale}));
+  ctx.save();
+  // Routes locales relient le centre aux quatre quartiers.
+  ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.strokeStyle='#302f2b';ctx.lineWidth=5*scale;ctx.globalAlpha=.9;
+  ctx.beginPath();ctx.moveTo(center.x-20*scale,center.y);ctx.lineTo(center.x+20*scale,center.y);ctx.moveTo(center.x,center.y-18*scale);ctx.lineTo(center.x,center.y+18*scale);ctx.stroke();
+  ctx.strokeStyle='#c2ad82';ctx.lineWidth=1.2*scale;ctx.globalAlpha=.8;
+  ctx.beginPath();ctx.moveTo(center.x-20*scale,center.y);ctx.lineTo(center.x+20*scale,center.y);ctx.moveTo(center.x,center.y-18*scale);ctx.lineTo(center.x,center.y+18*scale);ctx.stroke();
+  districtPoints.forEach(({district,index,x,y})=>{
+   const style=palette[district.district_type];if(!style)return;
+   const level=Math.max(1,Math.min(10,Number(district.level)||1));
+   const footprint=(10+level*1.25)*scale;
+   ctx.fillStyle=style.ground;ctx.globalAlpha=.92;ctx.fillRect(x-footprint/2,y-footprint/2,footprint,footprint);
+   ctx.strokeStyle='#252b2b';ctx.lineWidth=1;ctx.strokeRect(x-footprint/2,y-footprint/2,footprint,footprint);
+   // Les bâtiments se multiplient avec le niveau du quartier.
+   const count=Math.min(9,2+Math.floor(level*.7));
+   for(let b=0;b<count;b++){
+    const col=b%3,row=Math.floor(b/3),spacing=footprint/3.25;
+    const bx=x+(col-1)*spacing,by=y+(row-.5)*spacing;
+    const w=(modern?3.4:3)*scale,h=(modern?3.8:3.1)*scale;
+    ctx.fillStyle=style.wall;ctx.fillRect(bx-w/2,by-h/2,w,h);
+    ctx.strokeStyle='#282522';ctx.lineWidth=.55;ctx.strokeRect(bx-w/2,by-h/2,w,h);
+    ctx.fillStyle=style.roof;ctx.beginPath();
+    if(modern){ctx.rect(bx-w*.58,by-h*.62,w*1.16,h*.28);}
+    else if(medieval){ctx.moveTo(bx-w*.7,by-h*.35);ctx.lineTo(bx,by-h*.85);ctx.lineTo(bx+w*.7,by-h*.35);}
+    else{ctx.moveTo(bx-w*.65,by-h*.3);ctx.lineTo(bx,by-h*.72);ctx.lineTo(bx+w*.65,by-h*.3);}
+    ctx.closePath();ctx.fill();
+   }
+   ctx.fillStyle='#fff';ctx.font='bold 6px Inter,system-ui,sans-serif';ctx.textAlign='center';
+   ctx.fillText(({residential:'H',commercial:'C',industrial:'I',agricultural:'A'})[district.district_type]||'',x,y+2*scale);
   });
-  ctx.fillStyle='#fff0c8';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,center.x,center.y+27);
+  // Place centrale et nom de la cité.
+  ctx.fillStyle='#e7c77f';ctx.beginPath();ctx.arc(center.x,center.y,3.2*scale,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#30271c';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='#fff0c8';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,center.x,center.y+31*scale);
+  ctx.restore();
  }
  const selectedCountry=$('countrySelect')?.value||'';
  const formationGroups=worldUnits.filter(g=>g.country_code===selectedCountry&&Number(g.quantity)>0&&g.unit_type!=='villager');
