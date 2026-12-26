@@ -2,7 +2,7 @@ name: IMPERION checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev/tactical-war-completion]
   pull_request:
     branches: [main]
 
