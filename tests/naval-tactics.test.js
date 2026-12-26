@@ -11,14 +11,14 @@ test("aggressive stance increases attack and reduces defense", () => {
 });
 
 test("defensive stance reduces losses suffered by the defending fleet", () => {
-  const balanced = calculateNavalCasualties(100, 100, "balanced", "balanced", () => 0.99);
-  const defended = calculateNavalCasualties(100, 100, "balanced", "defensive", () => 0.99);
+  const balanced = calculateNavalCasualties(300, 100, "balanced", "balanced", () => 0.99);
+  const defended = calculateNavalCasualties(300, 100, "balanced", "defensive", () => 0.99);
   assert.ok(defended.defenderLoss < balanced.defenderLoss);
 });
 
 test("defensive stance also protects an attacking fleet when selected by its commander", () => {
-  const balanced = calculateNavalCasualties(100, 100, "balanced", "balanced", () => 0.99);
-  const defended = calculateNavalCasualties(100, 100, "defensive", "balanced", () => 0.99);
+  const balanced = calculateNavalCasualties(100, 300, "balanced", "balanced", () => 0.99);
+  const defended = calculateNavalCasualties(100, 300, "defensive", "balanced", () => 0.99);
   assert.ok(defended.attackerLoss < balanced.attackerLoss);
 });
 
