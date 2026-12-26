@@ -28,6 +28,11 @@ function calculateBattleCasualties({
   return {attackerLoss,defenderLoss};
 }
 
+function calculateGarrisonCasualties({fieldGarrisonCount=0,buildingGarrisonCount=0,attackPower=0,defendPower=0,random=Math.random}={}){
+  const total=Math.max(0,Number(fieldGarrisonCount)||0)+Math.max(0,Number(buildingGarrisonCount)||0);
+  return Math.min(total,Math.max(0,Math.floor(Math.max(0,attackPower)/Math.max(1,defendPower)*random()*2)));
+}
+
 function evaluateBattleOutcome({attackerRemaining=0,defenderRemaining=0,garrisonRemaining=0}={}){
   if(Number(attackerRemaining)<=0)return {resolved:true,winner:"defender"};
   if(Number(defenderRemaining)<=0&&Number(garrisonRemaining)<=0)return {resolved:true,winner:"attacker"};
@@ -42,4 +47,4 @@ function shouldRetreatFromBattle({quantity=0,morale=0,threshold=18}={}){
   return Number(quantity)>0&&Number(morale)<=threshold;
 }
 
-module.exports={calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome};
+module.exports={calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome,calculateGarrisonCasualties};
