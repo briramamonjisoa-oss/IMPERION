@@ -174,6 +174,33 @@ db.exec(`
     borrowed_at INTEGER NOT NULL,
     repaid_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS global_market_prices (
+    resource TEXT PRIMARY KEY CHECK(resource IN ('food','wood','stone','iron','coal','oil')),
+    base_price INTEGER NOT NULL CHECK(base_price > 0),
+    current_price INTEGER NOT NULL CHECK(current_price > 0),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS economic_sanctions (
+    id TEXT PRIMARY KEY,
+    issuer_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    resource TEXT NOT NULL CHECK(resource IN ('all','food','wood','stone','iron','coal','oil')),
+    severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 3),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','lifted','expired')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    UNIQUE(issuer_country,target_country,resource,status)
+  );
+  CREATE TABLE IF NOT EXISTS market_transactions (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    side TEXT NOT NULL CHECK(side IN ('buy','sell')),
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    unit_price INTEGER NOT NULL,
+    total_gold INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS country_economy (
     country_code TEXT PRIMARY KEY,
     food INTEGER NOT NULL DEFAULT 250,
@@ -3217,6 +3244,75 @@ const server = http.createServer((req, res) => {
     });return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/market/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const now=Date.now();
+    const defaults=[["food",2],["wood",3],["stone",4],["iron",8],["coal",6],["oil",12]];
+    for(const [resource,price] of defaults)db.prepare("INSERT OR IGNORE INTO global_market_prices(resource,base_price,current_price,updated_at) VALUES(?,?,?,?)").run(resource,price,price,now);
+    const prices=db.prepare("SELECT * FROM global_market_prices ORDER BY resource").all();
+    const stock=db.prepare("SELECT food,wood,stone,iron,coal,oil,gold FROM country_economy WHERE country_code=?").get(owner.country_code)||null;
+    const sanctions=db.prepare("SELECT issuer_country,target_country,resource,severity,expires_at FROM economic_sanctions WHERE status='active' AND expires_at>? AND (issuer_country=? OR target_country=?)").all(now,owner.country_code,owner.country_code);
+    const history=db.prepare("SELECT resource,side,quantity,unit_price,total_gold,created_at FROM market_transactions WHERE country_code=? ORDER BY created_at DESC LIMIT 30").all(owner.country_code);
+    return json(res,200,{ok:true,countryCode:owner.country_code,prices,stock,sanctions,history});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/market/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action;
+        const resources=["food","wood","stone","iron","coal","oil"];
+        if(action==="trade"){
+          const resource=input.resource,side=input.side,quantity=Number(input.quantity);
+          if(!resources.includes(resource)||!["buy","sell"].includes(side)||!Number.isInteger(quantity)||quantity<1||quantity>50000)return json(res,400,{error:"Ordre de marché invalide."});
+          const defaults={food:2,wood:3,stone:4,iron:8,coal:6,oil:12};
+          for(const [key,price] of Object.entries(defaults))db.prepare("INSERT OR IGNORE INTO global_market_prices(resource,base_price,current_price,updated_at) VALUES(?,?,?,?)").run(key,price,price,now);
+          ensureEconomy(country,now);
+          const market=db.prepare("SELECT * FROM global_market_prices WHERE resource=?").get(resource);
+          const price=market.current_price,total=price*quantity,fee=Math.max(1,Math.ceil(total*0.02));
+          const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country);
+          const tx=db.transaction(()=>{
+            if(side==="buy"){
+              const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(total+fee,country,total+fee);
+              if(debit.changes!==1)throw new Error("Or insuffisant pour cet achat, frais compris.");
+              db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(quantity,country);
+            }else{
+              const debit=db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=? AND "+resource+">=?").run(quantity,country,quantity);
+              if(debit.changes!==1)throw new Error("Stock insuffisant pour cette vente.");
+              db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(Math.max(1,total-fee),country);
+            }
+            const globalStock=db.prepare("SELECT COALESCE(SUM("+resource+"),0) AS total FROM country_economy").get().total;
+            const pressure=Math.max(-30,Math.min(50,Math.round((50000-globalStock)/2500)));
+            const next=Math.max(1,Math.round(market.base_price*(100+pressure)/100));
+            db.prepare("UPDATE global_market_prices SET current_price=?,updated_at=? WHERE resource=?").run(next,now,resource);
+            db.prepare("INSERT INTO market_transactions(id,country_code,resource,side,quantity,unit_price,total_gold,created_at) VALUES(?,?,?,?,?,?,?,?)").run(crypto.randomUUID(),country,resource,side,quantity,price,side==="buy"?total+fee:Math.max(1,total-fee),now);
+          });tx();
+        }else if(action==="sanction"){
+          const target=String(input.targetCountry||""),resource=input.resource||"all",severity=Number(input.severity)||1,duration=Math.max(1,Math.min(30,Number(input.durationDays)||7));
+          const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+          if(!exists||target===country||!["all",...resources].includes(resource)||!Number.isInteger(severity)||severity<1||severity>3)return json(res,400,{error:"Sanction économique invalide."});
+          const finance=db.prepare("SELECT treasury FROM national_finance WHERE country_code=?").get(country);
+          const cost=severity*250;
+          if(!finance||finance.treasury<cost)return json(res,409,{error:"Trésor public insuffisant pour imposer cette sanction."});
+          const tx=db.transaction(()=>{
+            db.prepare("UPDATE national_finance SET treasury=treasury-?,updated_at=? WHERE country_code=?").run(cost,now,country);
+            db.prepare("INSERT INTO economic_sanctions(id,issuer_country,target_country,resource,severity,status,created_at,expires_at) VALUES(?,?,?,?,?,'active',?,?) ON CONFLICT(issuer_country,target_country,resource,status) DO UPDATE SET severity=excluded.severity,created_at=excluded.created_at,expires_at=excluded.expires_at")
+              .run(crypto.randomUUID(),country,target,resource,severity,now,now+duration*86400000);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('economic.sanction',?,?)").run(JSON.stringify({issuer:country,target,resource,severity,durationDays:duration}),now);
+          });tx();
+        }else if(action==="lift_sanction"){
+          const id=String(input.sanctionId||"");
+          const result=db.prepare("UPDATE economic_sanctions SET status='lifted' WHERE id=? AND issuer_country=? AND status='active'").run(id,country);
+          if(result.changes!==1)return json(res,404,{error:"Sanction active introuvable ou non émise par votre pays."});
+        }else return json(res,400,{error:"Action de marché inconnue."});
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,market:db.prepare("SELECT * FROM global_market_prices ORDER BY resource").all(),stock:db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country),snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération de marché impossible."});}
+    });return;
+  }
   if(req.method==="GET"&&url.pathname==="/api/finance/status"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
@@ -4091,8 +4187,10 @@ const server = http.createServer((req, res) => {
         const targetExists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
         const embargo=db.prepare("SELECT 1 FROM trade_embargoes WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?))")
           .get(Date.now(),owner?.country_code||"",target,target,owner?.country_code||"");
+        const sanction=owner?db.prepare("SELECT 1 FROM economic_sanctions WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?)) AND (resource='all' OR resource IN (?,?))")
+          .get(Date.now(),owner.country_code,target,target,owner.country_code,input.offerResource,input.requestResource):null;
 
-        if(!owner||!targetExists||embargo||target===owner.country_code||
+        if(!owner||!targetExists||embargo||sanction||target===owner.country_code||
           !resources.includes(input.offerResource)||!resources.includes(input.requestResource)||
           !Number.isInteger(offer)||!Number.isInteger(request)||offer<1||request<1||offer>100000||request>100000)
           return json(res,400,{error:"Offre commerciale invalide"});
@@ -4126,7 +4224,9 @@ const server = http.createServer((req, res) => {
         if(!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
         const embargo=db.prepare("SELECT 1 FROM trade_embargoes WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?))")
           .get(Date.now(),trade.from_country,trade.to_country,trade.to_country,trade.from_country);
-        if(embargo)return json(res,403,{error:"Un embargo commercial bloque cet échange."});
+        const sanction=db.prepare("SELECT 1 FROM economic_sanctions WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?)) AND (resource='all' OR resource IN (?,?))")
+          .get(Date.now(),trade.from_country,trade.to_country,trade.to_country,trade.from_country,trade.offer_resource,trade.request_resource);
+        if(embargo||sanction)return json(res,403,{error:"Un embargo ou une sanction économique bloque cet échange."});
 
         const resources=["food","wood","stone","gold","iron","coal","oil"];
         if(!resources.includes(trade.offer_resource)||!resources.includes(trade.request_resource)||
