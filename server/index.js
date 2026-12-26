@@ -12,7 +12,7 @@ const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
-const { calculateNavalCasualties } = require("./naval-tactics");
+const { calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1000,7 +1000,13 @@ function advanceWorld() {
     const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(battle.attacker_fleet_id);
     const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(battle.defender_fleet_id);
     if(!attacker||!defender||attacker.quantity<=0||defender.quantity<=0||attacker.health<=0||defender.health<=0){
-      db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+      const winner=resolveNavalBattleOutcome(!!attacker&&attacker.quantity>0&&attacker.health>0,!!defender&&defender.quantity>0&&defender.health>0);
+      db.transaction(()=>{
+        db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
+        db.prepare("DELETE FROM naval_battle_orders WHERE battle_id=?").run(battle.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_resolved',?,?)")
+          .run(JSON.stringify({battleId:battle.id,winnerCountry:winner==="attacker"?battle.attacker_country:winner==="defender"?battle.defender_country:null,outcome:winner,attackerFleetId:battle.attacker_fleet_id,defenderFleetId:battle.defender_fleet_id,attackerLosses:battle.attacker_losses,defenderLosses:battle.defender_losses}),timestamp);
+      })();
       continue;
     }
     const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='naval.battle_round' AND json_extract(payload,'$.battleId')=?").get(battle.id)?.t||battle.started_at;
@@ -1021,9 +1027,11 @@ function advanceWorld() {
       const a=db.prepare("SELECT id,quantity,health FROM naval_fleets WHERE id=?").get(battle.attacker_fleet_id);
       const d=db.prepare("SELECT id,quantity,health FROM naval_fleets WHERE id=?").get(battle.defender_fleet_id);
       if(!a||!d){
+        const outcome=resolveNavalBattleOutcome(!!a,!!d);
+        const winnerCountry=outcome==="attacker"?battle.attacker_country:outcome==="defender"?battle.defender_country:null;
         db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
-        const winnerCountry=a?battle.attacker_country:d?battle.defender_country:null;
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_resolved',?,?)").run(JSON.stringify({battleId:battle.id,winnerCountry,attackerFleetId:battle.attacker_fleet_id,defenderFleetId:battle.defender_fleet_id,attackerLosses:battle.attacker_losses+attackerLoss,defenderLosses:battle.defender_losses+defenderLoss}),timestamp);
+        db.prepare("DELETE FROM naval_battle_orders WHERE battle_id=?").run(battle.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_resolved',?,?)").run(JSON.stringify({battleId:battle.id,winnerCountry,outcome,attackerFleetId:battle.attacker_fleet_id,defenderFleetId:battle.defender_fleet_id,attackerLosses:battle.attacker_losses+attackerLoss,defenderLosses:battle.defender_losses+defenderLoss}),timestamp);
       }else{
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.battle_status',?,?)").run(JSON.stringify({battleId:battle.id,attacker:{quantity:a.quantity,health:a.health},defender:{quantity:d.quantity,health:d.health}}),timestamp);
       }
