@@ -315,6 +315,10 @@ db.exec(`
     development INTEGER NOT NULL DEFAULT 10 CHECK(development BETWEEN 0 AND 100),
     prosperity INTEGER NOT NULL DEFAULT 50 CHECK(prosperity BETWEEN 0 AND 100),
     tax_rate INTEGER NOT NULL DEFAULT 10 CHECK(tax_rate BETWEEN 0 AND 30),
+    food_remainder INTEGER NOT NULL DEFAULT 0,
+    wood_remainder INTEGER NOT NULL DEFAULT 0,
+    stone_remainder INTEGER NOT NULL DEFAULT 0,
+    tax_remainder INTEGER NOT NULL DEFAULT 0,
     last_tick_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS garrisons (
@@ -1443,6 +1447,51 @@ function advanceWorld() {
     db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(income,road.country_code);
     db.prepare("UPDATE cities SET prosperity=MIN(100,prosperity+?) WHERE id IN (?,?)").run(Math.min(2,hours),fromCity.id,toCity.id);
     db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(road.last_income_at+hours*3_600_000,road.id);
+  }
+  // Provincial production and taxes are calculated from elapsed simulation minutes.
+  // Fractional remainders prevent resources and tax from being lost between short ticks.
+  const activeProvinceEconomies=db.prepare(`
+    SELECT pe.*,tc.owner_country
+    FROM province_economy pe
+    JOIN territory_control tc ON tc.territory_id=pe.territory_id
+    WHERE tc.owner_country IN (
+      SELECT country_code FROM players
+      UNION
+      SELECT country_code FROM ai_countries
+    )
+    ORDER BY pe.territory_id
+  `).all();
+  const updateProvinceEconomy=db.prepare(`
+    UPDATE province_economy
+    SET food_remainder=?,wood_remainder=?,stone_remainder=?,tax_remainder=?,last_tick_at=?
+    WHERE territory_id=?
+  `);
+  for(const province of activeProvinceEconomies){
+    const steps=Math.max(0,Math.floor((timestamp-province.last_tick_at)/60_000));
+    if(!steps)continue;
+    ensureEconomy(province.owner_country,timestamp);
+    const developmentFactor=100+province.development;
+    const foodNumerator=province.agriculture_level*12*developmentFactor*steps+province.food_remainder;
+    const woodNumerator=province.forestry_level*6*developmentFactor*steps+province.wood_remainder;
+    const stoneNumerator=province.mining_level*6*developmentFactor*steps+province.stone_remainder;
+    const taxNumerator=province.population*province.tax_rate*province.prosperity*steps+province.tax_remainder;
+    const food=Math.floor(foodNumerator/6000);
+    const wood=Math.floor(woodNumerator/6000);
+    const stone=Math.floor(stoneNumerator/6000);
+    const gold=Math.floor(taxNumerator/60_000_000);
+    if(food||wood||stone||gold){
+      db.prepare(`UPDATE country_economy
+        SET food=food+?,wood=wood+?,stone=stone+?,gold=gold+?
+        WHERE country_code=?`).run(food,wood,stone,gold,province.owner_country);
+    }
+    updateProvinceEconomy.run(
+      foodNumerator%6000,
+      woodNumerator%6000,
+      stoneNumerator%6000,
+      taxNumerator%60_000_000,
+      province.last_tick_at+steps*60_000,
+      province.territory_id
+    );
   }
   return getSnapshot();
 }
