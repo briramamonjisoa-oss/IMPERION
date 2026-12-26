@@ -24,7 +24,7 @@ namespace Imperion.Client
 
         [Header("Map presentation")]
         [SerializeField] private float mapScale = 0.1f;
-        [SerializeField] private float lineWidth = 0.025f;
+        [SerializeField] private float lineWidth = 0.012f;
         [SerializeField] private float initialOrthographicSize = 10.4f;
         [SerializeField] private Color oceanColor = new Color(0.035f, 0.09f, 0.14f);
         [SerializeField] private Color borderColor = new Color(0.82f, 0.72f, 0.48f);
@@ -53,7 +53,6 @@ namespace Imperion.Client
                 lineMaterial = new Material(shader);
 
             mapRoot = new GameObject("IMPERION real-world country outlines").transform;
-            mapRoot.SetParent(transform, false);
         }
 
         private void Start()
