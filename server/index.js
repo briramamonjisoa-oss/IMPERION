@@ -306,6 +306,17 @@ db.exec(`
     previous_owner TEXT,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS province_economy (
+    territory_id TEXT PRIMARY KEY,
+    population INTEGER NOT NULL DEFAULT 0 CHECK(population >= 0),
+    agriculture_level INTEGER NOT NULL DEFAULT 1 CHECK(agriculture_level >= 1),
+    forestry_level INTEGER NOT NULL DEFAULT 1 CHECK(forestry_level >= 1),
+    mining_level INTEGER NOT NULL DEFAULT 1 CHECK(mining_level >= 1),
+    development INTEGER NOT NULL DEFAULT 10 CHECK(development BETWEEN 0 AND 100),
+    prosperity INTEGER NOT NULL DEFAULT 50 CHECK(prosperity BETWEEN 0 AND 100),
+    tax_rate INTEGER NOT NULL DEFAULT 10 CHECK(tax_rate BETWEEN 0 AND 30),
+    last_tick_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS garrisons (
     id TEXT PRIMARY KEY,
     territory_id TEXT NOT NULL,
@@ -386,9 +397,13 @@ const countries = geography.features
   .filter(country => country.code && country.code !== "-99")
   .sort((a, b) => a.name.localeCompare(b.name, "fr"));
 const seedTerritories = db.transaction(() => {
+  const seededAt = Date.now();
+  const seedEconomy = db.prepare("INSERT OR IGNORE INTO province_economy(territory_id,last_tick_at) VALUES(?,?)");
   for (const province of provinces) {
     db.prepare("INSERT OR IGNORE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
-      .run(province.id, province.countryCode, Date.now());
+      .run(province.id, province.countryCode, seededAt);
+    // Initial levels are neutral gameplay defaults, not real-world economic data.
+    seedEconomy.run(province.id, seededAt);
   }
 });
 seedTerritories();
@@ -1405,6 +1420,10 @@ function advanceWorld() {
       .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
   }
 
+  // Provincial population belongs to the land and survives changes of controller.
+  db.prepare(`UPDATE province_economy
+    SET population=COALESCE((SELECT SUM(c.population) FROM cities c WHERE c.territory_id=province_economy.territory_id),0)`).run();
+
   const activeRoads=db.prepare("SELECT * FROM roads WHERE completed=1").all();
   for(const road of activeRoads){
     const hours=Math.max(0,Math.floor((timestamp-road.last_income_at)/3_600_000));
@@ -1456,6 +1475,7 @@ function getSnapshot() {
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
+  const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
@@ -1466,7 +1486,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
