@@ -324,6 +324,15 @@ db.exec(`
     created_at INTEGER NOT NULL,
     expires_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS trade_embargoes (
+    id TEXT PRIMARY KEY,
+    issuer_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    UNIQUE(issuer_country,target_country,status)
+  );
   CREATE TABLE IF NOT EXISTS trades (
     id TEXT PRIMARY KEY,
     from_country TEXT NOT NULL,
@@ -583,6 +592,7 @@ const BUILDINGS = {
   emergency_barracks: { label: "Caserne de protection civile", cost: { wood: 110, stone: 90, gold: 45 }, duration: 240, production: {}, requiresTerritory: true },
   evacuation_center: { label: "Centre d'évacuation", cost: { wood: 85, stone: 75, gold: 30 }, duration: 180, production: {}, requiresTerritory: true },
   command_center: { label: "Centre de commandement des secours", cost: { wood: 140, stone: 130, gold: 70 }, duration: 300, production: {}, requiresTerritory: true },
+  trade_post: { label: "Comptoir commercial", cost: { wood: 80, stone: 55, gold: 30 }, duration: 150, production: {}, requiresTerritory: true },
   port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
   shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
 };
@@ -1753,9 +1763,22 @@ function seedNaturalResourceDeposits(){
   transaction();
 }
 seedNaturalResourceDeposits();
+function getWorldMarket(){
+  const resources=["food","wood","stone","gold","iron","coal","oil"];
+  const baseline={food:100,wood:130,stone:120,gold:500,iron:240,coal:180,oil:320};
+  const stock=db.prepare("SELECT "+resources.join(",")+" FROM country_economy").all();
+  const totals=Object.fromEntries(resources.map(key=>[key,stock.reduce((sum,row)=>sum+Number(row[key]||0),0)]));
+  const prices=Object.fromEntries(resources.map(key=>{
+    const scarcity=Math.max(0.55,Math.min(2.5,10000/Math.max(4000,totals[key]||0)));
+    return [key,Math.max(1,Math.round(baseline[key]*scarcity))];
+  }));
+  const activeEmbargoes=db.prepare("SELECT issuer_country,target_country,expires_at FROM trade_embargoes WHERE status='active' AND expires_at>?").all(Date.now());
+  return {resources:resources.map(resource=>({resource,stock:totals[resource],price:prices[resource]})),embargoes:activeEmbargoes};
+}
 function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
   const climate=getWorldClimate(Date.now());
+  const worldMarket=getWorldMarket();
   const naturalDisasters=db.prepare('SELECT * FROM natural_disasters ORDER BY started_at DESC LIMIT 50').all();
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
   const aiPlayers = db.prepare("SELECT country_code,personality FROM ai_countries ORDER BY country_code").all();
@@ -1798,7 +1821,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2048,6 +2071,26 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
+  if(req.method==="POST"&&url.pathname==="/api/trade/embargo"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||"");
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!exists||target===owner.country_code)return json(res,400,{error:"Pays cible invalide."});
+        const durationDays=Math.max(1,Math.min(30,Number(input.durationDays)||7));
+        const now=Date.now();
+        db.prepare("INSERT INTO trade_embargoes(id,issuer_country,target_country,created_at,expires_at,status) VALUES(?,?,?,?,?,'active') ON CONFLICT(issuer_country,target_country,status) DO UPDATE SET created_at=excluded.created_at,expires_at=excluded.expires_at")
+          .run(crypto.randomUUID(),owner.country_code,target,now,now+durationDays*86_400_000);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('trade.embargo',?,?)").run(JSON.stringify({issuer:owner.country_code,target,durationDays}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if (req.method === "POST" && url.pathname === "/api/trade") {
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
@@ -2059,7 +2102,10 @@ const server = http.createServer((req, res) => {
         const resources=["food","wood","stone","gold","iron","coal","oil"];
         const offer=Number(input.offerAmount),request=Number(input.requestAmount);
         const targetExists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
-        if(!owner||!targetExists||target===owner.country_code||
+        const embargo=db.prepare("SELECT 1 FROM trade_embargoes WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?))")
+          .get(Date.now(),owner?.country_code||"",target,target,owner?.country_code||"");
+
+        if(!owner||!targetExists||embargo||target===owner.country_code||
           !resources.includes(input.offerResource)||!resources.includes(input.requestResource)||
           !Number.isInteger(offer)||!Number.isInteger(request)||offer<1||request<1||offer>100000||request>100000)
           return json(res,400,{error:"Offre commerciale invalide"});
@@ -2091,6 +2137,10 @@ const server = http.createServer((req, res) => {
         if(!owner)return json(res,403,{error:"Joueur introuvable"});
         const trade=db.prepare("SELECT * FROM trades WHERE id=? AND status='pending'").get(input.tradeId);
         if(!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
+        const embargo=db.prepare("SELECT 1 FROM trade_embargoes WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?))")
+          .get(Date.now(),trade.from_country,trade.to_country,trade.to_country,trade.from_country);
+        if(embargo)return json(res,403,{error:"Un embargo commercial bloque cet échange."});
+
         const resources=["food","wood","stone","gold","iron","coal","oil"];
         if(!resources.includes(trade.offer_resource)||!resources.includes(trade.request_resource)||
           !Number.isInteger(trade.offer_amount)||!Number.isInteger(trade.request_amount)||
