@@ -2515,6 +2515,53 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/province-upgrade") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const playerId = authenticatedPlayerId(req);
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        if (!owner) return json(res, 403, { error: "Connectez-vous pour améliorer une province." });
+        const territory = db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?")
+          .get(input.territoryId, owner.country_code);
+        if (!territory) return json(res, 403, { error: "Vous devez contrôler cette province pour l'améliorer." });
+        const upgrades = {
+          agriculture: { column: "agriculture_level", limit: 10, increment: 1, cost: { wood: 35, stone: 10, gold: 5 } },
+          forestry: { column: "forestry_level", limit: 10, increment: 1, cost: { wood: 30, stone: 10, gold: 5 } },
+          mining: { column: "mining_level", limit: 10, increment: 1, cost: { wood: 45, stone: 30, gold: 10 } },
+          development: { column: "development", limit: 100, increment: 5, cost: { wood: 50, stone: 35, gold: 25 } }
+        };
+        const spec = upgrades[input.upgradeType];
+        if (!spec) return json(res, 400, { error: "Amélioration provinciale inconnue." });
+        ensureEconomy(owner.country_code);
+        const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for (const [resource, cost] of Object.entries(spec.cost)) {
+          if (economy[resource] < cost) return json(res, 409, { error: "Ressources insuffisantes : " + resource, required: spec.cost, economy });
+        }
+        const province = db.prepare("SELECT * FROM province_economy WHERE territory_id=?").get(territory.territory_id);
+        if (!province) return json(res, 404, { error: "Données économiques provinciales introuvables." });
+        if (province[spec.column] >= spec.limit) return json(res, 409, { error: "Cette amélioration a déjà atteint son niveau maximal." });
+        const now = Date.now();
+        db.transaction(() => {
+          for (const [resource, cost] of Object.entries(spec.cost)) {
+            const debit = db.prepare("UPDATE country_economy SET " + resource + "=" + resource + "-? WHERE country_code=? AND " + resource + ">=?")
+              .run(cost, owner.country_code, cost);
+            if (debit.changes !== 1) throw new Error("Ressources insuffisantes : " + resource);
+          }
+          db.prepare("UPDATE province_economy SET " + spec.column + "=MIN(?, " + spec.column + "+?), prosperity=MIN(100,prosperity+2) WHERE territory_id=?")
+            .run(spec.limit, spec.increment, territory.territory_id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('province.upgraded',?,?)")
+            .run(JSON.stringify({ territoryId: territory.territory_id, countryCode: owner.country_code, upgradeType: input.upgradeType, cost: spec.cost }), now);
+        })();
+        const snapshot = advanceWorld();
+        broadcast({ type: "world:update", snapshot });
+        return json(res, 200, { ok: true, upgradeType: input.upgradeType, snapshot });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/construction-workers") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
