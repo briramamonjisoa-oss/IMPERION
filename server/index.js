@@ -10,7 +10,7 @@ const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
-const { buildCountryMap, buildCityMap } = require("./world-map");
+const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1577,6 +1577,14 @@ const server = http.createServer((req, res) => {
       nextAfterId: events.length ? events[events.length - 1].id : afterId,
       hasMore: events.length === requestedLimit
     });
+  }
+  if (req.method === "GET" && url.pathname === "/api/map/territories") {
+    try {
+      const ownership = db.prepare("SELECT territory_id,owner_country FROM territory_control").all();
+      return json(res, 200, buildTerritoryMap(provinceGeo, ownership));
+    } catch (error) {
+      return json(res, 500, { error: "Impossible de charger les territoires.", detail: error.message });
+    }
   }
   if (req.method === "GET" && url.pathname === "/api/map/cities") {
     try {
