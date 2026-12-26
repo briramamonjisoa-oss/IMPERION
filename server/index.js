@@ -2181,10 +2181,15 @@ function advanceWorld() {
     if(!steps)continue;
     ensureEconomy(province.owner_country,timestamp);
     const developmentFactor=100+province.development;
-    const agricultureBonus=100+scienceLevel(province.owner_country,"agriculture")*12;
-    const mechanicsBonus=100+scienceLevel(province.owner_country,"mechanics")*8;
-    const chemistryBonus=100+scienceLevel(province.owner_country,"chemistry")*8;
-    const mathematicsBonus=100+scienceLevel(province.owner_country,"mathematics")*5;
+    const administration=db.prepare("SELECT administrative_model,administration_level FROM territory_administration WHERE territory_id=? AND country_code=?").get(province.territory_id,province.owner_country)||{administrative_model:"centralized",administration_level:1};
+    const adminBonus=Math.max(0,administration.administration_level-1)*3;
+    const productionAdminBonus=administration.administrative_model==="centralized"?0:adminBonus;
+    const taxAdminBonus=administration.administrative_model==="centralized"?adminBonus:0;
+    const localAuthorityBonus=administration.administrative_model==="autonomous"?5:administration.administrative_model==="decentralized"?3:0;
+    const agricultureBonus=100+scienceLevel(province.owner_country,"agriculture")*12+productionAdminBonus+localAuthorityBonus;
+    const mechanicsBonus=100+scienceLevel(province.owner_country,"mechanics")*8+productionAdminBonus+localAuthorityBonus;
+    const chemistryBonus=100+scienceLevel(province.owner_country,"chemistry")*8+productionAdminBonus+localAuthorityBonus;
+    const mathematicsBonus=100+scienceLevel(province.owner_country,"mathematics")*5+taxAdminBonus;
     const baseFoodNumerator=province.agriculture_level*12*developmentFactor*steps*agricultureBonus/100;
     const foodNumerator=Math.floor(baseFoodNumerator*climate.agriculturePermille/1000)+province.food_remainder;
     const woodNumerator=Math.floor(province.forestry_level*6*developmentFactor*steps*mechanicsBonus/100)+province.wood_remainder;
@@ -2207,6 +2212,14 @@ function advanceWorld() {
       province.last_tick_at+steps*60_000,
       province.territory_id
     );
+  }
+  const stateRows=db.prepare("SELECT country_code FROM country_governments").all();
+  for(const state of stateRows){
+    const metrics=db.prepare("SELECT COUNT(*) AS provinces,COALESCE(AVG(pe.prosperity),50) AS prosperity,COALESCE(AVG(pe.development),10) AS development,COALESCE(AVG((SELECT AVG(c.happiness) FROM cities c WHERE c.territory_id=tc.territory_id)),60) AS happiness,COALESCE(AVG(ta.administration_level),1) AS administration FROM territory_control tc LEFT JOIN province_economy pe ON pe.territory_id=tc.territory_id LEFT JOIN territory_administration ta ON ta.territory_id=tc.territory_id AND ta.country_code=tc.owner_country WHERE tc.owner_country=?").get(state.country_code);
+    if(!metrics.provinces)continue;
+    const legitimacy=Math.max(0,Math.min(100,Math.round(metrics.prosperity*0.35+metrics.happiness*0.35+metrics.development*0.15+metrics.administration*3)));
+    const stability=Math.max(0,Math.min(100,Math.round(metrics.prosperity*0.35+metrics.happiness*0.3+metrics.development*0.15+metrics.administration*4+20)));
+    db.prepare("UPDATE country_governments SET legitimacy=?,stability=?,updated_at=? WHERE country_code=?").run(legitimacy,stability,timestamp,state.country_code);
   }
   return getSnapshot();
 }
