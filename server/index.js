@@ -5548,7 +5548,7 @@ const server = http.createServer((req, res) => {
           const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
           if(debit.changes!==1)throw new Error("Il faut 1 000 pièces d'or pour créer une entreprise.");
           db.prepare("INSERT INTO private_companies(id,country_code,name,sector,cash_reserves,daily_revenue,daily_expenses,created_at,updated_at) VALUES(?,?,?, ?,500,0,0,?,?)").run(id,owner.country_code,name,sector,now,now);
-          db.prepare("INSERT INTO company_shareholders(company_id,country_code,shares,invested_gold,updated_at) VALUES(?,?,1000,1000,?)").run(id,owner.country_code,now);
+          db.prepare("INSERT INTO company_shareholders(company_id,country_code,shares,invested_gold,updated_at) undefined").run(id,owner.country_code,now);
           db.prepare("INSERT INTO company_transactions(id,company_id,actor_country,transaction_type,shares,amount,details,created_at) VALUES(?,?,?,'capital_injection',1000,1000,'Capital initial',?)").run(crypto.randomUUID(),id,owner.country_code,now);
         })();
         return json(res,201,{ok:true,company:db.prepare("SELECT * FROM private_companies WHERE id=?").get(id)});
@@ -5603,6 +5603,8 @@ const server = http.createServer((req, res) => {
           })();
         }else if(action==="operate"){
           if(company.status!=="active")return json(res,409,{error:"Cette entreprise n'est pas active."});
+          const lastCycle=db.prepare("SELECT created_at FROM company_transactions WHERE company_id=? AND transaction_type='operating_cycle' ORDER BY created_at DESC LIMIT 1").get(company.id);
+          if(lastCycle&&now-lastCycle.created_at<24*3600000)return json(res,429,{error:"Un cycle de production est possible toutes les 24 heures.",nextCycleAt:lastCycle.created_at+24*3600000});
           const sectorFactor={agriculture:1.0,industry:1.35,energy:1.5,transport:1.15,technology:1.7,finance:1.45,retail:1.1}[company.sector];
           const revenue=Math.max(10,Math.floor((company.share_price*company.share_count/100)*0.035*sectorFactor));
           const expenses=Math.max(5,Math.floor(revenue*0.68));
