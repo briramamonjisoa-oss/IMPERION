@@ -212,6 +212,36 @@ db.exec(`
     oil INTEGER NOT NULL DEFAULT 0,
     last_tick_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS country_industry (
+    country_code TEXT PRIMARY KEY,
+    electricity INTEGER NOT NULL DEFAULT 0 CHECK(electricity >= 0),
+    steel INTEGER NOT NULL DEFAULT 0 CHECK(steel >= 0),
+    fuel INTEGER NOT NULL DEFAULT 0 CHECK(fuel >= 0),
+    machinery INTEGER NOT NULL DEFAULT 0 CHECK(machinery >= 0),
+    energy_demand INTEGER NOT NULL DEFAULT 0 CHECK(energy_demand >= 0),
+    energy_production INTEGER NOT NULL DEFAULT 0 CHECK(energy_production >= 0),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS industrial_facilities (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    facility_type TEXT NOT NULL CHECK(facility_type IN ('factory','mine','refinery','coal_power','oil_power','renewable_power')),
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 5),
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS industrial_production_log (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    facility_id TEXT NOT NULL,
+    facility_type TEXT NOT NULL,
+    input_json TEXT NOT NULL,
+    output_json TEXT NOT NULL,
+    energy_used INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS buildings (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -4789,6 +4819,115 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"caravan",snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/industry/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    db.prepare("INSERT OR IGNORE INTO country_industry(country_code,updated_at) VALUES(?,?)").run(country,now);
+    const industry=db.prepare("SELECT * FROM country_industry WHERE country_code=?").get(country);
+    const facilities=db.prepare("SELECT f.*,d.resource_type,d.name AS deposit_name,d.remaining_amount FROM industrial_facilities f LEFT JOIN natural_resource_deposits d ON d.territory_id=f.territory_id AND d.resource_type IN ('iron','coal','oil') WHERE f.country_code=? ORDER BY f.created_at DESC").all(country);
+    const logs=db.prepare("SELECT facility_type,input_json,output_json,energy_used,created_at FROM industrial_production_log WHERE country_code=? ORDER BY created_at DESC LIMIT 50").all(country);
+    const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country)||null;
+    return json(res,200,{ok:true,countryCode:country,industry,facilities,logs,economy});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/industry/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action;
+        db.prepare("INSERT OR IGNORE INTO country_industry(country_code,updated_at) VALUES(?,?)").run(country,now);
+        ensureEconomy(country,now);
+        if(action==="build"){
+          const type=input.facilityType,territoryId=String(input.territoryId||"");
+          const allowed=["factory","mine","refinery","coal_power","oil_power","renewable_power"];
+          if(!allowed.includes(type))return json(res,400,{error:"Type d'installation industrielle invalide."});
+          const controlled=db.prepare("SELECT 1 FROM territory_control WHERE territory_id=? AND owner_country=?").get(territoryId,country);
+          if(!controlled)return json(res,403,{error:"Vous devez contrôler le territoire choisi."});
+          if(db.prepare("SELECT 1 FROM industrial_facilities WHERE country_code=? AND territory_id=? AND facility_type=?").get(country,territoryId,type))return json(res,409,{error:"Cette installation existe déjà sur ce territoire."});
+          const costs={
+            factory:{gold:700,wood:150,stone:200,iron:80},
+            mine:{gold:400,wood:100,stone:120,iron:30},
+            refinery:{gold:1000,stone:250,iron:100,oil:20},
+            coal_power:{gold:800,stone:220,iron:100,coal:20},
+            oil_power:{gold:1100,stone:240,iron:120,oil:20},
+            renewable_power:{gold:1400,stone:200,iron:150,wood:100}
+          }[type];
+          const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country);
+          if(Object.entries(costs).some(([r,v])=>Number(stock[r]||0)<v))return json(res,409,{error:"Ressources insuffisantes.",required:costs});
+          const id=crypto.randomUUID();
+          db.transaction(()=>{
+            for(const [r,v] of Object.entries(costs))db.prepare("UPDATE country_economy SET "+r+"="+r+"-? WHERE country_code=?").run(v,country);
+            db.prepare("INSERT INTO industrial_facilities(id,country_code,territory_id,facility_type,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id,country,territoryId,type,now,now);
+          })();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,201,{ok:true,facilityId:id,facilityType:type,cost:costs,snapshot});
+        }
+        if(action==="toggle"){
+          const facility=db.prepare("SELECT * FROM industrial_facilities WHERE id=? AND country_code=?").get(String(input.facilityId||""),country);
+          if(!facility)return json(res,404,{error:"Installation introuvable."});
+          db.prepare("UPDATE industrial_facilities SET active=?,updated_at=? WHERE id=?").run(facility.active?0:1,now,facility.id);
+        }else if(action==="upgrade"){
+          const facility=db.prepare("SELECT * FROM industrial_facilities WHERE id=? AND country_code=?").get(String(input.facilityId||""),country);
+          if(!facility)return json(res,404,{error:"Installation introuvable."});
+          if(facility.level>=5)return json(res,409,{error:"Niveau maximal atteint."});
+          const gold=facility.level*500,iron=facility.level*35;
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-?,iron=iron-? WHERE country_code=? AND gold>=? AND iron>=?").run(gold,iron,country,gold,iron);
+          if(debit.changes!==1)return json(res,409,{error:"Or ou fer insuffisant."});
+          db.prepare("UPDATE industrial_facilities SET level=level+1,updated_at=? WHERE id=?").run(now,facility.id);
+        }else if(action==="production_cycle"){
+          const facilities=db.prepare("SELECT * FROM industrial_facilities WHERE country_code=? AND active=1 ORDER BY created_at").all(country);
+          if(!facilities.length)return json(res,409,{error:"Aucune installation industrielle active."});
+          const industry=db.prepare("SELECT * FROM country_industry WHERE country_code=?").get(country);
+          const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country);
+          let electricity=industry.electricity,steel=industry.steel,fuel=industry.fuel,machinery=industry.machinery;
+          let coal=stock.coal,oil=stock.oil,iron=stock.iron;
+          const inputUsed={coal:0,oil:0,iron:0},output={electricity:0,steel:0,fuel:0,machinery:0,raw:{},energyDemand:0};
+          const logs=[];
+          for(const facility of facilities){
+            const level=facility.level;
+            if(facility.facility_type==="renewable_power"){
+              const produced=30*level;electricity+=produced;output.electricity+=produced;
+            }else if(facility.facility_type==="coal_power"&&coal>=10*level){
+              coal-=10*level;inputUsed.coal+=10*level;const produced=80*level;electricity+=produced;output.electricity+=produced;
+            }else if(facility.facility_type==="oil_power"&&oil>=5*level){
+              oil-=5*level;inputUsed.oil+=5*level;const produced=100*level;electricity+=produced;output.electricity+=produced;
+            }else if(facility.facility_type==="mine"){
+              const deposits=db.prepare("SELECT * FROM natural_resource_deposits WHERE territory_id=? AND resource_type IN ('iron','coal','oil') AND remaining_amount>0 ORDER BY CASE resource_type WHEN 'iron' THEN 1 WHEN 'coal' THEN 2 ELSE 3 END").all(facility.territory_id);
+              if(deposits.length){
+                const d=deposits[0],amount=Math.min(d.remaining_amount,15*level);
+                db.prepare("UPDATE natural_resource_deposits SET remaining_amount=remaining_amount-? WHERE id=?").run(amount,d.id);
+                if(d.resource_type==="iron"){iron+=amount;output.raw.iron=(output.raw.iron||0)+amount;}
+                if(d.resource_type==="coal"){coal+=amount;output.raw.coal=(output.raw.coal||0)+amount;}
+                if(d.resource_type==="oil"){oil+=amount;output.raw.oil=(output.raw.oil||0)+amount;}
+              }
+            }else if(facility.facility_type==="refinery"&&oil>=10*level&&electricity>=10*level){
+              oil-=10*level;inputUsed.oil+=10*level;electricity-=10*level;output.energyDemand+=10*level;
+              const produced=8*level;fuel+=produced;output.fuel+=produced;
+            }else if(facility.facility_type==="factory"&&iron>=10*level&&electricity>=20*level){
+              iron-=10*level;inputUsed.iron+=10*level;electricity-=20*level;output.energyDemand+=20*level;
+              const steelProduced=12*level,machineryProduced=2*level;
+              steel+=steelProduced;machinery+=machineryProduced;output.steel+=steelProduced;output.machinery+=machineryProduced;
+            }
+          }
+          const tx=db.transaction(()=>{
+            db.prepare("UPDATE country_economy SET coal=?,oil=?,iron=?,updated_at=last_tick_at WHERE country_code=?").run(coal,oil,iron,country);
+            db.prepare("UPDATE country_industry SET electricity=?,steel=?,fuel=?,machinery=?,energy_demand=?,energy_production=?,updated_at=? WHERE country_code=?").run(electricity,steel,fuel,machinery,output.energyDemand,output.electricity,now,country);
+            for(const facility of facilities){
+              db.prepare("INSERT INTO industrial_production_log(id,country_code,facility_id,facility_type,input_json,output_json,energy_used,created_at) VALUES(?,?,?,?,?,?,?,?)").run(crypto.randomUUID(),country,facility.id,facility.facility_type,JSON.stringify(inputUsed),JSON.stringify(output),output.energyDemand,now);
+            }
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('industry.production',?,?)").run(JSON.stringify({countryCode:country,output}),now);
+          });tx();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,output,industry:db.prepare("SELECT * FROM country_industry WHERE country_code=?").get(country),snapshot});
+        }else return json(res,400,{error:"Action industrielle inconnue."});
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,facilities:db.prepare("SELECT * FROM industrial_facilities WHERE country_code=?").all(country),snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération industrielle impossible."});}
     });return;
   }
   if(req.method==="GET"&&url.pathname==="/api/transport/status"){
