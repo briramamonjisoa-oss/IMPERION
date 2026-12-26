@@ -1,0 +1,223 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace Imperion.Client
+{
+    /// <summary>
+    /// Displays authoritative land groups and naval fleets from the shared world snapshot.
+    /// Left-click a marker to select it; right-click the map to issue a movement order.
+    /// </summary>
+    public sealed class WorldSnapshotOverlay : MonoBehaviour
+    {
+        [Serializable] private sealed class Snapshot
+        {
+            public UnitGroup[] units;
+            public FleetPosition[] fleetPositions;
+        }
+
+        [Serializable] private sealed class UnitGroup
+        {
+            public string id;
+            public string country_code;
+            public string unit_type;
+            public int quantity;
+            public float x;
+            public float y;
+        }
+
+        [Serializable] private sealed class FleetPosition
+        {
+            public string fleetId;
+            public string countryCode;
+            public string shipType;
+            public int quantity;
+            public float x;
+            public float y;
+        }
+
+        [Header("World sync")]
+        [SerializeField] private string worldEndpoint = "http://127.0.0.1:8787/api/world";
+        [SerializeField, Min(2f)] private float refreshSeconds = 5f;
+        [SerializeField] private float mapScale = 0.1f;
+        [SerializeField] private float markerSize = 0.22f;
+
+        private readonly Dictionary<string, GameObject> markers = new Dictionary<string, GameObject>();
+        private Camera mapCamera;
+        private ImperionApiClient api;
+        private string selectedGroupId;
+        private bool sendingOrder;
+
+        private void Awake()
+        {
+            mapCamera = Camera.main;
+            api = GetComponent<ImperionApiClient>();
+            if (api == null)
+                api = gameObject.AddComponent<ImperionApiClient>();
+        }
+
+        private void Start()
+        {
+            StartCoroutine(RefreshWorld());
+            _ = EnsureGuestSessionAsync();
+        }
+
+        private async Task EnsureGuestSessionAsync()
+        {
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                Debug.Log("IMPERION guest session ready: " + api.PlayerId);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("IMPERION guest session unavailable: " + exception.Message);
+            }
+        }
+
+        private IEnumerator RefreshWorld()
+        {
+            while (true)
+            {
+                using (UnityWebRequest request = UnityWebRequest.Get(worldEndpoint))
+                {
+                    yield return request.SendWebRequest();
+                    if (request.result == UnityWebRequest.Result.Success)
+                    {
+                        Snapshot snapshot = JsonUtility.FromJson<Snapshot>(request.downloadHandler.text);
+                        if (snapshot != null)
+                            ApplySnapshot(snapshot);
+                    }
+                    else
+                    {
+                        Debug.LogWarning("IMPERION world overlay sync failed: " + request.error);
+                    }
+                }
+
+                yield return new WaitForSecondsRealtime(refreshSeconds);
+            }
+        }
+
+        private void ApplySnapshot(Snapshot snapshot)
+        {
+            HashSet<string> active = new HashSet<string>();
+            if (snapshot.units != null)
+            {
+                foreach (UnitGroup group in snapshot.units)
+                {
+                    if (group == null || string.IsNullOrEmpty(group.id))
+                        continue;
+                    string key = "army:" + group.id;
+                    active.Add(key);
+                    UpdateMarker(key, group.unit_type, group.quantity, group.country_code, group.x, group.y, false);
+                }
+            }
+
+            if (snapshot.fleetPositions != null)
+            {
+                foreach (FleetPosition fleet in snapshot.fleetPositions)
+                {
+                    if (fleet == null || string.IsNullOrEmpty(fleet.fleetId))
+                        continue;
+                    string key = "fleet:" + fleet.fleetId;
+                    active.Add(key);
+                    UpdateMarker(key, fleet.shipType, fleet.quantity, fleet.countryCode, fleet.x, fleet.y, true);
+                }
+            }
+
+            List<string> stale = new List<string>();
+            foreach (KeyValuePair<string, GameObject> marker in markers)
+                if (!active.Contains(marker.Key))
+                    stale.Add(marker.Key);
+            foreach (string key in stale)
+            {
+                Destroy(markers[key]);
+                markers.Remove(key);
+            }
+        }
+
+        private void UpdateMarker(string key, string kind, int quantity, string country, float x, float y, bool naval)
+        {
+            if (!markers.TryGetValue(key, out GameObject marker))
+            {
+                marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                marker.name = "IMPERION " + key;
+                marker.transform.localScale = Vector3.one * markerSize * (naval ? 1.15f : 1f);
+                markers.Add(key, marker);
+            }
+
+            marker.transform.position = new Vector3(x * mapScale, y * mapScale, -0.5f);
+            Renderer visual = marker.GetComponent<Renderer>();
+            if (visual != null)
+            {
+                Color color = naval ? new Color(0.25f, 0.75f, 0.95f) : new Color(0.95f, 0.78f, 0.3f);
+                if (key == "army:" + selectedGroupId)
+                    color = Color.white;
+                visual.material.color = color;
+            }
+
+            marker.name = "IMPERION " + (naval ? "Fleet " : "Army ") + country + " " + kind + " x" + quantity;
+        }
+
+        private void Update()
+        {
+            if (mapCamera == null)
+                return;
+
+            if (Input.GetMouseButtonDown(0))
+            {
+                Ray ray = mapCamera.ScreenPointToRay(Input.mousePosition);
+                if (Physics.Raycast(ray, out RaycastHit hit, 100f))
+                {
+                    foreach (KeyValuePair<string, GameObject> marker in markers)
+                    {
+                        if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("army:", StringComparison.Ordinal))
+                        {
+                            selectedGroupId = marker.Key.Substring(5);
+                            Debug.Log("IMPERION selected army: " + hit.collider.gameObject.name);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (Input.GetMouseButtonDown(1) && !string.IsNullOrEmpty(selectedGroupId) && !sendingOrder)
+            {
+                Vector3 world = mapCamera.ScreenToWorldPoint(Input.mousePosition);
+                _ = SendMoveOrderAsync(selectedGroupId, world.x / mapScale, world.y / mapScale);
+            }
+        }
+
+        private async Task SendMoveOrderAsync(string groupId, float x, float y)
+        {
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                string response = await api.SendUnitOrderAsync(groupId, x, y);
+                Debug.Log("IMPERION movement order accepted: " + response);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("IMPERION movement order failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            foreach (GameObject marker in markers.Values)
+                if (marker != null)
+                    Destroy(marker);
+            markers.Clear();
+        }
+    }
+}
