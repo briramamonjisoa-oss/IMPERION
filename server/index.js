@@ -1259,6 +1259,27 @@ function advanceWorld() {
         }
       }
     }
+    const latestUnresolvedRevolt=db.prepare("SELECT * FROM territory_revolts WHERE territory_id=? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1")
+      .get(occupation.territory_id);
+    const revoltMatures=latestUnresolvedRevolt&&timestamp-latestUnresolvedRevolt.started_at>=6*3_600_000;
+    // A revolt can restore the former owner only after six hours without an occupying garrison.
+    if(garrison===0&&stability<=5&&revoltMatures){
+      db.prepare("UPDATE territory_control SET owner_country=? WHERE territory_id=? AND owner_country=?")
+        .run(occupation.former_owner,occupation.territory_id,occupation.occupying_country);
+      db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-10) WHERE territory_id=?")
+        .run(occupation.former_owner,occupation.territory_id);
+      db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-10) WHERE territory_id=?")
+        .run(occupation.former_owner,occupation.territory_id);
+      db.prepare("UPDATE province_economy SET prosperity=MAX(0,prosperity-10),development=MAX(0,development-3) WHERE territory_id=?")
+        .run(occupation.territory_id);
+      db.prepare("UPDATE territory_revolts SET resolved_at=? WHERE territory_id=? AND resolved_at IS NULL")
+        .run(timestamp,occupation.territory_id);
+      db.prepare("DELETE FROM territory_governance WHERE territory_id=?").run(occupation.territory_id);
+      db.prepare("DELETE FROM territory_occupations WHERE territory_id=?").run(occupation.territory_id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.liberated',?,?)")
+        .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country,revoltId:latestUnresolvedRevolt.id}),timestamp);
+      continue;
+    }
     const integrated=stability>=100;
     db.prepare("UPDATE territory_occupations SET stability=?,last_tick_at=?,integrated_at=? WHERE territory_id=? AND integrated_at IS NULL")
       .run(stability,occupation.last_tick_at+hours*3_600_000,integrated?timestamp:null,occupation.territory_id);
