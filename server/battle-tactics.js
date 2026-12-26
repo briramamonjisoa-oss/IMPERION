@@ -1,0 +1,14 @@
+"use strict";
+
+const TACTIC_FACTORS=Object.freeze({attack:1.12,defend:0.9,hold:0.96});
+const SPECIAL_ATTACK_FACTORS=Object.freeze({charge:1.5,volley:1.4,bombard:1.65});
+
+function calculateTacticFactors({attackerTactic="attack",defenderTactic="defend",attackerSpecial=null,defenderSpecial=null}={}){
+  const attackerFactor=(TACTIC_FACTORS[attackerTactic]||1)*(SPECIAL_ATTACK_FACTORS[attackerSpecial]||1);
+  const defenderBase=defenderTactic==="defend"?1.12:defenderTactic==="hold"?1.06:1;
+  // Brace adds 25% to the defender's selected stance, rather than weakening it.
+  const defenderFactor=defenderBase*(defenderSpecial==="brace"?1.25:1);
+  return {attackerFactor,defenderFactor};
+}
+
+module.exports={calculateTacticFactors};
