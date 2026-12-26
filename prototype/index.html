@@ -51,6 +51,10 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 </div>
 <div id="provinceUpgradeStatus" class="statusline" aria-live="polite">Sélectionnez une province pour lancer une amélioration.</div>
 </div>
+<div class="online"><h2>VILLES ET DÉMOGRAPHIE</h2>
+<select id="citySelect" aria-label="Choisir une ville"><option value="">Choisir une ville</option></select>
+<div id="cityInfo" class="statusline" aria-live="polite">Les villes de votre pays apparaîtront ici.</div>
+</div>
 <div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
 <select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
 <select id="constructionWorkerGroup"><option value="">Groupe de villageois à affecter</option></select>
@@ -705,6 +709,23 @@ resize();requestAnimationFrame(loop);
    'Nourriture : +'+perHour(province.agriculture_level,12).toLocaleString('fr-FR')+' · Bois : +'+perHour(province.forestry_level,6).toLocaleString('fr-FR')+' · Pierre : +'+perHour(province.mining_level,6).toLocaleString('fr-FR')+'<br>'+
    'Impôts estimés : +'+taxPerHour.toLocaleString('fr-FR')+' or / heure';
  }
+ function renderCities(snapshot){
+  const select=$('citySelect'),cities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry),previous=select.value;
+  select.innerHTML='<option value="">Choisir une ville</option>'+cities.map(city=>'<option value="'+city.id+'">'+String(city.name).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))+'</option>').join('');
+  if(cities.some(city=>city.id===previous))select.value=previous;
+  else if(cities.length===1)select.value=cities[0].id;
+  const city=cities.find(item=>item.id===select.value);
+  if(!city){$('cityInfo').textContent=cities.length?'Sélectionnez une ville pour consulter sa démographie.':'Aucune ville fondée pour ce pays. Construisez un centre-ville dans une province contrôlée pour fonder une cité.';return;}
+  const housing=(snapshot.structures||[]).filter(building=>building.territory_id===city.territory_id&&building.durability>0).reduce((sum,building)=>sum+(building.building_type==='house'?2500:building.building_type==='town_center'?10000:0),0);
+  const capacity=5000+housing;
+  const levels={1:'Village',2:'Bourg',3:'Ville',4:'Grande ville',5:'Métropole'};
+  $('cityInfo').innerHTML='<b>'+city.name+'</b><br>'+
+   (levels[city.level]||'Ville')+' · Niveau '+city.level+'<br>'+
+   'Population : '+Number(city.population).toLocaleString('fr-FR')+' / '+capacity.toLocaleString('fr-FR')+' habitants<br>'+
+   'Bonheur : '+Number(city.happiness??65)+' % · Prospérité : '+city.prosperity+' %<br>'+
+   'Ère : '+city.era+'<br>'+
+   'Croissance : '+(city.population>=capacity?'Capacité de logement atteinte':'Croissance possible si les réserves alimentaires suffisent');
+ }
  function renderWorld(snapshot){
   if(!snapshot||!snapshot.world)return;
   window.lastImperionSnapshot=snapshot;
@@ -763,6 +784,7 @@ resize();requestAnimationFrame(loop);
   const ai=snapshot.aiPlayers||[];
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   renderProvinceEconomy(snapshot,ownTerritories);
+  renderCities(snapshot);
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
   fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===oldFortTerritory))fortSelect.value=oldFortTerritory;
@@ -949,6 +971,7 @@ $('recruitButton').addEventListener('click',async()=>{
   catch(e){status(e.message)}
  });
  $('provinceEconomySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderProvinceEconomy(window.lastImperionSnapshot,(window.lastImperionSnapshot.territories||[]).filter(t=>t.owner_country===selectedCountry))});
+ $('citySelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderCities(window.lastImperionSnapshot)});
  document.querySelectorAll('[data-province-upgrade]').forEach(button=>button.addEventListener('click',async()=>{
   const territoryId=$('provinceEconomySelect').value,upgradeType=button.dataset.provinceUpgrade;
   if(!territoryId){$('provinceUpgradeStatus').textContent='Choisissez d’abord une province contrôlée.';return;}
