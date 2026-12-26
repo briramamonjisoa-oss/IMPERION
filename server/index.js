@@ -261,6 +261,14 @@ db.exec(`
     attacker_losses INTEGER NOT NULL DEFAULT 0,
     defender_losses INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS military_commanders (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    rank TEXT NOT NULL CHECK(rank IN ('general','marshal')),
+    experience INTEGER NOT NULL DEFAULT 0 CHECK(experience>=0),
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS unit_groups (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1, x REAL NOT NULL DEFAULT 0,
@@ -439,6 +447,11 @@ if (!orderColumns.includes("path_json")) db.exec("ALTER TABLE unit_orders ADD CO
 if (!orderColumns.includes("path_progress")) db.exec("ALTER TABLE unit_orders ADD COLUMN path_progress REAL NOT NULL DEFAULT 0");
 
 const unitGroupColumns=db.prepare("PRAGMA table_info(unit_groups)").all().map(column=>column.name);
+if(!unitGroupColumns.includes("commander_id"))db.exec("ALTER TABLE unit_groups ADD COLUMN commander_id TEXT");
+if(!unitGroupColumns.includes("supply_days"))db.exec("ALTER TABLE unit_groups ADD COLUMN supply_days REAL NOT NULL DEFAULT 3");
+if(!unitGroupColumns.includes("last_supply_at"))db.exec("ALTER TABLE unit_groups ADD COLUMN last_supply_at INTEGER NOT NULL DEFAULT 0");
+db.exec("UPDATE unit_groups SET last_supply_at=created_at WHERE last_supply_at=0");
+
 if(!unitGroupColumns.includes("morale"))db.exec("ALTER TABLE unit_groups ADD COLUMN morale REAL NOT NULL DEFAULT 100");
 const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
 if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
@@ -1468,6 +1481,16 @@ function advanceWorld() {
       break;
     }
   }
+  // Les réserves de campagne diminuent avec le temps; sans vivres, le moral baisse.
+  const supplyGroups=db.prepare("SELECT * FROM unit_groups WHERE unit_type<>'villager' AND quantity>0").all();
+  for(const group of supplyGroups){
+    const from=Math.max(group.last_supply_at||group.created_at,timestamp-86_400_000);
+    const hours=Math.max(0,(timestamp-from)/3_600_000);
+    if(hours<=0)continue;
+    const days=Math.max(0,(group.supply_days||0)-hours/24);
+    const morale=Math.max(0,Math.min(100,(group.morale||100)+(days>0?Math.min(1,hours*.15):-Math.min(12,hours*2))));
+    db.prepare("UPDATE unit_groups SET morale=?,supply_days=?,last_supply_at=? WHERE id=?").run(morale,days,timestamp,group.id);
+  }
   const movingOrders=db.prepare("SELECT * FROM unit_orders WHERE status='moving'").all();
   for(const order of movingOrders){
     const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(order.group_id);
@@ -1810,6 +1833,7 @@ function getSnapshot() {
   const economies=db.prepare("SELECT * FROM country_economy ORDER BY country_code").all();
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
   const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
+  const militaryCommanders=db.prepare("SELECT * FROM military_commanders ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
@@ -1844,7 +1868,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2834,6 +2858,81 @@ const server = http.createServer((req, res) => {
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
+  }
+
+  if(req.method==="POST"&&url.pathname==="/api/military/commander"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const name=String(input.name||"").trim().slice(0,50);
+        const rank=input.rank==="marshal"?"marshal":"general";
+        if(!owner||name.length<2)return json(res,400,{error:"Nom du commandant invalide ou connexion requise."});
+        const count=db.prepare("SELECT COUNT(*) AS n FROM military_commanders WHERE country_code=?").get(owner.country_code).n;
+        if(rank==="marshal"&&db.prepare("SELECT 1 FROM military_commanders WHERE country_code=? AND rank='marshal'").get(owner.country_code))
+          return json(res,409,{error:"Votre pays possède déjà un maréchal."});
+        if(rank==="general"&&count>=5)return json(res,409,{error:"Limite de cinq généraux atteinte."});
+        ensureEconomy(owner.country_code);
+        const cost=rank==="marshal"?{gold:400,iron:80}:{gold:180,iron:25};
+        const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,amount] of Object.entries(cost))if((stock[resource]||0)<amount)return json(res,409,{error:"Ressources insuffisantes : "+resource});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET gold=gold-?,iron=iron-? WHERE country_code=?").run(cost.gold,cost.iron,owner.country_code);
+          db.prepare("INSERT INTO military_commanders(id,country_code,name,rank,created_at) VALUES(?,?,?,?,?)").run(id,owner.country_code,name,rank,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.commander_appointed',?,?)").run(JSON.stringify({id,countryCode:owner.country_code,name,rank}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,commanderId:id,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Nom de commandant invalide."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/military/assign"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const commander=db.prepare("SELECT * FROM military_commanders WHERE id=? AND country_code=?").get(input.commanderId,owner?.country_code||"");
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type<>'villager'").get(input.groupId,owner?.country_code||"");
+        if(!owner||!commander||!group)return json(res,403,{error:"Commandant ou groupe militaire non autorisé."});
+        const maxGroups=commander.rank==="marshal"?8:3;
+        const assigned=db.prepare("SELECT COUNT(*) AS n FROM unit_groups WHERE commander_id=? AND id<>?").get(commander.id,group.id).n;
+        if(assigned>=maxGroups)return json(res,409,{error:"Ce commandant dirige déjà le nombre maximal de groupes."});
+        db.prepare("UPDATE unit_groups SET commander_id=? WHERE id=?").run(commander.id,group.id);
+        db.prepare("UPDATE military_commanders SET experience=experience+1 WHERE id=?").run(commander.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.command_assigned',?,?)").run(JSON.stringify({commanderId:commander.id,groupId:group.id,countryCode:owner.country_code}),Date.now());
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Affectation impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/military/resupply"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type<>'villager'").get(input.groupId,owner?.country_code||"");
+        if(!owner||!group)return json(res,403,{error:"Groupe militaire non autorisé."});
+        const days=Math.max(1,Math.min(7,Math.floor(Number(input.days)||3)));
+        const current=Math.max(0,group.supply_days||0),needed=Math.max(0,days-current);
+        const foodCost=Math.ceil(Math.max(1,Math.ceil(group.quantity/20))*24*needed);
+        const stock=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if((stock?.food||0)<foodCost)return json(res,409,{error:"Nourriture insuffisante pour ce ravitaillement."});
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET food=food-? WHERE country_code=?").run(foodCost,owner.country_code);
+          db.prepare("UPDATE unit_groups SET supply_days=?,morale=MIN(100,morale+15),last_supply_at=? WHERE id=?").run(days,Date.now(),group.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.resupplied',?,?)").run(JSON.stringify({groupId:group.id,countryCode:owner.country_code,days,foodCost}),Date.now());
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,foodCost,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Ravitaillement impossible."});}
+    });return;
   }
   if (req.method === "POST" && url.pathname === "/api/recruit") {
     let body = "";
