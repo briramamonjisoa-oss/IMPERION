@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
+const Database = require("better-sqlite3");
 
 let server;
 let tempDir;
@@ -134,6 +135,62 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
 
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
+
+  // Army movement is authenticated and only targets provinces controlled by the player.
+  const unauthenticatedMove = await post("/api/units/move", { groupId: "missing", x: 2, y: 46 }, null);
+  assert.equal(unauthenticatedMove.status, 401);
+  const missingArmyMove = await post("/api/units/move", { groupId: "missing", x: 2, y: 46 }, account.token);
+  assert.equal(missingArmyMove.status, 403);
+
+  const provinceGeo = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", "admin1-50m.geojson"), "utf8"));
+  const frenchProvinces = provinceGeo.features.filter(feature => feature.properties && feature.properties.iso_a2 === "FR");
+  const inRing = (lon, lat, ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const a = ring[i], b = ring[j];
+      if ((a[1] > lat) !== (b[1] > lat) && lon < (b[0] - a[0]) * (lat - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+    }
+    return inside;
+  };
+  let movementStart = null, movementTarget = null;
+  for (const feature of frenchProvinces) {
+    const geometry = feature.geometry;
+    const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.type === "MultiPolygon" ? geometry.coordinates : [];
+    for (const polygon of polygons) {
+      if (!polygon.length) continue;
+      const ring = polygon[0];
+      const longitudes = ring.map(point => point[0]), latitudes = ring.map(point => point[1]);
+      const west = Math.min(...longitudes), east = Math.max(...longitudes);
+      const south = Math.min(...latitudes), north = Math.max(...latitudes);
+      for (let lat = south + 0.03; lat < north - 0.03 && !movementStart; lat += 0.08) {
+        for (let lon = west + 0.03; lon < east - 0.08; lon += 0.08) {
+          const targetLon = lon + 0.04;
+          if (!inRing(lon, lat, ring) || !inRing(targetLon, lat, ring)) continue;
+          let inHole = false;
+          for (let h = 1; h < polygon.length; h++)
+            if (inRing(lon, lat, polygon[h]) || inRing(targetLon, lat, polygon[h])) { inHole = true; break; }
+          if (!inHole) { movementStart = { x: lon, y: lat }; movementTarget = { x: targetLon, y: lat }; break; }
+        }
+      }
+      if (movementStart) break;
+    }
+    if (movementStart) break;
+  }
+  assert.ok(movementStart, "expected an interior point in a French province");
+  const testDb = new Database(path.join(tempDir, "test.sqlite"));
+  const armyId = crypto.randomUUID();
+  testDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run(armyId, "FR", "infantry", 100, movementStart.x, movementStart.y, 100, Date.now());
+  const movementOrder = await post("/api/units/move", {
+    groupId: armyId, x: movementTarget.x, y: movementTarget.y
+  }, account.token);
+  assert.equal(movementOrder.status, 200);
+  const movementResult = await movementOrder.json();
+  assert.equal(movementResult.ok, true);
+  assert.equal(movementResult.groupId, armyId);
+  assert.ok(Array.isArray(movementResult.snapshot.units));
+  assert.ok(testDb.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(armyId));
+  testDb.close();
 
   // Reconnecting clients can retrieve durable events from their last seen cursor.
   const eventResponse = await fetch(baseUrl + "/api/events?afterId=0&limit=10&type=country.claimed");
