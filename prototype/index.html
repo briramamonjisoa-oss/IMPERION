@@ -112,6 +112,15 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="governmentDeputySelect" aria-label="Choisir un député"><option value="">Choisir un député</option></select>
 <button type="button" id="appointMinister" disabled>Nommer ce ministre</button>
 <div id="governmentStatus" aria-live="polite"></div></div>
+<div class="statusline"><b>Propositions de loi et votes parlementaires</b>
+<input id="lawTitle" maxlength="100" placeholder="Titre de la proposition de loi" style="width:100%;box-sizing:border-box;margin:5px 0;padding:8px;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px">
+<select id="lawCategory"><option value="institutions">Institutions</option><option value="economy">Économie</option><option value="social">Social</option><option value="security">Sécurité</option><option value="environment">Environnement</option></select>
+<textarea id="lawDescription" maxlength="1200" placeholder="Décrivez les mesures proposées (15 caractères minimum)" style="width:100%;box-sizing:border-box;min-height:70px;margin:5px 0;padding:8px;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px"></textarea>
+<button type="button" id="proposeNationalLaw">Déposer la proposition</button>
+<select id="lawVoteSelect"><option value="">Choisir une proposition en débat</option></select>
+<button type="button" id="voteLawYes" disabled>Voter pour</button><button type="button" id="voteLawNo" disabled>Voter contre</button>
+<div id="lawsInfo" aria-live="polite">Les débats durent 3 jours. Les votes sont pondérés par les sièges de chaque groupe.</div>
+<div id="lawsStatus" aria-live="polite"></div></div>
 </div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
@@ -1210,6 +1219,20 @@ resize();requestAnimationFrame(loop);
   $('appointMinister').disabled=!ministries.length||!deputySelect.value||!ministrySelect.value||!governmentDeputies.length;
   $('governmentMinistrySelect').disabled=!ministries.length||!governmentDeputies.length;
   $('governmentDeputySelect').disabled=!ministries.length||!governmentDeputies.length;
+  const laws=(snapshot.nationalLaws||[]).filter(l=>l.country_code===selectedCountry);
+  const debatingLaws=laws.filter(l=>l.status==='debating');
+  const lawSelect=$('lawVoteSelect'),oldLaw=lawSelect.value;
+  lawSelect.innerHTML='<option value="">Choisir une proposition en débat</option>'+debatingLaws.map(l=>'<option value="'+l.id+'">'+l.title+'</option>').join('');
+  if(debatingLaws.some(l=>l.id===oldLaw))lawSelect.value=oldLaw;
+  const lawVotes=snapshot.nationalLawVotes||[];
+  const ownLaw=debatingLaws.find(l=>l.id===lawSelect.value);
+  const ownPartyForLaw=politicalParties.find(p=>(snapshot.partyMembers||[]).some(m=>m.party_id===p.id&&m.player_id===playerId));
+  const ownPartyVote=ownLaw&&ownPartyForLaw?lawVotes.find(v=>v.law_id===ownLaw.id&&v.party_id===ownPartyForLaw.id):null;
+  $('voteLawYes').disabled=!ownLaw||!ownPartyForLaw;
+  $('voteLawNo').disabled=!ownLaw||!ownPartyForLaw;
+  $('lawsInfo').textContent=debatingLaws.length?'Débat en cours : '+debatingLaws.length+' · '+(ownPartyVote?'Position de votre groupe : '+(ownPartyVote.vote==='yes'?'pour':'contre'):'Votre groupe n’a pas encore voté.')+' · Fin du débat : '+new Date(debatingLaws[0].closes_at).toLocaleDateString('fr-FR'):laws.length?'Dernier résultat : '+laws[0].title+' — '+(laws[0].status==='adopted'?'adoptée':'rejetée')+' ('+laws[0].yes_seats+' pour / '+laws[0].no_seats+' contre).':'Aucune loi proposée pour le moment.';
+  $('proposeNationalLaw').disabled=!ownPartyForLaw||!parliament;
+
 
   const liberated=(snapshot.liberatedGovernments||[]).filter(item=>item.country_code===selectedCountry);
   const liberatedSelect=$('liberatedTerritory'),oldLiberated=liberatedSelect.value;
@@ -1570,6 +1593,18 @@ $('recruitButton').addEventListener('click',async()=>{
   try{const result=await api('/api/government/minister',{method:'POST',body:JSON.stringify({ministryKey:$('governmentMinistrySelect').value,deputyId:$('governmentDeputySelect').value})});renderWorld(result.snapshot);$('governmentStatus').textContent='Ministre nommé. Le cabinet a été mis à jour.';}
   catch(error){$('governmentStatus').textContent=error.message;button.disabled=false;}
  });
+ $('lawVoteSelect').addEventListener('change',()=>{const snap=window.lastImperionSnapshot;if(snap)renderWorld(snap)});
+ $('proposeNationalLaw').addEventListener('click',async()=>{
+  $('lawsStatus').textContent='Dépôt de la proposition…';
+  try{const result=await api('/api/laws/propose',{method:'POST',body:JSON.stringify({title:$('lawTitle').value,category:$('lawCategory').value,description:$('lawDescription').value})});renderWorld(result.snapshot);$('lawTitle').value='';$('lawDescription').value='';$('lawsStatus').textContent='Proposition déposée. Le débat parlementaire est ouvert pour 3 jours.';}
+  catch(error){$('lawsStatus').textContent=error.message;}
+ });
+ async function castLawVote(vote){
+  try{const result=await api('/api/laws/vote',{method:'POST',body:JSON.stringify({lawId:$('lawVoteSelect').value,vote})});renderWorld(result.snapshot);$('lawsStatus').textContent='Vote de votre groupe parlementaire enregistré.';}
+  catch(error){$('lawsStatus').textContent=error.message;}
+ }
+ $('voteLawYes').addEventListener('click',()=>castLawVote('yes'));
+ $('voteLawNo').addEventListener('click',()=>castLawVote('no'));
  $('createPoliticalParty').addEventListener('click',async()=>{
   const name=$('politicalPartyName').value.trim(),ideology=$('politicalPartyIdeology').value;
   $('politicsStatus').textContent='Fondation du parti…';
