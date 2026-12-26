@@ -32,6 +32,10 @@ namespace Imperion.Client
                 cameraObject.AddComponent<AudioListener>();
             }
 
+            // Create the shared API client before overlays so every component resolves the same instance.
+            if (mapCamera.GetComponent<ImperionApiClient>() == null)
+                mapCamera.gameObject.AddComponent<ImperionApiClient>();
+
             if (mapCamera.GetComponent<WorldMapRenderer>() == null)
                 mapCamera.gameObject.AddComponent<WorldMapRenderer>();
 
