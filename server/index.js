@@ -1262,13 +1262,34 @@ db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_
 // country picker and the clickable world map use the same ISO-3166-1 codes.
 const provincePath = path.join(ROOT, "data", "admin1-50m.geojson");
 const provinceGeo = JSON.parse(fs.readFileSync(provincePath, "utf8"));
-const provinces = provinceGeo.features.map(feature => ({
+const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
+const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
+// Natural Earth admin-1 coverage is intentionally incomplete at this scale.
+// For countries without any admin-1 feature, expose the real national polygon
+// as one playable national territory instead of leaving the country unplayable.
+// The protected source GeoJSON files remain untouched.
+const representedCountryCodes = new Set(provinceGeo.features
+  .map(feature => feature.properties && feature.properties.iso_a2)
+  .filter(code => code && code !== "-99"));
+const nationalTerritories = geography.features
+  .filter(feature => {
+    const code = feature.properties && feature.properties["ISO3166-1-Alpha-2"];
+    return code && code !== "-99" && !representedCountryCodes.has(code) && feature.geometry;
+  })
+  .map(feature => {
+    const code = feature.properties["ISO3166-1-Alpha-2"];
+    return {
+      type: "Feature",
+      properties: { adm1_code: "NAT-" + code, iso_a2: code, name: feature.properties.name },
+      geometry: feature.geometry
+    };
+  });
+const provinceFeatures = provinceGeo.features.concat(nationalTerritories);
+const provinces = provinceFeatures.map(feature => ({
   id: feature.properties.adm1_code,
   countryCode: feature.properties.iso_a2,
   name: feature.properties.name_fr || feature.properties.name
 })).filter(province => province.id && province.countryCode && province.countryCode !== "-99");
-const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
-const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
 let elevationSampler = null;
 const elevationGridPath = process.env.IMPERION_ELEVATION_GRID;
 if (elevationGridPath) {
@@ -1314,7 +1335,7 @@ seedCountryGovernments();
 const provinceCenterCache=new Map();
 function provinceCenter(territoryId){
   if(provinceCenterCache.has(territoryId))return provinceCenterCache.get(territoryId);
-  const feature=provinceGeo.features.find(item=>item.properties.adm1_code===territoryId);
+  const feature=provinceFeatures.find(item=>item.properties.adm1_code===territoryId);
   if(!feature){provinceCenterCache.set(territoryId,null);return null;}
   const points=[];
   const walk=coords=>{if(typeof coords[0]==="number")points.push(coords);else for(const item of coords)walk(item);};
@@ -3382,7 +3403,7 @@ const server = http.createServer((req, res) => {
     if(!["countries","provinces"].includes(layer))return json(res,400,{error:"Couche cartographique invalide."});
     if(!globalThis.imperionMapCache)globalThis.imperionMapCache={};
     if(!globalThis.imperionMapCache[layer]){
-      const source=layer==="countries"?geography.features:provinceGeo.features;
+      const source=layer==="countries"?geography.features:provinceFeatures;
       const features=source.map(feature=>{
         const properties=feature.properties||{};
         const geometry=feature.geometry;
@@ -6371,7 +6392,7 @@ const server = http.createServer((req, res) => {
         const battle=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id);
         if(battle)return json(res,409,{error:"Une armée engagée dans une bataille ne peut pas recevoir d'ordre de déplacement."});
         let targetTerritory=null;
-        for(const feature of provinceGeo.features){
+        for(const feature of provinceFeatures){
           const geometry=feature.geometry,properties=feature.properties||{};
           if(!geometry||!properties.adm1_code)continue;
           const control=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(properties.adm1_code);
