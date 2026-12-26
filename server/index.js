@@ -2213,6 +2213,14 @@ function advanceWorld() {
       province.territory_id
     );
   }
+  const stateRows=db.prepare("SELECT country_code FROM country_governments").all();
+  for(const state of stateRows){
+    const metrics=db.prepare("SELECT COUNT(*) AS provinces,COALESCE(AVG(pe.prosperity),50) AS prosperity,COALESCE(AVG(pe.development),10) AS development,COALESCE(AVG((SELECT AVG(c.happiness) FROM cities c WHERE c.territory_id=tc.territory_id)),60) AS happiness,COALESCE(AVG(ta.administration_level),1) AS administration FROM territory_control tc LEFT JOIN province_economy pe ON pe.territory_id=tc.territory_id LEFT JOIN territory_administration ta ON ta.territory_id=tc.territory_id AND ta.country_code=tc.owner_country WHERE tc.owner_country=?").get(state.country_code);
+    if(!metrics.provinces)continue;
+    const legitimacy=Math.max(0,Math.min(100,Math.round(metrics.prosperity*0.35+metrics.happiness*0.35+metrics.development*0.15+metrics.administration*3)));
+    const stability=Math.max(0,Math.min(100,Math.round(metrics.prosperity*0.35+metrics.happiness*0.3+metrics.development*0.15+metrics.administration*4+20)));
+    db.prepare("UPDATE country_governments SET legitimacy=?,stability=?,updated_at=? WHERE country_code=?").run(legitimacy,stability,timestamp,state.country_code);
+  }
   return getSnapshot();
 }
 
