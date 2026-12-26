@@ -15,6 +15,7 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
 const ROOT = path.resolve(__dirname, "..");
 const db = new Database(process.env.IMPERION_DB || path.join(__dirname, "imperion.sqlite"));
+let cachedCountryMap = null;
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 
@@ -1574,6 +1575,36 @@ const server = http.createServer((req, res) => {
       nextAfterId: events.length ? events[events.length - 1].id : afterId,
       hasMore: events.length === requestedLimit
     });
+  }
+  if (req.method === "GET" && url.pathname === "/api/map/countries") {
+    try {
+      if (!cachedCountryMap) {
+        const source = JSON.parse(fs.readFileSync(path.join(ROOT, "data/countries-110m.geojson"), "utf8"));
+        cachedCountryMap = {
+          projection: "equirectangular",
+          features: (source.features || []).map(feature => {
+            const geometry = feature.geometry || {};
+            const polygons = geometry.type === "Polygon"
+              ? [geometry.coordinates || []]
+              : geometry.type === "MultiPolygon" ? geometry.coordinates || [] : [];
+            const rings = polygons.flatMap(polygon => polygon)
+              .filter(ring => Array.isArray(ring) && ring.length >= 2)
+              .map(ring => ({
+                points: ring.map(point => ({ lon: Number(point[0]), lat: Number(point[1]) }))
+                  .filter(point => Number.isFinite(point.lon) && Number.isFinite(point.lat))
+              })).filter(ring => ring.points.length >= 2);
+            return {
+              name: String(feature.properties?.name || "Territoire"),
+              code: String(feature.properties?.["ISO3166-1-Alpha-2"] || ""),
+              rings
+            };
+          }).filter(feature => feature.rings.length)
+        };
+      }
+      return json(res, 200, cachedCountryMap);
+    } catch (error) {
+      return json(res, 500, { error: "Impossible de charger la carte géographique.", detail: error.message });
+    }
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
