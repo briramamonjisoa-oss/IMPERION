@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using System.Threading.Tasks;
+using System.Collections;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -12,6 +13,9 @@ namespace Imperion.Client
     /// </summary>
     public sealed class ImperionApiClient : MonoBehaviour
     {
+        public event Action<string> WorldSnapshotReceived;
+        [SerializeField, Min(1f)] private float worldPollIntervalSeconds = 5f;
+        private Coroutine worldPollingRoutine;
         [SerializeField] private string baseUrl = "http://127.0.0.1:8787";
 
         public string SessionToken { get; private set; }
@@ -82,6 +86,51 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbGET, "/api/countries", null, false);
         }
 
+        public Task<string> SendUnitOrderAsync(string groupId, float x, float y)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/unit-order",
+                JsonUtility.ToJson(new UnitOrderRequest { groupId = groupId, x = x, y = y }),
+                true);
+        }
+
+        public void StartWorldPolling()
+        {
+            if (worldPollingRoutine != null)
+                StopCoroutine(worldPollingRoutine);
+
+            worldPollingRoutine = StartCoroutine(PollWorldRoutine());
+        }
+
+        public void StopWorldPolling()
+        {
+            if (worldPollingRoutine == null)
+                return;
+
+            StopCoroutine(worldPollingRoutine);
+            worldPollingRoutine = null;
+        }
+
+        private IEnumerator PollWorldRoutine()
+        {
+            while (true)
+            {
+                using (var request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/world"))
+                {
+                    yield return request.SendWebRequest();
+
+                    if (request.result == UnityWebRequest.Result.Success)
+                        WorldSnapshotReceived?.Invoke(request.downloadHandler.text);
+                    else
+                        Debug.LogWarning("IMPERION world sync failed (" + request.responseCode + "): " + request.error);
+                }
+
+                yield return new WaitForSecondsRealtime(worldPollIntervalSeconds);
+            }
+        }
+
         public Task<string> ClaimCountryAsync(string countryCode)
         {
             EnsureSession();
@@ -131,7 +180,7 @@ namespace Imperion.Client
             }
         }
 
-        private void EnsureSession()
+        private void OnDestroy()\n        {\n            StopWorldPolling();\n        }\n\n        private void EnsureSession()
         {
             if (!IsAuthenticated)
                 throw new InvalidOperationException("Connectez-vous avant d'effectuer cette action.");
@@ -140,5 +189,6 @@ namespace Imperion.Client
         [Serializable] private sealed class GuestRequest { public string playerId; }
         [Serializable] private sealed class CredentialsRequest { public string email; public string password; }
         [Serializable] private sealed class ClaimCountryRequest { public string countryCode; }
+        [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
     }
 }
