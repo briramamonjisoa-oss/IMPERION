@@ -116,6 +116,21 @@ db.exec(`
     group_id TEXT PRIMARY KEY,battle_id TEXT NOT NULL,country_code TEXT NOT NULL,
     method TEXT NOT NULL CHECK(method IN ('ladder','breach')),progress REAL NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS siege_operations (
+    id TEXT PRIMARY KEY,
+    battle_id TEXT NOT NULL UNIQUE,
+    city_id TEXT NOT NULL,
+    territory_id TEXT NOT NULL,
+    besieger_country TEXT NOT NULL,
+    defender_country TEXT NOT NULL,
+    besieger_group_id TEXT NOT NULL,
+    pressure INTEGER NOT NULL DEFAULT 0 CHECK(pressure BETWEEN 0 AND 100),
+    blockade INTEGER NOT NULL DEFAULT 0 CHECK(blockade BETWEEN 0 AND 100),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','terms_offered','capitulated','lifted')),
+    started_at INTEGER NOT NULL,
+    last_tick_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS battle_city_entries (
     battle_id TEXT PRIMARY KEY, attacker_country TEXT NOT NULL, method TEXT NOT NULL CHECK(method IN ('ladder','breach')),
     progress REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'crossing', updated_at INTEGER NOT NULL
@@ -2389,6 +2404,37 @@ function advanceWorld() {
     if(route[nextIndex]!==position.current_node)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_moved',?,?)")
       .run(JSON.stringify({battleId:position.battle_id,groupId:position.group_id,countryCode:position.country_code,nodeId:route[nextIndex]}),timestamp);
   }
+  // Les sièges prolongés isolent une ville, épuisent progressivement ses réserves locales et ouvrent une fenêtre de capitulation.
+  const activeSieges=db.prepare("SELECT so.*,b.status AS battle_status FROM siege_operations so JOIN battles b ON b.id=so.battle_id WHERE so.status IN ('active','terms_offered') AND b.status='active'").all();
+  for(const siege of activeSieges){
+    const besieger=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(siege.besieger_group_id,siege.besieger_country);
+    if(!besieger){
+      db.prepare("UPDATE siege_operations SET status='lifted',updated_at=? WHERE id=?").run(timestamp,siege.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.lifted',?,?)").run(JSON.stringify({siegeId:siege.id,battleId:siege.battle_id,reason:'besieger_unavailable'}),timestamp);
+      continue;
+    }
+    const elapsedHours=Math.floor(Math.max(0,timestamp-siege.last_tick_at)/3_600_000);
+    if(elapsedHours<1)continue;
+    const defenses=db.prepare("SELECT * FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(siege.territory_id,siege.defender_country);
+    const defenseScore=defenses.reduce((sum,row)=>sum+(BUILDINGS[row.building_type]?.defense||0)*(row.durability/100),0);
+    const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(siege.territory_id,siege.defender_country).n;
+    const supplyDays=Math.max(0,Number(besieger.supply_days||0));
+    const blockade=Math.min(100,Math.max(siege.blockade,Math.round(20+besieger.quantity*.8+(besieger.unit_type==='siege'?20:0))));
+    const hourlyPressure=Math.max(1,Math.floor(2+besieger.quantity/35+(besieger.unit_type==='siege'?3:0)-defenseScore/45-garrison/70-(supplyDays<=0?2:0)));
+    const pressure=Math.min(100,siege.pressure+hourlyPressure*elapsedHours);
+    const city=db.prepare("SELECT * FROM cities WHERE id=? AND territory_id=?").get(siege.city_id,siege.territory_id);
+    if(city)db.prepare("UPDATE cities SET prosperity=MAX(0,prosperity-?) WHERE id=?").run(Math.max(1,Math.ceil(elapsedHours*blockade/50)),city.id);
+    const status=pressure>=100?'terms_offered':'active';
+    db.prepare("UPDATE siege_operations SET pressure=?,blockade=?,status=?,last_tick_at=last_tick_at+?,updated_at=? WHERE id=?")
+      .run(pressure,blockade,status,elapsedHours*3_600_000,timestamp,siege.id);
+    if(status==='terms_offered'&&siege.status!=='terms_offered'){
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.capitulation_offered',?,?)")
+        .run(JSON.stringify({siegeId:siege.id,battleId:siege.battle_id,cityId:siege.city_id,territoryId:siege.territory_id,besiegerCountry:siege.besieger_country,defenderCountry:siege.defender_country,pressure,blockade}),timestamp);
+    }else{
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.progress',?,?)")
+        .run(JSON.stringify({siegeId:siege.id,battleId:siege.battle_id,cityId:siege.city_id,pressure,blockade,status}),timestamp);
+    }
+  }
   // Resolve persistent battles in discrete server-side rounds.
   const activeBattles=db.prepare("SELECT * FROM battles WHERE status='active'").all();
   for(const battle of activeBattles){
@@ -3130,6 +3176,7 @@ function getSnapshot() {
   const battleSpecialOrders=db.prepare("SELECT group_id,battle_id,country_code,ability,updated_at FROM battle_special_orders").all();
   const battleAssaultOrders=db.prepare("SELECT group_id,battle_id,country_code,method,progress,updated_at FROM battle_assault_orders").all();
   const battleCityEntries=db.prepare("SELECT battle_id,attacker_country,method,progress,status,updated_at FROM battle_city_entries").all();
+  const siegeOperations=db.prepare("SELECT * FROM siege_operations ORDER BY started_at DESC LIMIT 100").all();
   const battleUrbanPositions=db.prepare("SELECT battle_id,group_id,country_code,current_node,target_node,path_json,path_progress,updated_at FROM battle_urban_positions").all();
   const battleUrbanDistricts=db.prepare("SELECT battle_id,district_id,control_country,claimant_country,progress,contested,updated_at FROM battle_urban_districts").all();
   const battleUrbanBuildings=db.prepare("SELECT b.id AS building_id,battle.id AS battle_id,b.country_code,b.building_type,b.durability,b.level,b.territory_id FROM battles battle JOIN battle_city_entries entry ON entry.battle_id=battle.id AND entry.status IN ('crossing','inside_city') JOIN buildings b ON b.territory_id=battle.territory_id AND b.country_code IN (battle.attacker_country,battle.defender_country) WHERE battle.status='active' ORDER BY b.created_at,b.id").all();
@@ -3179,7 +3226,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, diplomaticEmbassies, diplomaticMissions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, siegeOperations, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, diplomaticEmbassies, diplomaticMissions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -5285,6 +5332,73 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,path:route,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/battle/siege"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.battleId);
+        if(!owner||!battle)return json(res,403,{error:"Connexion ou bataille active requise."});
+        const action=String(input.action||"start");
+        const siege=db.prepare("SELECT * FROM siege_operations WHERE battle_id=?").get(battle.id);
+        const now=Date.now();
+        if(action==="start"){
+          if(owner.country_code!==battle.attacker_country)return json(res,403,{error:"Seul le pays attaquant peut établir le siège."});
+          const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(input.groupId,battle.attacker_country);
+          const city=db.prepare("SELECT * FROM cities WHERE territory_id=? AND country_code=? ORDER BY founded_at LIMIT 1").get(battle.territory_id,battle.defender_country);
+          if(!group||group.id!==battle.attacker_group_id||!["infantry","siege"].includes(group.unit_type)||!city)
+            return json(res,409,{error:"Le siège exige le groupe attaquant d'infanterie ou de siège et une ville ennemie dans la province."});
+          if(siege&&["active","terms_offered"].includes(siege.status))return json(res,409,{error:"Un siège est déjà en cours pour cette bataille."});
+          const id=crypto.randomUUID();
+          db.prepare("INSERT INTO siege_operations(id,battle_id,city_id,territory_id,besieger_country,defender_country,besieger_group_id,pressure,blockade,status,started_at,last_tick_at,updated_at) VALUES(?,?,?,?,?,?,?,0,0,'active',?,?,?)")
+            .run(id,battle.id,city.id,battle.territory_id,battle.attacker_country,battle.defender_country,group.id,now,now,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.started',?,?)")
+            .run(JSON.stringify({siegeId:id,battleId:battle.id,cityId:city.id,territoryId:battle.territory_id,besiegerCountry:battle.attacker_country,defenderCountry:battle.defender_country,capital:db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(battle.defender_country)?.territory_id===battle.territory_id}),now);
+        }else if(action==="lift"){
+          if(!siege||owner.country_code!==siege.besieger_country||!["active","terms_offered"].includes(siege.status))
+            return json(res,403,{error:"Vous ne pouvez pas lever ce siège."});
+          db.prepare("UPDATE siege_operations SET status='lifted',updated_at=? WHERE id=?").run(now,siege.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.lifted',?,?)").run(JSON.stringify({siegeId:siege.id,battleId:battle.id,reason:'ordered'}),now);
+        }else if(action==="capitulate"){
+          if(!siege||owner.country_code!==siege.defender_country||siege.status!=="terms_offered")
+            return json(res,403,{error:"La capitulation n'est possible que pour le défenseur après pression maximale."});
+          const attacker=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(siege.besieger_group_id,siege.besieger_country);
+          if(!attacker)return json(res,409,{error:"Le groupe assiégeant n'est plus opérationnel."});
+          db.transaction(()=>{
+            const transfer=db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
+              .run(siege.besieger_country,now,siege.territory_id,siege.defender_country);
+            if(transfer.changes!==1)throw new Error("La province n'appartient plus au pays assiégé.");
+            db.prepare("INSERT INTO territory_administration(territory_id,country_code,administrative_model,administration_level,governor_name,updated_at) VALUES(?,?,'centralized',1,'',?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,administrative_model='centralized',administration_level=1,governor_name='',updated_at=excluded.updated_at")
+              .run(siege.territory_id,siege.besieger_country,now);
+            db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-20) WHERE territory_id=? AND country_code=?")
+              .run(siege.besieger_country,siege.territory_id,siege.defender_country);
+            db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-15) WHERE territory_id=? AND country_code=?")
+              .run(siege.besieger_country,siege.territory_id,siege.defender_country);
+            db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(siege.territory_id,siege.defender_country);
+            db.prepare("INSERT INTO territory_occupations(territory_id,former_owner,occupying_country,stability,started_at,last_tick_at,integrated_at) VALUES(?,?,?,20,?,?,NULL) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,stability=20,started_at=excluded.started_at,last_tick_at=excluded.last_tick_at,integrated_at=NULL")
+              .run(siege.territory_id,siege.defender_country,siege.besieger_country,now,now);
+            db.prepare("INSERT INTO resistance_forces(territory_id,former_owner,occupying_country,fighters,morale,last_battle_at,updated_at) VALUES(?,?,?,0,60,?,?) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,fighters=0,morale=60,last_battle_at=excluded.last_battle_at,updated_at=excluded.updated_at")
+              .run(siege.territory_id,siege.defender_country,siege.besieger_country,now,now);
+            db.prepare("INSERT INTO resistance_movements(territory_id,former_owner,occupying_country,strength,supporters,last_supported_at,updated_at) VALUES(?,?,?,0,0,?,?) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,strength=0,supporters=0,last_supported_at=excluded.last_supported_at,updated_at=excluded.updated_at")
+              .run(siege.territory_id,siege.defender_country,siege.besieger_country,now,now);
+            db.prepare("INSERT INTO territory_governance(territory_id,country_code,policy,administration_level,updated_at) VALUES(?,?,'autonomy',1,?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,policy='autonomy',administration_level=1,updated_at=excluded.updated_at")
+              .run(siege.territory_id,siege.besieger_country,now);
+            db.prepare("UPDATE province_economy SET prosperity=MAX(0,prosperity-15),development=MAX(0,development-5) WHERE territory_id=?").run(siege.territory_id);
+            db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=? AND status='active'").run(now,battle.id);
+            db.prepare("UPDATE siege_operations SET status='capitulated',pressure=100,updated_at=? WHERE id=?").run(now,siege.id);
+            db.prepare("UPDATE military_campaign_groups SET status='arrived',updated_at=? WHERE group_id=? AND country_code=? AND status IN ('assigned','advancing','engaged')").run(now,attacker.id,siege.besieger_country);
+            db.prepare("UPDATE military_campaign_fronts SET status='completed',updated_at=? WHERE country_code=? AND target_territory=? AND status='active'").run(now,siege.besieger_country,siege.territory_id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured_by_capitulation',?,?)")
+              .run(JSON.stringify({siegeId:siege.id,battleId:battle.id,territoryId:siege.territory_id,from:siege.defender_country,to:siege.besieger_country,cityId:siege.city_id,capital:db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(siege.defender_country)?.territory_id===siege.territory_id}),now);
+          })();
+        }else return json(res,400,{error:"Action de siège inconnue."});
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,action,siege:db.prepare("SELECT * FROM siege_operations WHERE battle_id=?").get(battle.id),snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération de siège impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/battle-command"){
