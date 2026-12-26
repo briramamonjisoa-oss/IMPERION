@@ -17,6 +17,7 @@ namespace Imperion.Client
         {
             public UnitGroup[] units;
             public FleetPosition[] fleetPositions;
+            public NavalBattle[] navalBattles;
             public Battle[] battles;
             public UnitOrder[] orders;
             public Economy[] economies;
@@ -132,6 +133,16 @@ namespace Imperion.Client
             public float y;
         }
 
+        [Serializable] private sealed class NavalBattle
+        {
+            public string id;
+            public string attacker_fleet_id;
+            public string defender_fleet_id;
+            public string attacker_country;
+            public string defender_country;
+            public string status;
+        }
+
         [Header("World sync")]
         [SerializeField] private string worldEndpoint = "http://127.0.0.1:8787/api/world";
         [SerializeField, Min(2f)] private float refreshSeconds = 5f;
@@ -147,6 +158,9 @@ namespace Imperion.Client
         private string selectedGroupCountry;
         private string selectedAttackerFleetId;
         private string selectedDefenderFleetId;
+        private string selectedFleetId;
+        private string selectedNavalBattleId;
+        private NavalBattle[] currentNavalBattles;
         private string selectedGroupType;
         private int selectedGroupQuantity;
         private string selectedBattleId;
@@ -225,6 +239,7 @@ namespace Imperion.Client
 
         private void ApplySnapshot(Snapshot snapshot)
         {
+            currentNavalBattles = snapshot.navalBattles;
             UpdateManagementSnapshot(snapshot);
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
@@ -470,6 +485,13 @@ namespace Imperion.Client
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("fleet:", StringComparison.Ordinal))
                         {
                             string fleetId = marker.Key.Substring(6);
+                            selectedFleetId = fleetId;
+                            selectedNavalBattleId = null;
+                            if (currentNavalBattles != null)
+                                foreach (NavalBattle navalBattle in currentNavalBattles)
+                                    if (navalBattle != null && navalBattle.status == "active" &&
+                                        (navalBattle.attacker_fleet_id == fleetId || navalBattle.defender_fleet_id == fleetId))
+                                    { selectedNavalBattleId = navalBattle.id; break; }
                             string[] fleetLabel = hit.collider.gameObject.name.Split(' ');
                             string fleetCountry = fleetLabel.Length > 2 ? fleetLabel[2] : "";
                             if (countryClaimed && fleetCountry == countryCode.Trim().ToUpperInvariant())
@@ -664,6 +686,29 @@ namespace Imperion.Client
             }
         }
 
+        private async Task SendNavalStanceAsync(string stance)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedNavalBattleId) || string.IsNullOrEmpty(selectedFleetId))
+                return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.SendNavalBattleCommandAsync(selectedNavalBattleId, selectedFleetId, stance);
+                statusMessage = "Ordre naval appliqué : " + stance + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION naval stance failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
         private async Task InterceptSelectedNavalFleetAsync()
         {
             if (sendingOrder || string.IsNullOrEmpty(selectedAttackerFleetId) || string.IsNullOrEmpty(selectedDefenderFleetId))
@@ -846,6 +891,18 @@ namespace Imperion.Client
             {
                 GUILayout.Space(5f);
                 GUILayout.Label("COMBAT NAVAL");
+                if (!string.IsNullOrEmpty(selectedNavalBattleId))
+                {
+                    GUILayout.Label("Bataille active : " + selectedNavalBattleId);
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Offensive") && !sendingOrder) _ = SendNavalStanceAsync("aggressive");
+                    if (GUILayout.Button("Défensive") && !sendingOrder) _ = SendNavalStanceAsync("defensive");
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Équilibrée") && !sendingOrder) _ = SendNavalStanceAsync("balanced");
+                    if (GUILayout.Button("Évasive") && !sendingOrder) _ = SendNavalStanceAsync("evasive");
+                    GUILayout.EndHorizontal();
+                }
                 GUILayout.Label("Flotte alliée : " + (string.IsNullOrEmpty(selectedAttackerFleetId) ? "non sélectionnée" : selectedAttackerFleetId));
                 GUILayout.Label("Flotte ennemie : " + (string.IsNullOrEmpty(selectedDefenderFleetId) ? "non sélectionnée" : selectedDefenderFleetId));
                 if (!string.IsNullOrEmpty(selectedAttackerFleetId) && !string.IsNullOrEmpty(selectedDefenderFleetId) &&
@@ -855,6 +912,8 @@ namespace Imperion.Client
                 {
                     selectedAttackerFleetId = null;
                     selectedDefenderFleetId = null;
+                    selectedFleetId = null;
+                    selectedNavalBattleId = null;
                 }
             }
             if (!string.IsNullOrEmpty(selectedGroupId))
