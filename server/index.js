@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact } = require("./urban-combat");
-const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory } = require("./battle-tactics");
+const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome } = require("./battle-tactics");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1253,8 +1253,12 @@ function advanceWorld() {
       }
       const garrisonRemaining=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(battle.territory_id||"",battle.defender_country).n;
       const defenderRemaining=(defender?.quantity||0)-defenderLoss;
-      if(attacker.quantity-attackerLoss<=0||(defenderRemaining<=0&&garrisonRemaining<=0)){
-        const attackerWon=attacker.quantity-attackerLoss>0&&defenderRemaining<=0&&garrisonRemaining<=0;
+      const outcome=evaluateBattleOutcome({
+        attackerRemaining:attacker.quantity-attackerLoss,
+        defenderRemaining,garrisonRemaining
+      });
+      if(outcome.resolved){
+        const attackerWon=outcome.winner==="attacker";
         db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE id=?").run(timestamp,battle.id);
         if(attackerWon){
           if(battle.territory_id){
