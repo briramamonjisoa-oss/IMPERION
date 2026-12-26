@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { assessPoliticalCrisis, assessPoliticalUpheaval } = require("../server/political-stability");
+const { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront } = require("../server/political-stability");
 
 test("no crisis when legitimacy and stability are healthy", () => {
   assert.equal(assessPoliticalCrisis(70, 65), null);
@@ -33,4 +33,20 @@ test("a coup follows an extreme stability collapse", () => {
 test("healthy or invalid indicators do not trigger upheaval", () => {
   assert.equal(assessPoliticalUpheaval(50, 50), null);
   assert.equal(assessPoliticalUpheaval("bad", 2), null);
+});
+
+test("rebel advantage inflicts heavier government losses and shifts control", () => {
+  assert.deepEqual(resolveCivilWarFront(50, 100), { governmentLosses: 4, rebelLosses: 2, controller: "rebel", status: "rebel_advantage" });
+});
+
+test("government advantage inflicts heavier rebel losses", () => {
+  assert.deepEqual(resolveCivilWarFront(100, 50), { governmentLosses: 2, rebelLosses: 4, controller: "government", status: "government_advantage" });
+});
+
+test("balanced forces create a contested front", () => {
+  assert.deepEqual(resolveCivilWarFront(100, 100), { governmentLosses: 3, rebelLosses: 3, controller: null, status: "contested" });
+});
+
+test("empty fronts are safely abandoned", () => {
+  assert.deepEqual(resolveCivilWarFront(0, 0), { governmentLosses: 0, rebelLosses: 0, controller: null, status: "abandoned" });
 });
