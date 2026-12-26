@@ -1169,8 +1169,11 @@ function advanceWorld() {
       ?(attacker.unit_type==="archer"?.55:.15):1;
     const urbanDefendFactor=cityEntry?.status==="inside_city"&&!urbanContact
       ?(defender?.unit_type==="archer"?.55:.15):1;
-    const attackerLoss=Math.min(attacker.quantity,Math.max(0,Math.floor(Math.floor(totalDefendPower/Math.max(1,attackPower)*Math.random()*2*urbanDefendFactor)*attackerCasualtyFactor)+Math.floor(towerDamage+urbanGarrisonTowerDamage)));
-    const defenderLoss=defender&&defender.quantity>0?Math.min(defender.quantity,Math.max(0,Math.floor(Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2*urbanAttackFactor)*defenderCasualtyFactor))):0;
+    const {attackerLoss,defenderLoss}=calculateBattleCasualties({
+      attackPower,defendPower:totalDefendPower,attackerQuantity:attacker.quantity,
+      defenderQuantity:defender?.quantity||0,attackerCasualtyFactor,defenderCasualtyFactor,
+      urbanAttackFactor,urbanDefendFactor,towerDamage,urbanGarrisonTowerDamage
+    });
     const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
     const defenderMoraleAfter=defender?Math.max(0,defenderMorale-Math.ceil(defenderLoss/Math.max(1,defender.quantity)*65)-(attackPower>totalDefendPower?4:1)):0;
     let garrisonCasualties=Math.min(defendingGarrisons.reduce((n,g)=>n+g.quantity,0),Math.max(0,Math.floor(attackPower/Math.max(1,totalDefendPower)*Math.random()*2)));
