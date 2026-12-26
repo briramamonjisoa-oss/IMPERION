@@ -17,6 +17,7 @@ namespace Imperion.Client
         {
             public UnitGroup[] units;
             public FleetPosition[] fleetPositions;
+            public Battle[] battles;
         }
 
         [Serializable] private sealed class UnitGroup
@@ -27,6 +28,16 @@ namespace Imperion.Client
             public int quantity;
             public float x;
             public float y;
+        }
+
+        [Serializable] private sealed class Battle
+        {
+            public string id;
+            public string attacker_country;
+            public string defender_country;
+            public float x;
+            public float y;
+            public string status;
         }
 
         [Serializable] private sealed class FleetPosition
@@ -52,6 +63,8 @@ namespace Imperion.Client
         private string selectedGroupCountry;
         private string selectedGroupType;
         private int selectedGroupQuantity;
+        private string selectedBattleId;
+        private string selectedBattleSummary;
         private bool sendingOrder;
         private bool claimingCountry;
         private bool countryClaimed;
@@ -137,6 +150,18 @@ namespace Imperion.Client
                 }
             }
 
+            if (snapshot.battles != null)
+            {
+                foreach (Battle battle in snapshot.battles)
+                {
+                    if (battle == null || string.IsNullOrEmpty(battle.id) || battle.status != "active")
+                        continue;
+                    string key = "battle:" + battle.id;
+                    active.Add(key);
+                    UpdateBattleMarker(key, battle);
+                }
+            }
+
             List<string> stale = new List<string>();
             foreach (KeyValuePair<string, GameObject> marker in markers)
                 if (!active.Contains(marker.Key))
@@ -146,6 +171,23 @@ namespace Imperion.Client
                 Destroy(markers[key]);
                 markers.Remove(key);
             }
+        }
+
+        private void UpdateBattleMarker(string key, Battle battle)
+        {
+            if (!markers.TryGetValue(key, out GameObject marker))
+            {
+                marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                marker.name = "IMPERION Battle " + battle.id;
+                marker.transform.localScale = Vector3.one * markerSize * 1.55f;
+                markers.Add(key, marker);
+            }
+            marker.transform.position = new Vector3(battle.x * mapScale, battle.y * mapScale, -0.65f);
+            Renderer visual = marker.GetComponent<Renderer>();
+            if (visual != null) visual.material.color = new Color(0.95f, 0.16f, 0.12f);
+            marker.name = "IMPERION Battle " + battle.id;
+            if (selectedBattleId == battle.id)
+                selectedBattleSummary = battle.attacker_country + " contre " + battle.defender_country;
         }
 
         private void UpdateMarker(string key, string kind, int quantity, string country, float x, float y, bool naval)
@@ -183,8 +225,16 @@ namespace Imperion.Client
                 {
                     foreach (KeyValuePair<string, GameObject> marker in markers)
                     {
+                        if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("battle:", StringComparison.Ordinal))
+                        {
+                            selectedBattleId = marker.Key.Substring(7);
+                            selectedBattleSummary = "Combat sélectionné : " + selectedBattleId;
+                            statusMessage = "Bataille sélectionnée. Consultez la fiche territoriale pour les détails.";
+                            return;
+                        }
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("army:", StringComparison.Ordinal))
                         {
+                            selectedBattleId = null;
                             selectedGroupId = marker.Key.Substring(5);
                             string[] label = hit.collider.gameObject.name.Split(' ');
                             selectedGroupCountry = label.Length > 2 ? label[2] : "";
@@ -277,6 +327,8 @@ namespace Imperion.Client
                 _ = ClaimCountryAsync();
             GUILayout.EndHorizontal();
             GUILayout.Label(countryClaimed ? "Territoire actif · clic gauche : sélectionner une armée" : "Exemples : FR, MG, US, DE");
+            if (!string.IsNullOrEmpty(selectedBattleId))
+                GUILayout.Label("BATAILLE · " + selectedBattleSummary);
             if (!string.IsNullOrEmpty(selectedGroupId))
             {
                 GUILayout.Space(5f);
