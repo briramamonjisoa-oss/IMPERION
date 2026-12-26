@@ -6092,8 +6092,17 @@ const server = http.createServer((req, res) => {
         if(!enemyCountry||enemyCountry===owner.country_code||!["advance","defend","recapture","capital"].includes(objective))return json(res,400,{error:"Objectif ou pays adverse invalide."});
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,enemyCountry,enemyCountry,owner.country_code);
         if(relation?.relation!=="war")return json(res,409,{error:"Une guerre active doit exister avant de créer un front."});
-        const territory=db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?").get(targetTerritory,enemyCountry);
-        if(!territory)return json(res,404,{error:"La province cible n'appartient pas au pays adverse."});
+        const expectedOwner=objective==="defend"?owner.country_code:enemyCountry;
+        const territory=db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?").get(targetTerritory,expectedOwner);
+        if(!territory)return json(res,404,{error:objective==="defend"?"La province défensive doit appartenir à votre pays.":"La province cible n'appartient pas au pays adverse."});
+        if(objective==="capital"){
+          const capital=db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(enemyCountry);
+          if(!capital||capital.territory_id!==targetTerritory)return json(res,400,{error:"L'objectif capitale doit viser la capitale du pays adverse."});
+        }
+        if(objective==="recapture"){
+          const occupation=db.prepare("SELECT former_owner FROM territory_occupations WHERE territory_id=? AND occupying_country=?").get(targetTerritory,enemyCountry);
+          if(!occupation||occupation.former_owner!==owner.country_code)return json(res,400,{error:"Cette province n'est pas un territoire occupé appartenant à votre pays."});
+        }
         const id=crypto.randomUUID(),now=Date.now();
         db.prepare("INSERT INTO military_campaign_fronts(id,country_code,enemy_country,target_territory,objective,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run(id,owner.country_code,enemyCountry,targetTerritory,objective,now,now);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.campaign_created',?,?)").run(JSON.stringify({frontId:id,countryCode:owner.country_code,enemyCountry,targetTerritory,objective}),now);
@@ -6113,7 +6122,8 @@ const server = http.createServer((req, res) => {
         if(!front||!group)return json(res,403,{error:"Front ou groupe militaire non autorisé."});
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,front.enemy_country,front.enemy_country,owner.country_code);
         if(relation?.relation!=="war")return json(res,409,{error:"Le front ne peut plus avancer : la guerre n'est plus active."});
-        const target=db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?").get(front.target_territory,front.enemy_country);
+        const expectedOwner=front.objective==="defend"?owner.country_code:front.enemy_country;
+        const target=db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?").get(front.target_territory,expectedOwner);
         if(!target)return json(res,409,{error:"La province cible a changé de propriétaire."});
         const battle=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id);
         if(battle)return json(res,409,{error:"Cette unité est déjà engagée dans une bataille."});
