@@ -466,6 +466,13 @@ db.exec(`
     started_at INTEGER NOT NULL,
     resolved_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS territory_governance (
+    territory_id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    policy TEXT NOT NULL DEFAULT 'autonomy' CHECK(policy IN ('autonomy','integration','military')),
+    administration_level INTEGER NOT NULL DEFAULT 1 CHECK(administration_level BETWEEN 1 AND 5),
+    updated_at INTEGER NOT NULL
+  );
 `);
 
 
@@ -1223,7 +1230,11 @@ function advanceWorld() {
     if(hours<1)continue;
     const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?")
       .get(occupation.territory_id,occupation.occupying_country).n;
-    let stability=Math.max(0,Math.min(100,occupation.stability+hours*(garrison>=5?4:garrison>0?2:-1)));
+    const governance=db.prepare("SELECT policy,administration_level FROM territory_governance WHERE territory_id=? AND country_code=?")
+      .get(occupation.territory_id,occupation.occupying_country)||{policy:"autonomy",administration_level:1};
+    const policyBonus={autonomy:2,integration:1,military:3}[governance.policy]||0;
+    const administrationBonus=Math.max(0,governance.administration_level-1);
+    let stability=Math.max(0,Math.min(100,occupation.stability+hours*((garrison>=5?4:garrison>0?2:-1)+policyBonus+administrationBonus)));
     // Resistance can flare up in weakly secured occupied provinces, at most once per 24h.
     if(stability<=35){
       const lastRevolt=db.prepare("SELECT started_at FROM territory_revolts WHERE territory_id=? ORDER BY started_at DESC LIMIT 1")
@@ -1233,7 +1244,9 @@ function advanceWorld() {
         const hourSlot=Math.floor(timestamp/3_600_000);
         const seed=String(occupation.territory_id).split("").reduce((sum,ch)=>sum+ch.charCodeAt(0),0);
         const roll=(seed*31+hourSlot*17)%100;
-        const revoltChance=garrison>=5?5:garrison>0?15:35;
+        const policyRisk={autonomy:0.65,integration:0.85,military:1.15}[governance.policy]||1;
+        const administrationRisk=Math.max(0.5,1-(governance.administration_level-1)*0.1);
+        const revoltChance=Math.max(1,Math.round((garrison>=5?5:garrison>0?15:35)*policyRisk*administrationRisk));
         if(roll<revoltChance){
           const loss= Math.min(stability,8+(roll%13));
           stability=Math.max(0,stability-loss);
@@ -1672,6 +1685,8 @@ function advanceWorld() {
             db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(battle.territory_id,battle.defender_country);
             db.prepare("INSERT INTO territory_occupations(territory_id,former_owner,occupying_country,stability,started_at,last_tick_at,integrated_at) VALUES(?,?,?,20,?,?,NULL) ON CONFLICT(territory_id) DO UPDATE SET former_owner=excluded.former_owner,occupying_country=excluded.occupying_country,stability=20,started_at=excluded.started_at,last_tick_at=excluded.last_tick_at,integrated_at=NULL")
               .run(battle.territory_id,battle.defender_country,battle.attacker_country,timestamp,timestamp);
+            db.prepare("INSERT INTO territory_governance(territory_id,country_code,policy,administration_level,updated_at) VALUES(?,?,'autonomy',1,?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,policy='autonomy',administration_level=1,updated_at=excluded.updated_at")
+              .run(battle.territory_id,battle.attacker_country,timestamp);
             db.prepare("UPDATE province_economy SET prosperity=MAX(0,prosperity-15),development=MAX(0,development-5) WHERE territory_id=?")
               .run(battle.territory_id);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured',?,?)")
@@ -2123,6 +2138,7 @@ function getSnapshot() {
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const territoryOccupations=db.prepare("SELECT * FROM territory_occupations ORDER BY started_at DESC").all();
   const territoryRevolts=db.prepare("SELECT * FROM territory_revolts ORDER BY started_at DESC LIMIT 100").all();
+  const territoryGovernance=db.prepare("SELECT * FROM territory_governance ORDER BY territory_id").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2138,7 +2154,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3506,6 +3522,43 @@ const server = http.createServer((req, res) => {
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/occupation/governance") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10_000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,403,{error:"Connectez-vous pour administrer cette province."});
+        const occupation=db.prepare("SELECT * FROM territory_occupations WHERE territory_id=? AND occupying_country=?")
+          .get(input.territoryId,owner.country_code);
+        if(!occupation)return json(res,403,{error:"Cette province n'est pas sous votre occupation."});
+        const policy=input.policy;
+        if(!["autonomy","integration","military"].includes(policy))return json(res,400,{error:"Politique de gouvernance invalide."});
+        const current=db.prepare("SELECT * FROM territory_governance WHERE territory_id=?").get(input.territoryId);
+        const level=Number(input.administrationLevel??current?.administration_level??1);
+        if(!Number.isInteger(level)||level<1||level>5)return json(res,400,{error:"Le niveau administratif doit être compris entre 1 et 5."});
+        const policyChanged=!current||current.policy!==policy;
+        const levelIncrease=level-(current?.administration_level||1);
+        if(levelIncrease<0||levelIncrease>1)return json(res,400,{error:"L'administration ne peut progresser que d'un niveau à la fois."});
+        const costs={gold:(policyChanged?({autonomy:60,integration:120,military:90}[policy]):0)+levelIncrease*75,wood:levelIncrease*35,stone:levelIncrease*25};
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,cost] of Object.entries(costs))if(economy[resource]<cost)return json(res,409,{error:"Ressources insuffisantes : "+resource,required:costs});
+        const now=Date.now();
+        db.transaction(()=>{
+          for(const [resource,cost] of Object.entries(costs))if(cost)db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,owner.country_code);
+          db.prepare("INSERT INTO territory_governance(territory_id,country_code,policy,administration_level,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(territory_id) DO UPDATE SET country_code=excluded.country_code,policy=excluded.policy,administration_level=excluded.administration_level,updated_at=excluded.updated_at")
+            .run(input.territoryId,owner.country_code,policy,level,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.governance_changed',?,?)")
+            .run(JSON.stringify({territoryId:input.territoryId,countryCode:owner.country_code,policy,administrationLevel:level,costs}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,policy,administrationLevel:level,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
