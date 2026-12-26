@@ -221,6 +221,32 @@ db.exec(`
     durability INTEGER NOT NULL DEFAULT 100,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS national_demographics (
+    country_code TEXT PRIMARY KEY,
+    employment_rate INTEGER NOT NULL DEFAULT 82 CHECK(employment_rate BETWEEN 0 AND 100),
+    health INTEGER NOT NULL DEFAULT 65 CHECK(health BETWEEN 0 AND 100),
+    education INTEGER NOT NULL DEFAULT 40 CHECK(education BETWEEN 0 AND 100),
+    housing_quality INTEGER NOT NULL DEFAULT 55 CHECK(housing_quality BETWEEN 0 AND 100),
+    migration_policy TEXT NOT NULL DEFAULT 'balanced' CHECK(migration_policy IN ('open','balanced','restricted')),
+    last_population_cycle_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS population_migration_records (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    migration_type TEXT NOT NULL CHECK(migration_type IN ('immigration','emigration','internal_displacement')),
+    population INTEGER NOT NULL CHECK(population > 0),
+    cause TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS social_investments (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    sector TEXT NOT NULL CHECK(sector IN ('health','education','housing','employment')),
+    amount INTEGER NOT NULL CHECK(amount > 0),
+    effect INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS country_population (
     country_code TEXT PRIMARY KEY,
     population INTEGER NOT NULL DEFAULT 2500,
@@ -3244,6 +3270,78 @@ const server = http.createServer((req, res) => {
     });return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/population/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    ensurePopulation(country,now);
+    db.prepare("INSERT OR IGNORE INTO national_demographics(country_code,last_population_cycle_at,updated_at) VALUES(?,?,?)").run(country,now,now);
+    const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(country);
+    const demographics=db.prepare("SELECT * FROM national_demographics WHERE country_code=?").get(country);
+    const cities=db.prepare("SELECT c.id,c.name,c.population,c.prosperity,d.employed,d.unemployed,d.health,d.education FROM cities c LEFT JOIN city_demographics d ON d.city_id=c.id WHERE c.country_code=? ORDER BY c.population DESC").all(country);
+    const migrations=db.prepare("SELECT migration_type,population,cause,created_at FROM population_migration_records WHERE country_code=? ORDER BY created_at DESC LIMIT 30").all(country);
+    const investments=db.prepare("SELECT sector,amount,effect,created_at FROM social_investments WHERE country_code=? ORDER BY created_at DESC LIMIT 20").all(country);
+    return json(res,200,{ok:true,countryCode:country,population,demographics,cities,migrations,investments});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/population/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action;
+        ensurePopulation(country,now);
+        db.prepare("INSERT OR IGNORE INTO national_demographics(country_code,last_population_cycle_at,updated_at) VALUES(?,?,?)").run(country,now,now);
+        if(action==="set_migration_policy"){
+          const policy=input.policy;
+          if(!["open","balanced","restricted"].includes(policy))return json(res,400,{error:"Politique migratoire invalide."});
+          db.prepare("UPDATE national_demographics SET migration_policy=?,updated_at=? WHERE country_code=?").run(policy,now,country);
+        }else if(action==="invest"){
+          const sector=input.sector,amount=Number(input.amount);
+          if(!["health","education","housing","employment"].includes(sector)||!Number.isInteger(amount)||amount<100||amount>50000)return json(res,400,{error:"Investissement invalide (100 à 50 000 pièces)."});
+          const finance=db.prepare("SELECT treasury FROM national_finance WHERE country_code=?").get(country);
+          if(!finance||finance.treasury<amount)return json(res,409,{error:"Trésor public insuffisant."});
+          const effect=Math.max(1,Math.min(15,Math.floor(amount/1000)));
+          const tx=db.transaction(()=>{
+            db.prepare("UPDATE national_finance SET treasury=treasury-?,updated_at=? WHERE country_code=? AND treasury>=?").run(amount,now,country,amount);
+            const column={health:"health",education:"education",housing:"housing_quality",employment:"employment_rate"}[sector];
+            db.prepare("UPDATE national_demographics SET "+column+"=MIN(100,"+column+"+?),updated_at=? WHERE country_code=?").run(effect,now,country);
+            if(sector==="housing")db.prepare("UPDATE country_population SET housing_capacity=housing_capacity+? WHERE country_code=?").run(Math.max(100,amount),country);
+            if(sector==="health")db.prepare("UPDATE country_population SET happiness=MIN(100,happiness+?) WHERE country_code=?").run(Math.max(1,Math.floor(effect/3)),country);
+            if(sector==="employment")db.prepare("UPDATE national_finance SET unemployment=MAX(0,unemployment-?) WHERE country_code=?").run(effect,country);
+            db.prepare("INSERT INTO social_investments(id,country_code,sector,amount,effect,created_at) VALUES(?,?,?,?,?,?)").run(crypto.randomUUID(),country,sector,amount,effect,now);
+          });tx();
+        }else if(action==="population_cycle"){
+          const demo=db.prepare("SELECT * FROM national_demographics WHERE country_code=?").get(country);
+          const pop=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(country);
+          if(now-demo.last_population_cycle_at<86400000)return json(res,409,{error:"Un cycle démographique ne peut être lancé qu'une fois toutes les 24 heures."});
+          const capacity=pop.housing_capacity;
+          const birthRate=Math.max(2,Math.round(4+demo.health/20+pop.happiness/25));
+          const deathRate=Math.max(1,Math.round(5-demo.health/25));
+          const births=Math.max(0,Math.floor(pop.population*birthRate/1000));
+          const deaths=Math.max(0,Math.floor(pop.population*deathRate/1000));
+          const housingPressure=pop.population>capacity?Math.min(100,Math.round((pop.population-capacity)/Math.max(1,capacity)*100)):0;
+          const migrationFactor=demo.migration_policy==="open"?1.5:demo.migration_policy==="restricted"?0.35:0.8;
+          const migration=Math.max(-Math.floor(pop.population*.01),Math.floor((demo.housing_quality+demo.employment_rate-100-housingPressure)*migrationFactor));
+          const net= births-deaths+migration;
+          const next=Math.max(0,pop.population+net);
+          const tx=db.transaction(()=>{
+            db.prepare("UPDATE country_population SET population=?,happiness=MAX(0,MIN(100,happiness+?)),last_tick_at=? WHERE country_code=?").run(next,housingPressure>25?-2:net>0?1:0,now,country);
+            db.prepare("UPDATE national_demographics SET last_population_cycle_at=?,updated_at=? WHERE country_code=?").run(now,now,country);
+            if(migration>0)db.prepare("INSERT INTO population_migration_records(id,country_code,migration_type,population,cause,created_at) VALUES(?,?, 'immigration',?,?,?)").run(crypto.randomUUID(),country,migration,"Attractivité économique et sociale",now);
+            if(migration<0)db.prepare("INSERT INTO population_migration_records(id,country_code,migration_type,population,cause,created_at) VALUES(?,?, 'emigration',?,?,?)").run(crypto.randomUUID(),country,Math.abs(migration),"Conditions de vie et opportunités",now);
+            db.prepare("UPDATE national_finance SET gdp=MAX(0,gdp+?),unemployment=MAX(0,MIN(100,unemployment+?)),updated_at=? WHERE country_code=?").run(Math.floor(net*2),demo.employment_rate<50?1:0,now,country);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('population.cycle',?,?)").run(JSON.stringify({countryCode:country,births,deaths,migration,netPopulationChange:net}),now);
+          });tx();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,births,deaths,migration,netPopulationChange:net,population:next,snapshot});
+        }else return json(res,400,{error:"Action démographique inconnue."});
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,demographics:db.prepare("SELECT * FROM national_demographics WHERE country_code=?").get(country),population:db.prepare("SELECT * FROM country_population WHERE country_code=?").get(country),snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération démographique impossible."});}
+    });return;
+  }
   if(req.method==="GET"&&url.pathname==="/api/market/status"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
