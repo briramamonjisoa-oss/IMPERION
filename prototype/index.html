@@ -1065,9 +1065,14 @@ resize();requestAnimationFrame(loop);
   const perHour=(level,base)=>Math.floor(Number(level||0)*base*factor/6000*60);
   const taxPerHour=Math.floor(Number(province.population||0)*Number(province.tax_rate||0)*Number(province.prosperity||0)/60000000*60);
   const occupation=(snapshot.territoryOccupations||[]).find(item=>item.territory_id===province.territory_id);
+  const revolts=(snapshot.territoryRevolts||[]).filter(item=>item.territory_id===province.territory_id);
+  const lastRevolt=revolts[0];
+  const revoltInfo=lastRevolt
+   ?'<br>Dernier soulèvement : '+new Date(lastRevolt.started_at).toLocaleDateString('fr-FR')+' · Intensité '+lastRevolt.severity+'/5'
+   :'';
   const occupationInfo=occupation
    ?'<hr><b>Occupation militaire</b><br>'+ (occupation.integrated_at?'Province intégrée':'Stabilité : '+occupation.stability+' / 100')+
-    '<br>Ancien propriétaire : '+occupation.former_owner+' · Depuis le '+new Date(occupation.started_at).toLocaleDateString('fr-FR')
+    '<br>Ancien propriétaire : '+occupation.former_owner+' · Depuis le '+new Date(occupation.started_at).toLocaleDateString('fr-FR')+revoltInfo
    :'';
   $('provinceEconomyInfo').innerHTML=
    '<b>'+provinceLabel(province.territory_id)+'</b><br>'+

@@ -456,6 +456,16 @@ db.exec(`
     last_tick_at INTEGER NOT NULL,
     integrated_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS territory_revolts (
+    id TEXT PRIMARY KEY,
+    territory_id TEXT NOT NULL,
+    former_owner TEXT NOT NULL,
+    occupying_country TEXT NOT NULL,
+    severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 5),
+    stability_loss INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
 `);
 
 
@@ -1213,7 +1223,29 @@ function advanceWorld() {
     if(hours<1)continue;
     const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?")
       .get(occupation.territory_id,occupation.occupying_country).n;
-    const stability=Math.max(0,Math.min(100,occupation.stability+hours*(garrison>=5?4:garrison>0?2:-1)));
+    let stability=Math.max(0,Math.min(100,occupation.stability+hours*(garrison>=5?4:garrison>0?2:-1)));
+    // Resistance can flare up in weakly secured occupied provinces, at most once per 24h.
+    if(stability<=35){
+      const lastRevolt=db.prepare("SELECT started_at FROM territory_revolts WHERE territory_id=? ORDER BY started_at DESC LIMIT 1")
+        .get(occupation.territory_id);
+      const cooldownPassed=!lastRevolt||timestamp-lastRevolt.started_at>=86_400_000;
+      if(cooldownPassed){
+        const hourSlot=Math.floor(timestamp/3_600_000);
+        const seed=String(occupation.territory_id).split("").reduce((sum,ch)=>sum+ch.charCodeAt(0),0);
+        const roll=(seed*31+hourSlot*17)%100;
+        const revoltChance=garrison>=5?5:garrison>0?15:35;
+        if(roll<revoltChance){
+          const loss= Math.min(stability,8+(roll%13));
+          stability=Math.max(0,stability-loss);
+          const severity=Math.max(1,Math.min(5,Math.ceil(loss/4)));
+          db.prepare("INSERT INTO territory_revolts(id,territory_id,former_owner,occupying_country,severity,stability_loss,started_at) VALUES(?,?,?,?,?,?,?)")
+            .run(crypto.randomUUID(),occupation.territory_id,occupation.former_owner,occupation.occupying_country,severity,loss,timestamp);
+          db.prepare("UPDATE province_economy SET prosperity=MAX(0,prosperity-?) WHERE territory_id=?").run(severity*2,occupation.territory_id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.revolt',?,?)")
+            .run(JSON.stringify({territoryId:occupation.territory_id,formerOwner:occupation.former_owner,occupyingCountry:occupation.occupying_country,severity,stabilityLoss:loss,garrison}),timestamp);
+        }
+      }
+    }
     const integrated=stability>=100;
     db.prepare("UPDATE territory_occupations SET stability=?,last_tick_at=?,integrated_at=? WHERE territory_id=? AND integrated_at IS NULL")
       .run(stability,occupation.last_tick_at+hours*3_600_000,integrated?timestamp:null,occupation.territory_id);
@@ -2090,6 +2122,7 @@ function getSnapshot() {
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const territoryOccupations=db.prepare("SELECT * FROM territory_occupations ORDER BY started_at DESC").all();
+  const territoryRevolts=db.prepare("SELECT * FROM territory_revolts ORDER BY started_at DESC LIMIT 100").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2105,7 +2138,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
