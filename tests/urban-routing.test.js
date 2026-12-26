@@ -20,3 +20,15 @@ test("urban route is deterministic and traverses adjacent streets",()=>{
   assert.equal(Math.abs(a.x-b.x)+Math.abs(a.y-b.y),1);
  }
 });
+
+
+test("urban graph returns a one-node route when origin equals destination",()=>{
+ const graph=createUrbanStreetGraph("same-node");
+ assert.deepEqual(findUrbanRoute(graph,"street-3-3","street-3-3"),["street-3-3"]);
+});
+
+test("urban graph does not invent a route when the destination is disconnected",()=>{
+ const graph=createUrbanStreetGraph("disconnected");
+ graph.edges=graph.edges.filter(edge=>edge.from!=="street-4-4"&&edge.to!=="street-4-4");
+ assert.equal(findUrbanRoute(graph,"street-0-0","street-4-4"),null);
+});
