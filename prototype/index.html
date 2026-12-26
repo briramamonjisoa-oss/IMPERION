@@ -33,11 +33,21 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 </div>
 <div class="online"><h2>DIPLOMATIE INTERNATIONALE</h2>
 <select id="diplomacyTarget"><option value="">Choisir un pays</option></select>
-<select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option></select>
+<select id="diplomacyRelation"><option value="alliance">Proposer une alliance</option><option value="non_aggression">Pacte de non-agression</option><option value="war">Déclaration de guerre</option><option value="peace">Traité de paix</option></select>
 <button id="diplomacyPropose" disabled>Envoyer la proposition</button>
 <div class="statusline" id="diplomacyStatus">Les propositions entre joueurs nécessitent leur accord.</div>
 <div id="diplomacyIncoming" class="statusline">Aucune proposition reçue.</div>
 <div id="diplomacyActive" class="statusline">Aucune relation diplomatique active.</div>
+</div>
+<div class="online"><h2>ORGANISATIONS INTERNATIONALES</h2>
+<input id="organizationName" maxlength="60" placeholder="Nom de l'organisation" style="width:100%;margin:5px 0">
+<button id="createOrganization" disabled>Fonder une organisation</button>
+<select id="organizationSelect"><option value="">Mes organisations</option></select>
+<select id="organizationInviteTarget"><option value="">Pays joueur à inviter</option></select>
+<button id="inviteOrganizationMember" disabled>Inviter le pays sélectionné</button>
+<select id="organizationSanctionTarget"><option value="">Pays à sanctionner collectivement</option></select>
+<button id="organizationSanction" disabled>Appliquer des sanctions (7 jours)</button>
+<div id="organizationStatus" class="statusline">Les organisations peuvent coordonner leurs membres et appliquer des sanctions collectives.</div>
 </div>
 <div class="online"><h2>FICHE DU TERRITOIRE</h2><div id="territoryInfo" class="statusline">Sélectionnez un pays sur la carte ou dans la liste.</div></div>
 <div class="online"><h2>ÉCONOMIE PROVINCIALE</h2>
@@ -904,6 +914,23 @@ resize();requestAnimationFrame(loop);
   $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+stats.provinces+' provinces/États cartographiés · '+stats.resources+' gisements de jeu';
  }
  function renderDiplomacy(snapshot){
+  const organizations=snapshot.internationalOrganizations||[];
+  const members=snapshot.organizationMembers||[];
+  const mine=organizations.filter(org=>members.some(m=>m.organization_id===org.id&&m.country_code===selectedCountry));
+  const orgSelect=$('organizationSelect'),oldOrg=orgSelect.value;
+  orgSelect.innerHTML='<option value="">Mes organisations</option>';
+  mine.forEach(org=>{const option=document.createElement('option');option.value=org.id;option.textContent=org.name;orgSelect.appendChild(option)});
+  if(mine.some(org=>org.id===oldOrg))orgSelect.value=oldOrg;
+  const playersOnly=(snapshot.players||[]).filter(p=>p.country_code!==selectedCountry);
+  const fill=(id,label)=>{const select=$(id),old=select.value;select.innerHTML='<option value="">'+label+'</option>';playersOnly.forEach(p=>{const o=document.createElement('option');o.value=p.country_code;o.textContent=p.country_code;select.appendChild(o)});if(playersOnly.some(p=>p.country_code===old))select.value=old};
+  fill('organizationInviteTarget','Pays joueur à inviter');fill('organizationSanctionTarget','Pays à sanctionner');
+  $('createOrganization').disabled=!selectedCountry||!$('organizationName').value.trim();
+  $('inviteOrganizationMember').disabled=!mine.some(o=>o.id===orgSelect.value&&o.founder_country===selectedCountry)||!$('organizationInviteTarget').value;
+  $('organizationSanction').disabled=!mine.some(o=>o.id===orgSelect.value)||!$('organizationSanctionTarget').value;
+  const memberText=mine.map(org=>org.name+': '+members.filter(m=>m.organization_id===org.id).map(m=>m.country_code).join(', ')).join(' | ');
+  const sanctions=(snapshot.organizationSanctions||[]).filter(item=>mine.some(o=>o.id===item.organization_id));
+  $('organizationStatus').textContent=(memberText||'Vous ne faites partie d’aucune organisation.')+(sanctions.length?' · Sanctions collectives actives : '+sanctions.map(item=>item.target_country).join(', '):'');
+
   const target=$('diplomacyTarget'),previous=target.value;
   const occupied=[...(snapshot.players||[]),...(snapshot.aiPlayers||[])].filter(p=>p.country_code!==selectedCountry);
   target.innerHTML='<option value="">Choisir un pays contrôlé</option>';
@@ -1228,7 +1255,15 @@ $('tradePropose').addEventListener('click',async()=>{
   catch(e){$('tradeStatus').textContent=e.message}
  });
  $('diplomacyTarget').addEventListener('change',()=>{$('diplomacyPropose').disabled=!selectedCountry||!$('diplomacyTarget').value});
- $('diplomacyPropose').addEventListener('click',async()=>{
+ 
+$('organizationName').addEventListener('input',()=>{$('createOrganization').disabled=!selectedCountry||!$('organizationName').value.trim()});
+$('createOrganization').addEventListener('click',async()=>{try{const result=await api('/api/diplomacy/organization',{method:'POST',body:JSON.stringify({name:$('organizationName').value})});renderWorld(result.snapshot);$('organizationStatus').textContent='Organisation fondée.';}catch(e){$('organizationStatus').textContent=e.message;}});
+$('inviteOrganizationMember').addEventListener('click',async()=>{try{const result=await api('/api/diplomacy/organization/invite',{method:'POST',body:JSON.stringify({organizationId:$('organizationSelect').value,targetCountry:$('organizationInviteTarget').value})});renderWorld(result.snapshot);$('organizationStatus').textContent='Pays invité dans l’organisation.';}catch(e){$('organizationStatus').textContent=e.message;}});
+$('organizationSanction').addEventListener('click',async()=>{try{const result=await api('/api/diplomacy/organization/sanctions',{method:'POST',body:JSON.stringify({organizationId:$('organizationSelect').value,targetCountry:$('organizationSanctionTarget').value,durationDays:7})});renderWorld(result.snapshot);$('organizationStatus').textContent='Sanctions collectives déclarées pour 7 jours.';}catch(e){$('organizationStatus').textContent=e.message;}});
+$('organizationSelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+$('organizationInviteTarget').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+$('organizationSanctionTarget').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+$('diplomacyPropose').addEventListener('click',async()=>{
   try{const result=await api('/api/diplomacy',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('diplomacyTarget').value,relation:$('diplomacyRelation').value})});renderWorld(result.snapshot);status(result.pending?'Proposition diplomatique envoyée. En attente de la réponse du pays.':'Relation diplomatique établie avec la nation IA.')}
   catch(e){$('diplomacyStatus').textContent=e.message}
  });
