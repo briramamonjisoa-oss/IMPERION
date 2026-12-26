@@ -64,6 +64,15 @@ db.exec(`
     last_work_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'working'
   );
+  CREATE TABLE IF NOT EXISTS natural_disasters (
+    id TEXT PRIMARY KEY,
+    disaster_type TEXT NOT NULL CHECK(disaster_type IN ('earthquake','volcanic_eruption','major_flood','wildfire','cyclone')),
+    territory_id TEXT NOT NULL,
+    city_id TEXT,
+    severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 5),
+    started_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -916,6 +925,35 @@ function getWorldClimate(timestamp=Date.now()){
   return {season,weather,label:labels[weather],agriculturePermille:production[weather],updatedAt:weatherSlot*30*60*1000};
 }
 
+function disasterForSlot(slot){
+  const seed=Math.abs(Math.sin(slot*78.233+19.19)*43758.5453);
+  const roll=seed%1;
+  if(roll>.34)return null;
+  const types=['earthquake','volcanic_eruption','major_flood','wildfire','cyclone'];
+  const type=types[Math.floor((seed*17)%types.length)];
+  const severity=1+Math.floor((seed*31)%5);
+  return {type,severity};
+}
+function applyNaturalDisasters(timestamp){
+  const slot=Math.floor(timestamp/(12*60*60*1000));
+  const planned=disasterForSlot(slot);
+  if(!planned)return;
+  const disasterId='disaster-'+slot;
+  if(db.prepare('SELECT 1 FROM natural_disasters WHERE id=?').get(disasterId))return;
+  const targets=db.prepare("SELECT c.id AS city_id,c.territory_id,c.country_code FROM cities c JOIN territory_control tc ON tc.territory_id=c.territory_id AND tc.owner_country=c.country_code ORDER BY c.id").all();
+  if(!targets.length)return;
+  const pick=Math.abs(Math.sin(slot*11.71)*100000)%targets.length;
+  const target=targets[Math.floor(pick)];
+  const damage=planned.severity*9;
+  const disaster=db.transaction(()=>{
+    db.prepare('INSERT INTO natural_disasters(id,disaster_type,territory_id,city_id,severity,started_at) VALUES(?,?,?,?,?,?)').run(disasterId,planned.type,target.territory_id,target.city_id,planned.severity,timestamp);
+    db.prepare('UPDATE buildings SET durability=MAX(0,durability-?) WHERE territory_id=?').run(damage,target.territory_id);
+    db.prepare('UPDATE cities SET prosperity=MAX(0,prosperity-?) WHERE id=?').run(planned.severity*3,target.city_id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('natural_disaster',?,?)").run(JSON.stringify({disasterId,disasterType:planned.type,territoryId:target.territory_id,cityId:target.city_id,severity:planned.severity,damage}),timestamp);
+  });
+  disaster();
+}
+
 function advanceWorld() {
   const timestamp = Date.now();
   advanceAI(timestamp);
@@ -1513,6 +1551,7 @@ function advanceWorld() {
   // Provincial production and taxes are calculated from elapsed simulation minutes.
   // Fractional remainders prevent resources and tax from being lost between short ticks.
   const climate=getWorldClimate(timestamp);
+  applyNaturalDisasters(timestamp);
   const activeProvinceEconomies=db.prepare(`
     SELECT pe.*,tc.owner_country
     FROM province_economy pe
@@ -1563,6 +1602,7 @@ function advanceWorld() {
 function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
   const climate=getWorldClimate(Date.now());
+  const naturalDisasters=db.prepare('SELECT * FROM natural_disasters ORDER BY started_at DESC LIMIT 50').all();
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
   const aiPlayers = db.prepare("SELECT country_code,personality FROM ai_countries ORDER BY country_code").all();
   const builds = db.prepare("SELECT id,country_code,building_type,territory_id,started_at,completes_at,completed FROM construction ORDER BY started_at").all().map(project=>{
@@ -1602,7 +1642,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, naturalDisasters, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
