@@ -29,6 +29,7 @@ namespace Imperion.Client
         private readonly List<MapFeature> countryFeatures = new List<MapFeature>();
         private readonly List<GameObject> mapObjects = new List<GameObject>();
         private readonly List<GameObject> markers = new List<GameObject>();
+        private readonly List<Material> countryMaterials = new List<Material>();
         private Material lineMaterial;
         private Material fillMaterial;
         private MapFeature selectedFeature;
@@ -117,8 +118,10 @@ namespace Imperion.Client
                         var filter = fill.AddComponent<MeshFilter>();
                         filter.sharedMesh = mesh;
                         var renderer = fill.AddComponent<MeshRenderer>();
-                        renderer.sharedMaterial = fillMaterial;
-                        renderer.sharedMaterial.color = new Color(color.r, color.g, color.b, 0.88f);
+                        var countryMaterial = new Material(fillMaterial);
+                        countryMaterial.color = new Color(color.r, color.g, color.b, 0.88f);
+                        renderer.sharedMaterial = countryMaterial;
+                        countryMaterials.Add(countryMaterial);
                         fill.transform.localPosition = new Vector3(0, 0, 0.2f);
                     }
                 }
@@ -129,6 +132,7 @@ namespace Imperion.Client
         private void BuildProvinceBorders(MapFeature feature)
         {
             if (feature == null || feature.polygons == null) return;
+            if (feature.center != null && !string.IsNullOrEmpty(feature.code)) provinceCenters[feature.code] = feature.center;
             var root = new GameObject("Province_" + feature.code);
             root.transform.SetParent(transform, false);
             mapObjects.Add(root);
@@ -244,9 +248,13 @@ namespace Imperion.Client
 
         private static Color CountryColor(string code)
         {
-            int hash = string.IsNullOrEmpty(code) ? 0 : code.GetHashCode();
-            float hue = Mathf.Abs(hash % 1000) / 1000f;
-            return Color.HSVToRGB(hue, 0.34f, 0.72f);
+            unchecked
+            {
+                int hash = 2166136261;
+                if (!string.IsNullOrEmpty(code)) foreach (char character in code) hash = (hash ^ character) * 16777619;
+                float hue = (hash & 0x7fffffff) % 1000 / 1000f;
+                return Color.HSVToRGB(hue, 0.34f, 0.72f);
+            }
         }
 
         private void FitWorldCamera()
@@ -406,6 +414,7 @@ namespace Imperion.Client
             foreach (var item in markers) if (item != null) Destroy(item);
             if (lineMaterial != null) Destroy(lineMaterial);
             if (fillMaterial != null) Destroy(fillMaterial);
+            foreach (var material in countryMaterials) if (material != null) Destroy(material);
         }
     }
 }
