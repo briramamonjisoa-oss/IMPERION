@@ -1207,6 +1207,10 @@ function advanceWorld() {
         garrisonCasualties-=losses;
       }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus,structureDamage}),timestamp);
+      // Les capacités spéciales sont des ordres tactiques ponctuels : elles ne doivent pas
+      // multiplier la puissance à chaque round indéfiniment après une seule activation.
+      db.prepare("DELETE FROM battle_special_orders WHERE battle_id=? AND group_id IN (?,?)")
+        .run(battle.id,attacker.id,defender?.id||"");
       if(urbanContact){
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_clash',?,?)")
           .run(JSON.stringify({battleId:battle.id,attackerGroupId:attacker.id,defenderGroupId:defender.id,nodeId:urbanContact.nodeId,attackerLoss,defenderLoss}),timestamp);
