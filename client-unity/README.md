@@ -4,6 +4,8 @@ This directory is the beginning of the final PC-first Unity client. The browser 
 
 ## Current integration milestone
 
+The server exposes `GET /api/map/countries`, a read-only simplified outline feed generated from the protected Natural Earth country file. The Unity `WorldMapRenderer` draws the country outlines in an equirectangular strategic view, supports mouse-wheel zoom, middle/right-button panning, and Home to reset the camera. Attach it to the main Camera in a map scene. The original geographic source files are not modified.
+
 `Assets/Scripts/Networking/ImperionApiClient.cs` provides the first HTTP connection to the authoritative Node.js server:
 
 - create a guest session;
