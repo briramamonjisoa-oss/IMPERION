@@ -1634,10 +1634,11 @@ function advanceWorld() {
     db.prepare("UPDATE roads SET last_income_at=? WHERE id=?").run(road.last_income_at+hours*3_600_000,road.id);
   }
   // Extract from the existing strategic gameplay nodes without changing their source file.
-  const deposits=db.prepare("SELECT * FROM natural_resource_deposits WHERE remaining_amount>0 AND territory_id IS NOT NULL").all();
+  const deposits=db.prepare("SELECT * FROM natural_resource_deposits WHERE territory_id IS NOT NULL").all();
   for(const deposit of deposits){
+    const elapsed=Math.max(0,Math.floor((timestamp-(deposit.last_regenerated_at||timestamp))/60_000));
+    if(!elapsed)continue;
     const owner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(deposit.territory_id);
-    if(!owner)continue;
     const buildings=db.prepare("SELECT building_type,COUNT(*) AS count FROM buildings WHERE territory_id=? AND durability>0").all(deposit.territory_id);
     const count=type=>buildings.find(row=>row.building_type===type)?.count||0;
     const extractor=deposit.resource_type==="timber"?"lumber_mill":
@@ -1645,31 +1646,26 @@ function advanceWorld() {
       deposit.resource_type==="fish"?"farm":
       ["iron","coal","gold","uranium","bauxite","copper","rare_earth"].includes(deposit.resource_type)?"mine":
       ["oil","gas"].includes(deposit.resource_type)?"oil_well":null;
-    if(!extractor||!count(extractor))continue;
-    const elapsed=Math.max(0,Math.floor((timestamp-(deposit.last_regenerated_at||timestamp))/60_000));
-    if(!elapsed)continue;
     const baseRate=deposit.resource_type==="fish"?2:deposit.resource_type==="timber"?3:2;
-    const amount=Math.min(deposit.remaining_amount,baseRate*count(extractor)*elapsed);
-    if(!amount)continue;
-    const resource=deposit.resource_type==="timber"?"wood":
-      deposit.resource_type==="stone"?"stone":
-      deposit.resource_type==="fish"?"food":
-      deposit.resource_type==="oil"?"oil":
-      deposit.resource_type==="gas"?"oil":
-      deposit.resource_type==="coal"?"coal":
-      deposit.resource_type==="iron"?"iron":
-      deposit.resource_type==="gold"?"gold":
-      deposit.resource_type==="uranium"?"iron":
-      deposit.resource_type==="bauxite"?"iron":
-      deposit.resource_type==="copper"?"iron":"iron";
-    ensureEconomy(owner.owner_country,timestamp);
-    db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,owner.owner_country);
-    db.prepare("UPDATE natural_resource_deposits SET remaining_amount=MAX(0,remaining_amount-?),last_regenerated_at=? WHERE id=?")
-      .run(amount,deposit.last_regenerated_at+elapsed*60_000,deposit.id);
+    const requested=extractor&&owner?baseRate*count(extractor)*elapsed:0;
+    const extracted=Math.min(deposit.remaining_amount,requested);
+    const regenerated=deposit.renewable?Math.floor(elapsed/60):0;
+    const nextAmount=Math.min(deposit.initial_amount,deposit.remaining_amount-extracted+regenerated);
+    if(extracted>0&&owner){
+      const resource=deposit.resource_type==="timber"?"wood":
+        deposit.resource_type==="stone"?"stone":
+        deposit.resource_type==="fish"?"food":
+        deposit.resource_type==="oil"||deposit.resource_type==="gas"?"oil":
+        deposit.resource_type==="coal"?"coal":
+        deposit.resource_type==="iron"?"iron":
+        deposit.resource_type==="gold"?"gold":"iron";
+      ensureEconomy(owner.owner_country,timestamp);
+      db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(extracted,owner.owner_country);
+    }
+    db.prepare("UPDATE natural_resource_deposits SET remaining_amount=?,last_regenerated_at=? WHERE id=?")
+      .run(nextAmount,deposit.last_regenerated_at+elapsed*60_000,deposit.id);
   }
-  // Fishing and forests renew slowly; mineral and fossil deposits are finite.
-  db.prepare("UPDATE natural_resource_deposits SET remaining_amount=MIN(initial_amount,remaining_amount+?),last_regenerated_at=? WHERE renewable=1 AND remaining_amount<initial_amount")
-    .run(1,timestamp);
+  // Timber and fishing stocks recover slowly; mineral and fossil deposits remain finite.
   // Provincial production and taxes are calculated from elapsed simulation minutes.
   // Fractional remainders prevent resources and tax from being lost between short ticks.
   const climate=getWorldClimate(timestamp);
