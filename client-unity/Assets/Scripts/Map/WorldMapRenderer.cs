@@ -152,13 +152,13 @@ namespace Imperion.Client
 
         private void Update()
         {
-            if (Input.GetMouseButtonDown(2) || Input.GetMouseButtonDown(1))
+            if (Input.GetMouseButtonDown(2))
             {
                 dragging = true;
                 lastPointer = Input.mousePosition;
             }
 
-            if (dragging && (Input.GetMouseButton(2) || Input.GetMouseButton(1)))
+            if (dragging && Input.GetMouseButton(2))
             {
                 Vector3 current = Input.mousePosition;
                 Vector3 delta = current - lastPointer;
@@ -167,7 +167,7 @@ namespace Imperion.Client
                 lastPointer = current;
             }
 
-            if (Input.GetMouseButtonUp(2) || Input.GetMouseButtonUp(1))
+            if (Input.GetMouseButtonUp(2))
                 dragging = false;
 
             float scroll = Input.mouseScrollDelta.y;
