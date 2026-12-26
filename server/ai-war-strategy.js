@@ -15,7 +15,8 @@ const UNIT_POWER = Object.freeze({
   infantry: 5,
   archer: 4,
   cavalry: 7,
-  scout: 2
+  scout: 2,
+  siege: 9
 });
 
 function calculateTerritoryDefenseScore(garrisons = [], buildings = []) {
