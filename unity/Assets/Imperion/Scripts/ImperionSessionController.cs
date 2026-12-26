@@ -69,6 +69,30 @@ namespace Imperion.Client
             StatusChanged?.Invoke("Pays sélectionné : " + result.country.name + " (" + result.country.code + ").");
         }
 
+        public async Task<MapFeatureCollection> GetMapLayerAsync(string layer)
+        {
+            if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
+            return await api.GetMapGeographyAsync(layer);
+        }
+
+        public async Task<ReliefGrid> GetReliefGridAsync(int width = 128, int height = 128)
+        {
+            if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
+            return await api.GetReliefGridAsync(width, height);
+        }
+
+        public async Task MoveUnitAsync(string groupId, float x, float y)
+        {
+            if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
+            var result = await api.MoveUnitAsync(groupId, x, y);
+            if (result.snapshot != null)
+            {
+                CurrentWorld = result.snapshot;
+                WorldUpdated?.Invoke(CurrentWorld);
+            }
+            StatusChanged?.Invoke("Ordre de déplacement envoyé à l'armée.");
+        }
+
         public async Task RefreshWorldAsync()
         {
             if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");

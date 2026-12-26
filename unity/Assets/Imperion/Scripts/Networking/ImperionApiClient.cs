@@ -38,9 +38,29 @@ namespace Imperion.Client
             return result != null && result.items != null ? result.items : Array.Empty<CountryInfo>();
         }
 
+        public async Task<MapFeatureCollection> GetMapGeographyAsync(string layer)
+        {
+            if (layer != "countries" && layer != "provinces")
+                throw new ArgumentException("Couche cartographique invalide.", nameof(layer));
+            return await SendAsync<MapFeatureCollection>("GET", "/api/map/geography?layer=" + layer, null, false);
+        }
+
+        public async Task<ReliefGrid> GetReliefGridAsync(int width = 128, int height = 128)
+        {
+            width = Math.Max(8, Math.Min(256, width));
+            height = Math.Max(8, Math.Min(256, height));
+            return await SendAsync<ReliefGrid>("GET", "/api/map/relief?width=" + width + "&height=" + height, null, false);
+        }
+
         public async Task<WorldSnapshot> GetWorldAsync()
         {
             return await SendAsync<WorldSnapshot>("GET", "/api/world", null, false);
+        }
+
+        public async Task<MoveUnitResult> MoveUnitAsync(string groupId, float x, float y)
+        {
+            return await SendAsync<MoveUnitResult>("POST", "/api/units/move",
+                JsonUtility.ToJson(new MoveUnitRequest { groupId = groupId, x = x, y = y }), true);
         }
 
         public async Task<ClaimResult> ClaimCountryAsync(string countryCode)
@@ -90,5 +110,6 @@ namespace Imperion.Client
 
         [Serializable] private sealed class GuestRequest { public string playerId; }
         [Serializable] private sealed class ClaimRequest { public string countryCode; }
+        [Serializable] private sealed class MoveUnitRequest { public string groupId; public float x, y; }
     }
 }

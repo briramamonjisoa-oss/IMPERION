@@ -11,8 +11,9 @@ version and final rendering pipeline have not yet been pinned.
 3. Create an empty scene object named `ImperionSession`.
 4. Add `ImperionSessionController` and `ImperionWorldSocket` components to it.
 5. Drag the `ImperionWorldSocket` component into the controller's World Socket field.
-6. Start the IMPERION Node.js development server from the repository root with `npm install` and `npm start`.
-7. Press Play in Unity.
+6. Add the `ImperionMapView` component to the same scene object and assign the session controller and camera (or leave the camera field empty to use Camera.main).
+7. Start the IMPERION Node.js development server from the repository root with `npm install` and `npm start`.
+8. Press Play in Unity.
 
 ## Server addresses
 
@@ -43,3 +44,50 @@ configuration are not production hardened.
   WebGL needs a browser-compatible WebSocket transport and is not included in this first kit.
 - Account registration/login, password recovery, and secure production configuration remain
   separate release requirements.
+
+## First strategic map renderer
+
+The `ImperionMapView` component loads the `countries` and `provinces` layers from
+`GET /api/map/geography`. The server reads the existing protected Natural Earth GeoJSON
+files and returns a normalized rendering payload; it does not edit, regenerate, or replace
+those files.
+
+- Country shapes are filled and outlined; province borders can be toggled in the Inspector.
+- Left-click a country to inspect it and claim it when the server reports it available.
+- Mouse wheel zooms; right or middle mouse drag pans the map.
+- Cities are marked at the province geometry's approximate vertex-average center; army markers
+  use the live server coordinates.
+- Projection is a simple equirectangular strategic view. This first renderer does not yet
+  perform dateline splitting, hole-aware mesh filling, terrain relief, or high-resolution
+  local map streaming. It is a functional first map layer, not the finished visual art pass.
+
+## Validated 3D relief layer
+
+The map client now requests `GET /api/map/relief`. If the server has an explicitly
+configured and validated Copernicus DEM grid through `IMPERION_ELEVATION_GRID`, it
+samples a bounded 160 × 160 rendering grid and builds a raised Unity mesh. Missing
+samples remain holes rather than receiving invented heights. If no DEM grid is configured,
+the client clearly reports that relief data is unavailable and keeps the strategic map usable.
+
+The renderer does not generate fictional mountain heights. The repository currently
+contains the importer and sampler, but no validated Copernicus source tile is bundled;
+therefore a real relief mesh will appear only after an operator imports and configures
+licensed DEM data with its required attribution. Height exaggeration can be adjusted
+through the `Relief Height Scale` field on `ImperionMapView`.
+
+## Army selection and movement
+
+Select one of your own army markers with a left click. With an army selected, right-click
+inside a province you control to issue a movement order. The server verifies ownership,
+checks that the army is not in an active battle, confirms that the destination belongs to
+a province you control, calculates the land route and broadcasts the updated world snapshot.
+Direct movement into foreign provinces is intentionally rejected; use the existing military
+campaign system for wartime advances. Middle mouse drag pans the map.
+
+## Territory coverage policy
+
+The bundled Natural Earth admin-1 layer does not contain subnational divisions for every
+country. For a country with no admin-1 feature, the server exposes its official country
+polygon as one national-level playable territory. This is a coverage fallback, not an
+invented province system: countries with available admin-1 data retain their real regional
+features. The protected source GeoJSON files are not changed.

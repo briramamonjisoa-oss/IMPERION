@@ -1262,13 +1262,34 @@ db.prepare(`INSERT OR IGNORE INTO world(world_id,food,wood,stone,gold,last_tick_
 // country picker and the clickable world map use the same ISO-3166-1 codes.
 const provincePath = path.join(ROOT, "data", "admin1-50m.geojson");
 const provinceGeo = JSON.parse(fs.readFileSync(provincePath, "utf8"));
-const provinces = provinceGeo.features.map(feature => ({
+const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
+const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
+// Natural Earth admin-1 coverage is intentionally incomplete at this scale.
+// For countries without any admin-1 feature, expose the real national polygon
+// as one playable national territory instead of leaving the country unplayable.
+// The protected source GeoJSON files remain untouched.
+const representedCountryCodes = new Set(provinceGeo.features
+  .map(feature => feature.properties && feature.properties.iso_a2)
+  .filter(code => code && code !== "-99"));
+const nationalTerritories = geography.features
+  .filter(feature => {
+    const code = feature.properties && feature.properties["ISO3166-1-Alpha-2"];
+    return code && code !== "-99" && !representedCountryCodes.has(code) && feature.geometry;
+  })
+  .map(feature => {
+    const code = feature.properties["ISO3166-1-Alpha-2"];
+    return {
+      type: "Feature",
+      properties: { adm1_code: "NAT-" + code, iso_a2: code, name: feature.properties.name },
+      geometry: feature.geometry
+    };
+  });
+const provinceFeatures = provinceGeo.features.concat(nationalTerritories);
+const provinces = provinceFeatures.map(feature => ({
   id: feature.properties.adm1_code,
   countryCode: feature.properties.iso_a2,
   name: feature.properties.name_fr || feature.properties.name
 })).filter(province => province.id && province.countryCode && province.countryCode !== "-99");
-const geographyPath = path.join(ROOT, "data", "countries-110m.geojson");
-const geography = JSON.parse(fs.readFileSync(geographyPath, "utf8"));
 let elevationSampler = null;
 const elevationGridPath = process.env.IMPERION_ELEVATION_GRID;
 if (elevationGridPath) {
@@ -1314,12 +1335,21 @@ seedCountryGovernments();
 const provinceCenterCache=new Map();
 function provinceCenter(territoryId){
   if(provinceCenterCache.has(territoryId))return provinceCenterCache.get(territoryId);
-  const feature=provinceGeo.features.find(item=>item.properties.adm1_code===territoryId);
-  if(!feature){provinceCenterCache.set(territoryId,null);return null;}
-  const points=[];
-  const walk=coords=>{if(typeof coords[0]==="number")points.push(coords);else for(const item of coords)walk(item);};
-  walk(feature.geometry.coordinates);
-  if(!points.length){provinceCenterCache.set(territoryId,null);return null;}
+  const feature=provinceFeatures.find(item=>item.properties.adm1_code===territoryId);
+  if(!feature||!feature.geometry){provinceCenterCache.set(territoryId,null);return null;}
+  const geometry=feature.geometry;
+  const polygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
+  let largestRing=null,largestArea=-1;
+  for(const polygon of polygons){
+    const ring=polygon&&polygon[0];
+    if(!ring||ring.length<3)continue;
+    let area=0;
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++)area+=ring[j][0]*ring[i][1]-ring[i][0]*ring[j][1];
+    area=Math.abs(area);
+    if(area>largestArea){largestArea=area;largestRing=ring;}
+  }
+  if(!largestRing){provinceCenterCache.set(territoryId,null);return null;}
+  const points=largestRing;
   const center={x:points.reduce((sum,p)=>sum+p[0],0)/points.length,y:points.reduce((sum,p)=>sum+p[1],0)/points.length};
   provinceCenterCache.set(territoryId,center);return center;
 }
@@ -3355,6 +3385,57 @@ const server = http.createServer((req, res) => {
       nextAfterId: events.length ? events[events.length - 1].id : afterId,
       hasMore: events.length === requestedLimit
     });
+  }
+  if (req.method === "GET" && url.pathname === "/api/map/relief") {
+    if (!elevationSampler) return json(res, 200, { available: false, message: "Aucune grille altimétrique Copernicus validée n'est configurée." });
+    const requestedWidth = Number(url.searchParams.get("width") || 128);
+    const requestedHeight = Number(url.searchParams.get("height") || 128);
+    const width = Number.isFinite(requestedWidth) ? Math.max(8, Math.min(256, Math.floor(requestedWidth))) : 128;
+    const height = Number.isFinite(requestedHeight) ? Math.max(8, Math.min(256, Math.floor(requestedHeight))) : 128;
+    const bounds = elevationSampler.bounds;
+    const values = new Array(width * height);
+    for (let row = 0; row < height; row++) {
+      const lat = bounds.north - (bounds.north - bounds.south) * row / (height - 1);
+      for (let column = 0; column < width; column++) {
+        const lon = bounds.west + (bounds.east - bounds.west) * column / (width - 1);
+        const elevation = elevationSampler.sample(lon, lat);
+        values[row * width + column] = elevation === null ? -9999 : elevation;
+      }
+    }
+    return json(res, 200, {
+      available: true, source: "Copernicus DEM GLO-90", unit: "metres",
+      bounds, width, height, noData: -9999, values
+    });
+  }
+  if (req.method === "GET" && url.pathname === "/api/map/geography") {
+    const layer=url.searchParams.get("layer")||"countries";
+    if(!["countries","provinces"].includes(layer))return json(res,400,{error:"Couche cartographique invalide."});
+    if(!globalThis.imperionMapCache)globalThis.imperionMapCache={};
+    if(!globalThis.imperionMapCache[layer]){
+      const source=layer==="countries"?geography.features:provinceFeatures;
+      const features=source.map(feature=>{
+        const properties=feature.properties||{};
+        const geometry=feature.geometry;
+        if(!geometry)return null;
+        const rawPolygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
+        const polygons=rawPolygons.map(polygon=>({
+          rings:(polygon||[]).map(ring=>({points:(ring||[]).map(point=>({x:Number(point[0]),y:Number(point[1])}))}))
+            .filter(ring=>ring.points.length>=4)
+        })).filter(polygon=>polygon.rings.length);
+        if(!polygons.length)return null;
+        if(layer==="countries"){
+          const code=properties["ISO3166-1-Alpha-2"];
+          return code&&code!=="-99"?{code,name:properties.name||code,polygons}:null;
+        }
+        const code=properties.adm1_code,countryCode=properties.iso_a2;
+        if(!code||!countryCode||countryCode==="-99")return null;
+        const center=provinceCenter(code);
+        return {code,countryCode,name:properties.name_fr||properties.name||code,center,polygons};
+      }).filter(Boolean);
+      globalThis.imperionMapCache[layer]=JSON.stringify({type:"FeatureCollection",layer,features});
+    }
+    res.writeHead(200,{"content-type":"application/geo+json; charset=utf-8","cache-control":"public, max-age=86400"});
+    return res.end(globalThis.imperionMapCache[layer]);
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
     return json(res, 200, advanceWorld());
@@ -6301,6 +6382,53 @@ const server = http.createServer((req, res) => {
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.campaign_created',?,?)").run(JSON.stringify({frontId:id,countryCode:owner.country_code,enemyCountry,targetTerritory,objective}),now);
         return json(res,201,{ok:true,front:db.prepare("SELECT * FROM military_campaign_fronts WHERE id=?").get(id)});
       }catch(error){return json(res,400,{error:error.message||"Création du front impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/units/move"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const playerId=authenticatedPlayerId(req);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type<>'villager' AND quantity>0").get(input.groupId,owner.country_code);
+        if(!group)return json(res,403,{error:"Cette armée ne vous appartient pas."});
+        const x=Number(input.x),y=Number(input.y);
+        if(!Number.isFinite(x)||!Number.isFinite(y)||x < -180||x > 180||y < -90||y > 90)
+          return json(res,400,{error:"Coordonnées de destination invalides."});
+        const battle=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id);
+        if(battle)return json(res,409,{error:"Une armée engagée dans une bataille ne peut pas recevoir d'ordre de déplacement."});
+        let targetTerritory=null;
+        for(const feature of provinceFeatures){
+          const geometry=feature.geometry,properties=feature.properties||{};
+          if(!geometry||!properties.adm1_code)continue;
+          const control=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(properties.adm1_code);
+          if(!control||control.owner_country!==owner.country_code)continue;
+          const polygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
+          let inside=false;
+          for(const polygon of polygons){
+            if(!polygon||!polygon.length||!pointInRing(x,y,polygon[0]))continue;
+            let hole=false;
+            for(let h=1;h<polygon.length;h++)if(pointInRing(x,y,polygon[h])){hole=true;break;}
+            if(!hole){inside=true;break;}
+          }
+          if(inside){targetTerritory=properties.adm1_code;break;}
+        }
+        if(!targetTerritory)return json(res,409,{error:"Les déplacements directs sont limités à vos provinces contrôlées. Utilisez les campagnes militaires pour avancer en territoire ennemi."});
+        const route=landRouter.buildRoute({x:group.x,y:group.y},{x,y});
+        if(!route||!route.length)return json(res,409,{error:"Aucun itinéraire terrestre praticable vers cette destination."});
+        const now=Date.now(),orderId=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress,status) VALUES(?,?,?,'move',?,?,?,?,?,0,'moving')").run(orderId,group.id,owner.country_code,x,y,now,now,JSON.stringify(route));
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.unit_move_order',?,?)").run(JSON.stringify({orderId,groupId:group.id,countryCode:owner.country_code,targetTerritory,x,y}),now);
+        })();
+        const snapshot=advanceWorld();
+        broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,orderId,groupId:group.id,targetTerritory,target:{x,y},snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Ordre de déplacement impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/military/campaigns/order"){
