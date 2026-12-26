@@ -4,7 +4,7 @@ This directory is the beginning of the final PC-first Unity client. The browser 
 
 ## Current integration milestone
 
-The server exposes `GET /api/map/countries`, a read-only simplified outline feed generated from the protected Natural Earth country file. The Unity `WorldMapRenderer` draws the country outlines in an equirectangular strategic view, supports mouse-wheel zoom, middle/right-button panning, and Home to reset the camera. Attach it to the main Camera in a map scene. The original geographic source files are not modified.
+The server exposes `GET /api/map/countries`, a read-only simplified outline feed generated from the protected Natural Earth country file. The Unity `WorldMapRenderer` draws the country outlines in an equirectangular strategic view, supports mouse-wheel zoom, middle-button panning, and Home to reset the camera. Attach it to the main Camera in a map scene. The original geographic source files are not modified.
 
 `Assets/Scripts/Networking/ImperionApiClient.cs` provides the first HTTP connection to the authoritative Node.js server:
 
@@ -16,7 +16,9 @@ The server exposes `GET /api/map/countries`, a read-only simplified outline feed
 - claim a country;
 - log out;
 - poll the authoritative world snapshot every five seconds and publish it through a Unity event;
-- send validated unit movement orders.
+- send validated unit movement orders;
+- recruit military units and start construction;
+- assign and stop villager groups on active construction sites.
 
 The client sends commands only. Country ownership, account identity, resources, movement, construction and combat outcomes remain server-authoritative.
 
@@ -26,7 +28,7 @@ The client sends commands only. Country ownership, account identity, resources, 
 2. Open the `client-unity/` folder directly in Unity Hub (Unity 2022.3 LTS recommended). The repository now includes a minimal Unity project manifest and runtime bootstrap.
 3. Open any scene and press Play. `ImperionSceneBootstrap` creates a main camera and attaches `WorldMapRenderer` automatically.
 4. Start the Node.js server from the repository root before entering Play mode.
-5. The map camera supports mouse-wheel zoom, middle-button panning, and Home to reset the view. `WorldSnapshotOverlay` synchronizes live land groups and naval fleets from `/api/world`, displays them as selectable markers, and provides a compact command HUD. Enter a two-letter country code (for example `FR` or `MG`) and claim it; left-click an army marker to select it, then right-click the map to send a server-validated movement order. Active battle markers can be selected before selecting one of the two engaged armies; the command HUD then exposes server-validated attack, defend, hold, retreat, unit-specific abilities, and attacker-only ladder/breach assault commands. Active army routes are drawn from the authoritative movement orders. The territorial information panel exposes release actions for your own province garrisons and construction buttons for palisades, stone walls, watchtowers, fortresses, gatehouses, and curtain walls in provinces you control. The command HUD offers recruitment orders for infantry, archers, cavalry, and scouts. It can also transfer one or all soldiers from a selected field group into the selected province. Released groups spawn at the province center, and empty field groups are removed by the server. A guest session is created automatically. The server remains authoritative for ownership, movement, routing, combat and world state.
+5. The map camera supports mouse-wheel zoom, middle-button panning, and Home to reset the view. `WorldSnapshotOverlay` synchronizes live land groups and naval fleets from `/api/world`, displays them as selectable markers, and provides a compact command HUD. Enter a two-letter country code (for example `FR` or `MG`) and claim it; left-click an army marker to select it, then right-click the map to send a server-validated movement order. Active battle markers can be selected before selecting one of the two engaged armies; the command HUD then exposes server-validated attack, defend, hold, retreat, unit-specific abilities, and attacker-only ladder/breach assault commands. Active army routes are drawn from the authoritative movement orders. The territorial information panel exposes release actions for your own province garrisons and construction buttons for palisades, stone walls, watchtowers, fortresses, gatehouses, and curtain walls in provinces you control. The command HUD offers recruitment orders for infantry, archers, cavalry, and scouts. It can also transfer one or all soldiers from a selected field group into the selected province. Released groups spawn at the province center, and empty field groups are removed by the server. The command HUD now reads the live economy stock (food, wood, stone, iron, gold) and lists active construction and recruitment orders from the authoritative world snapshot. A guest session is created automatically. The server remains authoritative for ownership, movement, routing, combat and world state.
 6. For a remote server, change the endpoint fields in the Inspector and use HTTPS.
 
 ## Important current limits
@@ -34,5 +36,5 @@ The client sends commands only. Country ownership, account identity, resources, 
 - This is a networking foundation, not a finished Unity game.
 - The session token currently lives in memory; it is not written to PlayerPrefs.
 - The world snapshot is returned as JSON text so the Unity presentation layer can be built against the real server schema without inventing client-side game state.
-- The first synchronization pass uses HTTP polling. WebSocket streaming, typed world models, map rendering, selection UI, combat UI, and production-ready deployment remain subsequent integration milestones.
+- The first synchronization pass uses HTTP polling. WebSocket streaming, persistent authentication, full city management, worker assignment UI, richer production controls, and production-ready deployment remain subsequent integration milestones. The current Unity scripts have not yet been compiled or play-tested in the Unity Editor.
 - For a remote server, use HTTPS. Do not expose the local development server directly to the public internet.
