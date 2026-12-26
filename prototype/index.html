@@ -106,6 +106,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button type="button" id="voteNationalCandidate" disabled>Voter pour ce candidat</button>
 <div id="politicsStatus" class="statusline" aria-live="polite">Les élections nationales durent 7 jours de jeu et reviennent tous les 90 jours.</div>
 <div class="statusline"><b>Assemblée nationale</b><div id="parliamentInfo">Le Parlement est constitué après chaque élection nationale.</div><div id="parliamentSeatsInfo"></div></div>
+<div class="statusline"><b>Gouvernement et ministères</b>
+<div id="governmentInfo">Le gouvernement nommera ses ministres parmi les députés élus.</div>
+<select id="governmentMinistrySelect" aria-label="Choisir un ministère"><option value="">Choisir un ministère</option></select>
+<select id="governmentDeputySelect" aria-label="Choisir un député"><option value="">Choisir un député</option></select>
+<button type="button" id="appointMinister" disabled>Nommer ce ministre</button>
+<div id="governmentStatus" aria-live="polite"></div></div>
 </div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
@@ -1191,6 +1197,19 @@ resize();requestAnimationFrame(loop);
   const deputies=(snapshot.parliamentDeputies||[]).filter(row=>row.country_code===selectedCountry);
   $('parliamentInfo').textContent=parliament?'100 sièges · Président de l’Assemblée : '+parliament.speaker_name+' · '+deputies.length+' députés élus':'Aucun Parlement constitué : il sera créé à la clôture de la première élection.';
   $('parliamentSeatsInfo').textContent=seatRows.length?seatRows.map(row=>row.party_name+' : '+row.seats+' sièges').join(' · '):'Répartition des sièges indisponible.';
+  const ministries=(snapshot.governmentMinistries||[]).filter(row=>row.country_code===selectedCountry);
+  const ministrySelect=$('governmentMinistrySelect'),deputySelect=$('governmentDeputySelect');
+  const oldMinistry=ministrySelect.value,oldDeputy=deputySelect.value;
+  ministrySelect.innerHTML='<option value="">Choisir un ministère</option>'+ministries.map(m=>'<option value="'+m.ministry_key+'">'+m.ministry_name+(m.minister_name?' · '+m.minister_name:' · vacant')+'</option>').join('');
+  if(ministries.some(m=>m.ministry_key===oldMinistry))ministrySelect.value=oldMinistry;
+  const governmentDeputies=(snapshot.parliamentDeputies||[]).filter(d=>d.country_code===selectedCountry);
+  deputySelect.innerHTML='<option value="">Choisir un député</option>'+governmentDeputies.map(d=>'<option value="'+d.id+'">'+d.deputy_name+' · siège '+d.seat_number+'</option>').join('');
+  if(governmentDeputies.some(d=>d.id===oldDeputy))deputySelect.value=oldDeputy;
+  const appointed=ministries.filter(m=>m.deputy_id);
+  $('governmentInfo').textContent=ministries.length?'Cabinet : '+appointed.length+'/'+ministries.length+' ministres nommés.':'Le cabinet sera créé après la première élection nationale.';
+  $('appointMinister').disabled=!ministries.length||!deputySelect.value||!ministrySelect.value||!governmentDeputies.length;
+  $('governmentMinistrySelect').disabled=!ministries.length||!governmentDeputies.length;
+  $('governmentDeputySelect').disabled=!ministries.length||!governmentDeputies.length;
 
   const liberated=(snapshot.liberatedGovernments||[]).filter(item=>item.country_code===selectedCountry);
   const liberatedSelect=$('liberatedTerritory'),oldLiberated=liberatedSelect.value;
@@ -1544,6 +1563,13 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
   finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
  }));
+ $('governmentMinistrySelect').addEventListener('change',()=>{const snap=window.lastImperionSnapshot;if(snap)renderWorld(snap)});
+ $('governmentDeputySelect').addEventListener('change',()=>{const snap=window.lastImperionSnapshot;if(snap)renderWorld(snap)});
+ $('appointMinister').addEventListener('click',async()=>{
+  const button=$('appointMinister');button.disabled=true;$('governmentStatus').textContent='Nomination en cours…';
+  try{const result=await api('/api/government/minister',{method:'POST',body:JSON.stringify({ministryKey:$('governmentMinistrySelect').value,deputyId:$('governmentDeputySelect').value})});renderWorld(result.snapshot);$('governmentStatus').textContent='Ministre nommé. Le cabinet a été mis à jour.';}
+  catch(error){$('governmentStatus').textContent=error.message;button.disabled=false;}
+ });
  $('createPoliticalParty').addEventListener('click',async()=>{
   const name=$('politicalPartyName').value.trim(),ideology=$('politicalPartyIdeology').value;
   $('politicsStatus').textContent='Fondation du parti…';
