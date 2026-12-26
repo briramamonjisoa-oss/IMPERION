@@ -86,6 +86,7 @@ namespace Imperion.Client
         private int selectedGroupQuantity;
         private string selectedBattleId;
         private string selectedBattleSummary;
+        private bool selectedGroupInBattle;
         private string selectedOrderStatus = "Aucun ordre de déplacement actif.";
         private bool selectedOrderActive;
         private bool sendingOrder;
@@ -183,6 +184,8 @@ namespace Imperion.Client
                         continue;
                     string key = "battle:" + battle.id;
                     active.Add(key);
+                    if (battle.id == selectedBattleId)
+                        selectedGroupInBattle = selectedGroupId == battle.attacker_group_id || selectedGroupId == battle.defender_group_id;
                     UpdateBattleMarker(key, battle);
                 }
             }
@@ -316,6 +319,7 @@ namespace Imperion.Client
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("battle:", StringComparison.Ordinal))
                         {
                             selectedBattleId = marker.Key.Substring(7);
+                            selectedGroupInBattle = false;
                             selectedBattleSummary = "Combat sélectionné : " + selectedBattleId;
                             statusMessage = "Bataille sélectionnée. Consultez la fiche territoriale pour les détails.";
                             return;
@@ -448,7 +452,7 @@ namespace Imperion.Client
                     ? "Prête à recevoir un ordre."
                     : "Unité étrangère : commande indisponible.");
             }
-            if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId))
+            if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId) && selectedGroupInBattle)
             {
                 GUILayout.Space(6f);
                 GUILayout.Label("ORDRES DE COMBAT");
@@ -465,6 +469,8 @@ namespace Imperion.Client
                 if (GUILayout.Button("Retraite")) _ = SendBattleCommandAsync("retreat");
                 GUILayout.EndHorizontal();
             }
+            else if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId))
+                GUILayout.Label("Sélectionnez un groupe engagé dans cette bataille pour donner des ordres.");
             GUILayout.Label("Clic droit : ordre de déplacement · Molette : zoom · Bouton central : déplacer la carte");
             GUILayout.EndArea();
         }
