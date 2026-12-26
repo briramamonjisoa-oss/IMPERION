@@ -333,6 +333,18 @@ db.exec(`
 `);
 
 
+const provinceEconomyColumns=db.prepare("PRAGMA table_info(province_economy)").all().map(column=>column.name);
+for(const [column,definition] of [
+  ["food_remainder","INTEGER NOT NULL DEFAULT 0"],
+  ["wood_remainder","INTEGER NOT NULL DEFAULT 0"],
+  ["stone_remainder","INTEGER NOT NULL DEFAULT 0"],
+  ["tax_remainder","INTEGER NOT NULL DEFAULT 0"]
+]){
+  if(!provinceEconomyColumns.includes(column)){
+    db.exec("ALTER TABLE province_economy ADD COLUMN "+column+" "+definition);
+  }
+}
+
 const diplomacyColumns = db.prepare("PRAGMA table_info(diplomacy)").all().map(column => column.name);
 if (!diplomacyColumns.includes("resolved_at")) {
   db.exec("ALTER TABLE diplomacy ADD COLUMN resolved_at INTEGER");
