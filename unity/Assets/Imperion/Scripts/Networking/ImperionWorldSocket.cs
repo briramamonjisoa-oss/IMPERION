@@ -18,6 +18,7 @@ namespace Imperion.Client
         public event Action<string> StatusChanged;
 
         private readonly ConcurrentQueue<string> incoming = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<string> receivedMessages = new ConcurrentQueue<string>();
         private ClientWebSocket socket;
         private CancellationTokenSource lifetime;
         private string socketUrl;
@@ -86,11 +87,9 @@ namespace Imperion.Client
                 } while (!result.EndOfMessage);
 
                 // Enqueue on the background thread; Unity objects are touched only in Update().
-                ReceivedQueue.Enqueue(builder.ToString());
+                receivedMessages.Enqueue(builder.ToString());
             }
         }
-
-        private static readonly ConcurrentQueue<string> ReceivedQueue = new ConcurrentQueue<string>();
 
         private void Update()
         {
@@ -107,7 +106,7 @@ namespace Imperion.Client
                 catch { }
             }
 
-            while (ReceivedQueue.TryDequeue(out var json))
+            while (receivedMessages.TryDequeue(out var json))
             {
                 try { MessageReceived?.Invoke(JsonUtility.FromJson<WorldSocketMessage>(json)); }
                 catch (Exception exception) { StatusChanged?.Invoke("Message monde invalide : " + exception.Message); }
