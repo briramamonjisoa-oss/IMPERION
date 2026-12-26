@@ -75,6 +75,12 @@ namespace Imperion.Client
             return await api.GetMapGeographyAsync(layer);
         }
 
+        public async Task<ReliefGrid> GetReliefGridAsync(int width = 128, int height = 128)
+        {
+            if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
+            return await api.GetReliefGridAsync(width, height);
+        }
+
         public async Task RefreshWorldAsync()
         {
             if (api == null) throw new InvalidOperationException("Session IMPERION non initialisée.");
