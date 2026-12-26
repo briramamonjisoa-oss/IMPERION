@@ -154,6 +154,19 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
 <div class="statusline" id="formationStatus">Choisissez une formation, puis donnez un ordre sur la carte mondiale.</div>
+
+<div class="selection"><h2>ÉTAT-MAJOR ET LOGISTIQUE</h2>
+<input id="commanderName" maxlength="50" placeholder="Nom du général ou maréchal">
+<select id="commanderRank"><option value="general">Général · 180 or + 25 fer</option><option value="marshal">Maréchal · 400 or + 80 fer</option></select>
+<button id="appointCommander" disabled>Nommer le commandant</button>
+<select id="commanderSelect"><option value="">Choisir un commandant</option></select>
+<select id="commandGroupSelect"><option value="">Choisir un groupe militaire</option></select>
+<button id="assignCommander" disabled>Affecter le commandant</button>
+<select id="resupplyGroupSelect"><option value="">Groupe à ravitailler</option></select>
+<select id="resupplyDays"><option value="1">1 jour</option><option value="3" selected>3 jours</option><option value="5">5 jours</option><option value="7">7 jours</option></select>
+<button id="resupplyArmy" disabled>Ravitailler</button>
+<div id="militaryCommandStatus" class="statusline">Les généraux commandent jusqu'à 3 groupes; le maréchal jusqu'à 8. Le manque de nourriture réduit le moral.</div>
+</div>
 <div class="selection"><h2>GARNISONS ET FRONTIÈRES</h2>
 <select id="garrisonTerritory"><option value="">Choisir une province contrôlée</option></select>
 <select id="garrisonGroup"><option value="">Choisir un groupe militaire</option></select>
@@ -914,6 +927,17 @@ resize();requestAnimationFrame(loop);
   $('territoryInfo').textContent=!code?'Sélectionnez un pays sur la carte ou dans la liste.':(option?.textContent||code)+' · '+(owner?'Territoire déjà contrôlé':'Territoire disponible')+' · '+stats.provinces+' provinces/États cartographiés · '+stats.resources+' gisements de jeu';
  }
  function renderDiplomacy(snapshot){
+  const commanders=(snapshot.militaryCommanders||[]).filter(c=>c.country_code===selectedCountry);
+  const ownUnits=(snapshot.units||[]).filter(g=>g.country_code===selectedCountry&&g.unit_type!=='villager'&&g.quantity>0);
+  const fillMilitary=(id,label,items,value,text)=>{const el=$(id),old=el.value;el.innerHTML='<option value="">'+label+'</option>';items.forEach(item=>{const option=document.createElement('option');option.value=item[value];option.textContent=text(item);el.appendChild(option)});if(items.some(item=>String(item[value])===old))el.value=old};
+  fillMilitary('commanderSelect','Choisir un commandant',commanders,'id',c=>c.name+' · '+(c.rank==='marshal'?'Maréchal':'Général')+' · XP '+c.experience);
+  fillMilitary('commandGroupSelect','Groupe à commander',ownUnits,'id',g=>g.unit_type+' · '+g.quantity+' · moral '+Math.round(g.morale)+'%');
+  fillMilitary('resupplyGroupSelect','Groupe à ravitailler',ownUnits,'id',g=>g.unit_type+' · '+g.quantity+' · '+Number(g.supply_days||0).toFixed(1)+' j de vivres');
+  $('appointCommander').disabled=!selectedCountry||!$('commanderName').value.trim();
+  $('assignCommander').disabled=!$('commanderSelect').value||!$('commandGroupSelect').value;
+  $('resupplyArmy').disabled=!$('resupplyGroupSelect').value;
+  $('militaryCommandStatus').textContent=commanders.length?commanders.map(c=>c.name+' ('+(c.rank==='marshal'?'Maréchal':'Général')+', XP '+c.experience+')').join(' · '):'Aucun officier nommé. Les généraux commandent 3 groupes; le maréchal 8.';
+
   const organizations=snapshot.internationalOrganizations||[];
   const members=snapshot.organizationMembers||[];
   const mine=organizations.filter(org=>members.some(m=>m.organization_id===org.id&&m.country_code===selectedCountry));
@@ -1263,6 +1287,11 @@ $('organizationSanction').addEventListener('click',async()=>{try{const result=aw
 $('organizationSelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
 $('organizationInviteTarget').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
 $('organizationSanctionTarget').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderDiplomacy(window.lastImperionSnapshot)});
+
+$('commanderName').addEventListener('input',()=>{$('appointCommander').disabled=!selectedCountry||!$('commanderName').value.trim()});
+$('appointCommander').addEventListener('click',async()=>{try{const result=await api('/api/military/commander',{method:'POST',body:JSON.stringify({name:$('commanderName').value,rank:$('commanderRank').value})});renderWorld(result.snapshot);$('commanderName').value='';$('militaryCommandStatus').textContent='Commandant nommé.';}catch(e){$('militaryCommandStatus').textContent=e.message;}});
+$('assignCommander').addEventListener('click',async()=>{try{const result=await api('/api/military/assign',{method:'POST',body:JSON.stringify({commanderId:$('commanderSelect').value,groupId:$('commandGroupSelect').value})});renderWorld(result.snapshot);$('militaryCommandStatus').textContent='Commandement affecté.';}catch(e){$('militaryCommandStatus').textContent=e.message;}});
+$('resupplyArmy').addEventListener('click',async()=>{try{const result=await api('/api/military/resupply',{method:'POST',body:JSON.stringify({groupId:$('resupplyGroupSelect').value,days:Number($('resupplyDays').value)})});renderWorld(result.snapshot);$('militaryCommandStatus').textContent='Ravitaillement effectué : '+result.foodCost+' nourriture.';}catch(e){$('militaryCommandStatus').textContent=e.message;}});
 $('diplomacyPropose').addEventListener('click',async()=>{
   try{const result=await api('/api/diplomacy',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('diplomacyTarget').value,relation:$('diplomacyRelation').value})});renderWorld(result.snapshot);status(result.pending?'Proposition diplomatique envoyée. En attente de la réponse du pays.':'Relation diplomatique établie avec la nation IA.')}
   catch(e){$('diplomacyStatus').textContent=e.message}
