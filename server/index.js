@@ -103,6 +103,11 @@ db.exec(`
     country_code TEXT NOT NULL, action TEXT NOT NULL CHECK(action IN ('attack','defend')),
     updated_at INTEGER NOT NULL, PRIMARY KEY(battle_id,building_id,group_id)
   );
+  CREATE TABLE IF NOT EXISTS battle_urban_building_garrisons (
+    battle_id TEXT NOT NULL, building_id TEXT NOT NULL, garrison_id TEXT NOT NULL,
+    country_code TEXT NOT NULL, unit_type TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+    updated_at INTEGER NOT NULL, PRIMARY KEY(battle_id,building_id,unit_type)
+  );
   CREATE TABLE IF NOT EXISTS battle_urban_districts (
     battle_id TEXT NOT NULL, district_id TEXT NOT NULL,
     control_country TEXT, claimant_country TEXT, progress INTEGER NOT NULL DEFAULT 0,
@@ -1131,7 +1136,9 @@ function advanceWorld() {
     const towerDamage=fortifications.reduce((total,building)=>total+(BUILDINGS[building.building_type]?.towerDamage||0)*(building.durability/100),0);
     const defendingGarrisons=battle.territory_id?db.prepare("SELECT * FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY created_at").all(battle.territory_id,battle.defender_country):[];
     const garrisonPower=defendingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
-    const totalDefendPower=defendPower*urbanBuildingDefenseBonus+garrisonPower+fortificationDefense;
+    const buildingGarrisons=db.prepare("SELECT * FROM battle_urban_building_garrisons WHERE battle_id=? AND country_code=?").all(battle.id,battle.defender_country);
+    const buildingGarrisonPower=buildingGarrisons.reduce((total,garrison)=>total+(power[garrison.unit_type]||1)*garrison.quantity,0);
+    const totalDefendPower=defendPower*urbanBuildingDefenseBonus+garrisonPower+buildingGarrisonPower+fortificationDefense;
     const urbanPositions=cityEntry?.status==="inside_city"
       ?db.prepare("SELECT group_id,country_code,current_node FROM battle_urban_positions WHERE battle_id=?").all(battle.id):[];
     const attackerUrban=urbanPositions.find(position=>position.group_id===attacker.id);
@@ -1168,6 +1175,13 @@ function advanceWorld() {
         const losses=Math.min(garrison.quantity,garrisonCasualties);
         db.prepare("UPDATE garrisons SET quantity=quantity-? WHERE id=?").run(losses,garrison.id);
         db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
+        garrisonCasualties-=losses;
+      }
+      for(const garrison of buildingGarrisons){
+        if(garrisonCasualties<=0)break;
+        const losses=Math.min(garrison.quantity,garrisonCasualties);
+        db.prepare("UPDATE battle_urban_building_garrisons SET quantity=quantity-?,updated_at=? WHERE battle_id=? AND building_id=? AND unit_type=?").run(losses,timestamp,battle.id,garrison.building_id,garrison.unit_type);
+        db.prepare("DELETE FROM battle_urban_building_garrisons WHERE battle_id=? AND building_id=? AND unit_type=? AND quantity<=0").run(battle.id,garrison.building_id,garrison.unit_type);
         garrisonCasualties-=losses;
       }
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus,structureDamage}),timestamp);
@@ -1416,6 +1430,7 @@ function getSnapshot() {
   const battleUrbanDistricts=db.prepare("SELECT battle_id,district_id,control_country,claimant_country,progress,contested,updated_at FROM battle_urban_districts").all();
   const battleUrbanBuildings=db.prepare("SELECT b.id AS building_id,battle.id AS battle_id,b.country_code,b.building_type,b.durability,b.level,b.territory_id FROM battles battle JOIN battle_city_entries entry ON entry.battle_id=battle.id AND entry.status IN ('crossing','inside_city') JOIN buildings b ON b.territory_id=battle.territory_id AND b.country_code IN (battle.attacker_country,battle.defender_country) WHERE battle.status='active' ORDER BY b.created_at,b.id").all();
   const battleUrbanBuildingOrders=db.prepare("SELECT battle_id,building_id,group_id,country_code,action,updated_at FROM battle_urban_building_orders").all();
+  const battleUrbanBuildingGarrisons=db.prepare("SELECT battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at FROM battle_urban_building_garrisons").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
@@ -1429,7 +1444,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -1781,6 +1796,36 @@ const server = http.createServer((req, res) => {
         }
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,action,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/battle/urban-building-garrison"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),playerId=authenticatedPlayerId(req);
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+        const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.battleId);
+        const entry=battle?db.prepare("SELECT status FROM battle_city_entries WHERE battle_id=?").get(battle.id):null;
+        const building=battle?db.prepare("SELECT * FROM buildings WHERE id=? AND territory_id=?").get(input.buildingId,battle.territory_id):null;
+        const garrison=db.prepare("SELECT * FROM garrisons WHERE id=?").get(input.garrisonId);
+        const quantity=Math.floor(Number(input.quantity));
+        if(!owner||!battle||battle.defender_country!==owner.country_code||entry?.status!=="inside_city"||!building||building.country_code!==owner.country_code||building.durability<=0||!garrison||garrison.owner_country!==owner.country_code||garrison.territory_id!==battle.territory_id)
+          return json(res,403,{error:"Garnison urbaine non autorisée ou bâtiment indisponible"});
+        if(!Number.isInteger(quantity)||quantity<1||quantity>garrison.quantity)
+          return json(res,400,{error:"Effectif de garnison invalide"});
+        const timestamp=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE garrisons SET quantity=quantity-? WHERE id=?").run(quantity,garrison.id);
+          db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
+          db.prepare("INSERT INTO battle_urban_building_garrisons(battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(battle_id,building_id,unit_type) DO UPDATE SET quantity=quantity+excluded.quantity,garrison_id=excluded.garrison_id,updated_at=excluded.updated_at")
+            .run(battle.id,building.id,garrison.id,owner.country_code,garrison.unit_type,quantity,timestamp);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.urban_garrison_deployed',?,?)")
+            .run(JSON.stringify({battleId:battle.id,buildingId:building.id,unitType:garrison.unit_type,quantity,countryCode:owner.country_code}),timestamp);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
