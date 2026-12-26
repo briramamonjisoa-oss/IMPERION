@@ -518,7 +518,28 @@ db.exec(`
     approval INTEGER NOT NULL CHECK(approval BETWEEN 0 AND 100),
     result TEXT NOT NULL CHECK(result IN ('renewed','contested')),
     next_election_at INTEGER NOT NULL
+  );  CREATE TABLE IF NOT EXISTS political_parties (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, name TEXT NOT NULL,
+    ideology TEXT NOT NULL DEFAULT 'moderate', color TEXT NOT NULL DEFAULT '#8b7cf6',
+    popularity INTEGER NOT NULL DEFAULT 50 CHECK(popularity BETWEEN 0 AND 100), founded_at INTEGER NOT NULL,
+    UNIQUE(country_code,name)
   );
+  CREATE TABLE IF NOT EXISTS political_party_members (player_id TEXT PRIMARY KEY, party_id TEXT NOT NULL, joined_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS national_elections (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, opened_at INTEGER NOT NULL, closes_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','completed')), winner_candidate_id TEXT, next_election_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS national_candidates (
+    id TEXT PRIMARY KEY, election_id TEXT NOT NULL, party_id TEXT NOT NULL, candidate_name TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT '', support INTEGER NOT NULL DEFAULT 50 CHECK(support BETWEEN 0 AND 100),
+    UNIQUE(election_id,party_id)
+  );
+  CREATE TABLE IF NOT EXISTS national_votes (election_id TEXT NOT NULL, player_id TEXT NOT NULL, candidate_id TEXT NOT NULL, cast_at INTEGER NOT NULL, PRIMARY KEY(election_id,player_id));
+  CREATE TABLE IF NOT EXISTS national_governments (
+    country_code TEXT PRIMARY KEY, party_id TEXT NOT NULL, president_name TEXT NOT NULL,
+    approval INTEGER NOT NULL DEFAULT 50 CHECK(approval BETWEEN 0 AND 100), mandate_started_at INTEGER NOT NULL
+  );
+
 `);
 
 
@@ -1403,6 +1424,24 @@ function advanceWorld() {
         .run(JSON.stringify({territoryId:council.territory_id,countryCode:council.country_code,turnout,approval,result}),timestamp);
     })();
   }
+  // Resolve national elections after their seven-day campaign period.
+  const closingElections=db.prepare("SELECT * FROM national_elections WHERE status='open' AND closes_at<=?").all(timestamp);
+  for(const election of closingElections){
+    const candidates=db.prepare("SELECT c.*,p.name AS party_name FROM national_candidates c JOIN political_parties p ON p.id=c.party_id WHERE c.election_id=?").all(election.id);
+    if(!candidates.length){db.prepare("UPDATE national_elections SET status='completed' WHERE id=?").run(election.id);continue;}
+    const ranked=candidates.map(candidate=>{
+      const votes=db.prepare("SELECT COUNT(*) AS n FROM national_votes WHERE election_id=? AND candidate_id=?").get(election.id,candidate.id).n;
+      return {...candidate,score:votes*100+candidate.support*2};
+    }).sort((a,b)=>b.score-a.score);
+    const winner=ranked[0];
+    db.transaction(()=>{
+      db.prepare("UPDATE national_elections SET status='completed',winner_candidate_id=? WHERE id=?").run(winner.id,election.id);
+      db.prepare("INSERT INTO national_governments(country_code,party_id,president_name,approval,mandate_started_at) VALUES(?,?,?,?,?) ON CONFLICT(country_code) DO UPDATE SET party_id=excluded.party_id,president_name=excluded.president_name,approval=excluded.approval,mandate_started_at=excluded.mandate_started_at")
+        .run(election.country_code,winner.party_id,winner.candidate_name,Math.max(35,Math.min(85,winner.support)),timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.national_election',?,?)")
+        .run(JSON.stringify({countryCode:election.country_code,electionId:election.id,winner:winner.candidate_name,party:winner.party_name}),timestamp);
+    })();
+  }
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
@@ -2283,6 +2322,11 @@ function getSnapshot() {
   const liberatedGovernments=db.prepare("SELECT * FROM liberated_governments ORDER BY updated_at DESC").all();
   const regionalCouncils=db.prepare("SELECT * FROM regional_councils ORDER BY territory_id").all();
   const regionalElections=db.prepare("SELECT * FROM regional_elections ORDER BY held_at DESC LIMIT 100").all();
+  const politicalParties=db.prepare("SELECT * FROM political_parties ORDER BY popularity DESC,name").all();
+  const partyMembers=db.prepare("SELECT * FROM political_party_members").all();
+  const nationalElections=db.prepare("SELECT * FROM national_elections ORDER BY opened_at DESC LIMIT 100").all();
+  const nationalCandidates=db.prepare("SELECT * FROM national_candidates ORDER BY support DESC,candidate_name").all();
+  const nationalGovernments=db.prepare("SELECT * FROM national_governments ORDER BY country_code").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2298,7 +2342,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3669,6 +3713,60 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/politics/party") {
+    let body=""; req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour créer un parti."});
+      const name=String(input.name||"").trim().slice(0,48),ideology=String(input.ideology||"moderate");
+      if(name.length<3)return json(res,400,{error:"Le nom du parti doit contenir au moins 3 caractères."});
+      if(!["moderate","traditional","progressive","liberal","social","national"].includes(ideology))return json(res,400,{error:"Orientation politique invalide."});
+      if(db.prepare("SELECT 1 FROM political_party_members WHERE player_id=?").get(owner.player_id))return json(res,409,{error:"Vous êtes déjà membre d’un parti."});
+      ensureEconomy(owner.country_code); const economy=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(owner.country_code);
+      if(economy.gold<100)return json(res,409,{error:"Il faut 100 or pour fonder un parti."});
+      const now=Date.now(),id=crypto.randomUUID();
+      db.transaction(()=>{
+        db.prepare("UPDATE country_economy SET gold=gold-100 WHERE country_code=?").run(owner.country_code);
+        db.prepare("INSERT INTO political_parties(id,country_code,name,ideology,color,popularity,founded_at) VALUES(?,?,?,?,?,50,?)").run(id,owner.country_code,name,ideology,String(input.color||"#8b7cf6").slice(0,16),now);
+        db.prepare("INSERT INTO political_party_members(player_id,party_id,joined_at) VALUES(?,?,?)").run(owner.player_id,id,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.party_founded',?,?)").run(JSON.stringify({countryCode:owner.country_code,partyId:id,name}),now);
+      })();
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,partyId:id,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}}); return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/politics/election/start") {
+    req.on("data",()=>{}); req.on("end",()=>{try{
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour organiser une élection."});
+      if(db.prepare("SELECT 1 FROM national_elections WHERE country_code=? AND status='open'").get(owner.country_code))return json(res,409,{error:"Une élection est déjà en cours."});
+      const previous=db.prepare("SELECT next_election_at FROM national_elections WHERE country_code=? ORDER BY opened_at DESC LIMIT 1").get(owner.country_code);
+      if(previous&&Date.now()<previous.next_election_at)return json(res,409,{error:"La prochaine élection n’est pas encore autorisée."});
+      const parties=db.prepare("SELECT * FROM political_parties WHERE country_code=? ORDER BY popularity DESC").all(owner.country_code);
+      if(!parties.length)return json(res,409,{error:"Créez au moins un parti avant de lancer une élection."});
+      const now=Date.now(),id=crypto.randomUUID();
+      db.transaction(()=>{
+        db.prepare("INSERT INTO national_elections(id,country_code,opened_at,closes_at,next_election_at) VALUES(?,?,?,?,?)").run(id,owner.country_code,now,now+7*24*3600000,now+90*24*3600000);
+        for(const party of parties)db.prepare("INSERT INTO national_candidates(id,election_id,party_id,candidate_name,platform,support) VALUES(?,?,?,?,?,?)").run(crypto.randomUUID(),id,party.id,party.name+" — candidat","Programme politique à définir",party.popularity);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('politics.election_started',?,?)").run(JSON.stringify({countryCode:owner.country_code,electionId:id}),now);
+      })();
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,electionId:id,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}}); return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/politics/election/vote") {
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}"),playerId=authenticatedPlayerId(req);
+      const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+      if(!owner)return json(res,403,{error:"Connectez-vous pour voter."});
+      const election=db.prepare("SELECT * FROM national_elections WHERE id=? AND country_code=? AND status='open'").get(input.electionId,owner.country_code);
+      if(!election||election.closes_at<=Date.now())return json(res,409,{error:"Cette élection n’est plus ouverte."});
+      const candidate=db.prepare("SELECT c.id FROM national_candidates c JOIN political_parties p ON p.id=c.party_id WHERE c.id=? AND c.election_id=? AND p.country_code=?").get(input.candidateId,election.id,owner.country_code);
+      if(!candidate)return json(res,400,{error:"Candidat invalide."});
+      db.prepare("INSERT INTO national_votes(election_id,player_id,candidate_id,cast_at) VALUES(?,?,?,?) ON CONFLICT(election_id,player_id) DO UPDATE SET candidate_id=excluded.candidate_id,cast_at=excluded.cast_at").run(election.id,playerId,candidate.id,Date.now());
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,200,{ok:true,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}}); return;
   }
   if (req.method === "POST" && url.pathname === "/api/regional-council/establish") {
     let body="";
