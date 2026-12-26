@@ -386,6 +386,43 @@ db.exec(`
     joined_at INTEGER NOT NULL,
     PRIMARY KEY(organization_id,country_code)
   );
+  CREATE TABLE IF NOT EXISTS intelligence_networks (
+    id TEXT PRIMARY KEY,
+    sending_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 3),
+    exposure INTEGER NOT NULL DEFAULT 0 CHECK(exposure BETWEEN 0 AND 100),
+    established_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(sending_country,target_country),
+    CHECK(sending_country<>target_country)
+  );
+  CREATE TABLE IF NOT EXISTS intelligence_operations (
+    id TEXT PRIMARY KEY,
+    network_id TEXT,
+    country_code TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    operation_type TEXT NOT NULL CHECK(operation_type IN ('reconnaissance','counterintelligence')),
+    status TEXT NOT NULL CHECK(status IN ('successful','detected','failed')),
+    gold_cost INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS intelligence_reports (
+    id TEXT PRIMARY KEY,
+    operation_id TEXT NOT NULL,
+    source_country TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    report_type TEXT NOT NULL,
+    report_data TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS national_counterintelligence (
+    country_code TEXT PRIMARY KEY,
+    level INTEGER NOT NULL DEFAULT 0 CHECK(level BETWEEN 0 AND 3),
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS diplomatic_embassies (
     id TEXT PRIMARY KEY,
     sending_country TEXT NOT NULL,
@@ -2589,6 +2626,10 @@ function getSnapshot() {
   const internationalOrganizations=db.prepare("SELECT * FROM international_organizations ORDER BY created_at").all();
   const organizationMembers=db.prepare("SELECT * FROM organization_members ORDER BY organization_id,country_code").all();
   const collectiveDefensePacts=db.prepare("SELECT p.*,o.name AS organization_name,o.founder_country FROM organization_defense_pacts p JOIN international_organizations o ON o.id=p.organization_id ORDER BY p.created_at DESC").all();
+  const intelligenceNetworks=db.prepare("SELECT * FROM intelligence_networks ORDER BY established_at DESC").all();
+  const intelligenceOperations=db.prepare("SELECT id,network_id,country_code,target_country,operation_type,status,gold_cost,created_at FROM intelligence_operations ORDER BY created_at DESC LIMIT 300").all();
+  const intelligenceReports=db.prepare("SELECT * FROM intelligence_reports WHERE expires_at>? ORDER BY created_at DESC LIMIT 300").all(Date.now());
+  const nationalCounterintelligence=db.prepare("SELECT * FROM national_counterintelligence WHERE expires_at>?").all(Date.now());
   const diplomaticEmbassies=db.prepare("SELECT * FROM diplomatic_embassies ORDER BY established_at DESC").all();
   const diplomaticMissions=db.prepare("SELECT * FROM diplomatic_missions ORDER BY created_at DESC LIMIT 300").all();
   const organizationResolutions=db.prepare("SELECT * FROM organization_resolutions ORDER BY created_at DESC LIMIT 200").all();
@@ -2627,7 +2668,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, diplomaticEmbassies, diplomaticMissions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, peaceTreaties, foreignAidTransfers, internationalOrganizations, organizationMembers, organizationSanctions, collectiveDefensePacts, organizationResolutions, organizationResolutionVotes, diplomaticEmbassies, diplomaticMissions, intelligenceNetworks, intelligenceOperations, intelligenceReports, nationalCounterintelligence, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, countryGovernments, territoryAdministration, liberatedGovernments, regionalCouncils, regionalElections, nationalPoliticalCrises, politicalUpheavals, civilWarFactions, civilWarForces, civilWarFronts, civilWarInterventions, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2982,6 +3023,109 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,accepted:input.accept,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Impossible de traiter le traité de paix."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/intelligence/network"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target=String(input.targetCountry||"");
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!owner||!exists||target===owner.country_code)return json(res,400,{error:"Pays cible invalide ou connexion requise."});
+        const action=input.action||"establish";
+        if(!["establish","upgrade","close"].includes(action))return json(res,400,{error:"Action de réseau inconnue."});
+        const existing=db.prepare("SELECT * FROM intelligence_networks WHERE sending_country=? AND target_country=?").get(owner.country_code,target);
+        if(action==="close"){
+          if(!existing)return json(res,404,{error:"Aucun réseau à démanteler."});
+          db.prepare("DELETE FROM intelligence_networks WHERE id=?").run(existing.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('intelligence.network_closed',?,?)").run(JSON.stringify({from:owner.country_code,to:target}),Date.now());
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,closed:true,snapshot});
+        }
+        if(action==="establish"&&existing)return json(res,409,{error:"Un réseau existe déjà. Utilisez upgrade."});
+        if(action==="upgrade"&&!existing)return json(res,404,{error:"Aucun réseau à améliorer."});
+        if(action==="upgrade"&&existing.level>=3)return json(res,409,{error:"Le réseau a atteint son niveau maximal."});
+        const level=action==="establish"?1:existing.level+1,cost=level*180,now=Date.now();
+        ensureEconomy(owner.country_code);
+        const create=db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+          if(debit.changes!==1)throw new Error("Or insuffisant pour financer le réseau.");
+          const id=existing?.id||crypto.randomUUID();
+          if(existing)db.prepare("UPDATE intelligence_networks SET level=?,updated_at=? WHERE id=?").run(level,now,id);
+          else db.prepare("INSERT INTO intelligence_networks(id,sending_country,target_country,level,exposure,established_at,updated_at) VALUES(?,?,?,1,0,?,?)").run(id,owner.country_code,target,now,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(existing?"intelligence.network_upgraded":"intelligence.network_established",JSON.stringify({networkId:id,from:owner.country_code,to:target,level,cost}),now);
+          return id;
+        });
+        const networkId=create();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,existing?200:201,{ok:true,networkId,level,costGold:cost,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération de réseau impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/intelligence/operation"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const type=input.operationType,target=String(input.targetCountry||"");
+        if(!owner||!["reconnaissance","counterintelligence"].includes(type))return json(res,400,{error:"Opération de renseignement invalide."});
+        const now=Date.now();
+        if(type==="counterintelligence"){
+          const level=Math.max(1,Math.min(3,Number(input.level)||1));
+          const cost=level*140;ensureEconomy(owner.country_code);
+          const action=db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+            if(debit.changes!==1)throw new Error("Or insuffisant pour financer le contre-espionnage.");
+            db.prepare("INSERT INTO national_counterintelligence(country_code,level,expires_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(country_code) DO UPDATE SET level=MAX(level,excluded.level),expires_at=excluded.expires_at,updated_at=excluded.updated_at")
+              .run(owner.country_code,level,now+7*86400000,now);
+            const id=crypto.randomUUID();
+            db.prepare("INSERT INTO intelligence_operations(id,network_id,country_code,target_country,operation_type,status,gold_cost,created_at) VALUES(?,NULL,?,?,?,'successful',?,?)")
+              .run(id,owner.country_code,owner.country_code,type,cost,now);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('intelligence.counterintelligence_activated',?,?)")
+              .run(JSON.stringify({countryCode:owner.country_code,level,durationDays:7,costGold:cost}),now);
+          });
+          action();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,level,durationDays:7,costGold:cost,snapshot});
+        }
+        const exists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
+        if(!exists||target===owner.country_code)return json(res,400,{error:"Pays cible invalide."});
+        const network=db.prepare("SELECT * FROM intelligence_networks WHERE sending_country=? AND target_country=?").get(owner.country_code,target);
+        if(!network)return json(res,403,{error:"Un réseau de renseignement doit être établi dans ce pays."});
+        const previous=db.prepare("SELECT created_at FROM intelligence_operations WHERE network_id=? AND operation_type='reconnaissance' ORDER BY created_at DESC LIMIT 1").get(network.id);
+        if(previous&&now-previous.created_at<24*60*60*1000)return json(res,429,{error:"Ce réseau doit attendre 24 heures avant une nouvelle reconnaissance."});
+        const cost=100*network.level;ensureEconomy(owner.country_code);
+        const targetDefense=db.prepare("SELECT level FROM national_counterintelligence WHERE country_code=? AND expires_at>?").get(target,now);
+        const roll=Math.random()*100;
+        const successChance=Math.max(15,Math.min(90,65+network.level*8-(targetDefense?.level||0)*15-network.exposure*.25));
+        const detected=roll>successChance;
+        const result=db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,owner.country_code,cost);
+          if(debit.changes!==1)throw new Error("Or insuffisant pour financer la reconnaissance.");
+          const id=crypto.randomUUID(),status=detected?"detected":"successful";
+          db.prepare("INSERT INTO intelligence_operations(id,network_id,country_code,target_country,operation_type,status,gold_cost,created_at) VALUES(?,?,?,?,?,?,?,?)").run(id,network.id,owner.country_code,target,type,status,cost,now);
+          db.prepare("UPDATE intelligence_networks SET exposure=MIN(100,exposure+?),updated_at=? WHERE id=?").run(detected?25:8,now,network.id);
+          if(!detected){
+            const economy=db.prepare("SELECT food,wood,stone,gold,iron,coal,oil FROM country_economy WHERE country_code=?").get(target);
+            const forces=db.prepare("SELECT unit_type,SUM(quantity) AS quantity FROM unit_groups WHERE country_code=? GROUP BY unit_type").all(target);
+            const report={economy:Object.fromEntries(Object.entries(economy||{}).map(([key,value])=>[key,Math.floor(value/100)*100])),forces,generatedAt:now};
+            db.prepare("INSERT INTO intelligence_reports(id,operation_id,source_country,target_country,report_type,report_data,created_at,expires_at) VALUES(?,?,?,?,'military_economic',?,?,?)")
+              .run(crypto.randomUUID(),id,owner.country_code,target,JSON.stringify(report),now,now+7*86400000);
+          }else{
+            db.prepare("UPDATE intelligence_networks SET exposure=MIN(100,exposure+20) WHERE id=?").run(network.id);
+          }
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(detected?"intelligence.operation_detected":"intelligence.report_obtained",JSON.stringify({operationId:id,from:owner.country_code,to:target,successChance,detected,costGold:cost}),now);
+          return {id,status,successChance};
+        });
+        const operation=result();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,...operation,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Opération de renseignement impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/diplomacy/embassy"){
