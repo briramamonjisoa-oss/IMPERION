@@ -18,6 +18,7 @@ namespace Imperion.Client
             public UnitGroup[] units;
             public FleetPosition[] fleetPositions;
             public Battle[] battles;
+            public UnitOrder[] orders;
         }
 
         [Serializable] private sealed class UnitGroup
@@ -29,6 +30,22 @@ namespace Imperion.Client
             public float x;
             public float y;
         }
+
+        [Serializable] private sealed class UnitOrder
+        {
+            public string id;
+            public string group_id;
+            public string country_code;
+            public string order_type;
+            public float target_x;
+            public float target_y;
+            public float path_progress;
+            public string path_json;
+            public string status;
+        }
+
+        [Serializable] private sealed class RouteWrapper { public RoutePoint[] points; }
+        [Serializable] private sealed class RoutePoint { public float x; public float y; }
 
         [Serializable] private sealed class Battle
         {
@@ -57,6 +74,8 @@ namespace Imperion.Client
         [SerializeField] private float markerSize = 0.22f;
 
         private readonly Dictionary<string, GameObject> markers = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, GameObject> movementLines = new Dictionary<string, GameObject>();
+        private Material movementMaterial;
         private Camera mapCamera;
         private ImperionApiClient api;
         private string selectedGroupId;
@@ -74,6 +93,8 @@ namespace Imperion.Client
         private void Awake()
         {
             mapCamera = Camera.main;
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader != null) movementMaterial = new Material(shader);
             api = GetComponent<ImperionApiClient>();
             if (api == null)
                 api = gameObject.AddComponent<ImperionApiClient>();
@@ -162,6 +183,8 @@ namespace Imperion.Client
                 }
             }
 
+            ApplyMovementOrders(snapshot.orders);
+
             List<string> stale = new List<string>();
             foreach (KeyValuePair<string, GameObject> marker in markers)
                 if (!active.Contains(marker.Key))
@@ -170,6 +193,58 @@ namespace Imperion.Client
             {
                 Destroy(markers[key]);
                 markers.Remove(key);
+            }
+        }
+
+        private void ApplyMovementOrders(UnitOrder[] orders)
+        {
+            HashSet<string> active = new HashSet<string>();
+            if (orders != null)
+            {
+                foreach (UnitOrder order in orders)
+                {
+                    if (order == null || string.IsNullOrEmpty(order.group_id) ||
+                        order.status != "moving" || string.IsNullOrEmpty(order.path_json))
+                        continue;
+                    active.Add(order.group_id);
+                    string wrapped = "{\"points\":" + order.path_json + "}";
+                    RouteWrapper route;
+                    try { route = JsonUtility.FromJson<RouteWrapper>(wrapped); }
+                    catch { continue; }
+                    if (route == null || route.points == null || route.points.Length < 2)
+                        continue;
+
+                    if (!movementLines.TryGetValue(order.group_id, out GameObject lineObject))
+                    {
+                        lineObject = new GameObject("IMPERION movement route " + order.group_id);
+                        movementLines.Add(order.group_id, lineObject);
+                    }
+
+                    LineRenderer line = lineObject.GetComponent<LineRenderer>();
+                    if (line == null) line = lineObject.AddComponent<LineRenderer>();
+                    line.useWorldSpace = true;
+                    line.positionCount = route.points.Length;
+                    Vector3[] positions = new Vector3[route.points.Length];
+                    for (int i = 0; i < route.points.Length; i++)
+                        positions[i] = new Vector3(route.points[i].x * mapScale, route.points[i].y * mapScale, -0.32f);
+                    line.SetPositions(positions);
+                    line.startWidth = 0.035f;
+                    line.endWidth = 0.018f;
+                    if (movementMaterial != null) line.material = movementMaterial;
+                    line.startColor = order.country_code == countryCode ? new Color(0.35f, 0.95f, 0.55f) : new Color(0.95f, 0.65f, 0.25f);
+                    line.endColor = line.startColor;
+                    line.sortingOrder = 12;
+                    line.enabled = true;
+                }
+            }
+
+            List<string> stale = new List<string>();
+            foreach (KeyValuePair<string, GameObject> item in movementLines)
+                if (!active.Contains(item.Key)) stale.Add(item.Key);
+            foreach (string groupId in stale)
+            {
+                if (movementLines[groupId] != null) Destroy(movementLines[groupId]);
+                movementLines.Remove(groupId);
             }
         }
 
@@ -348,6 +423,10 @@ namespace Imperion.Client
                 if (marker != null)
                     Destroy(marker);
             markers.Clear();
+            foreach (GameObject line in movementLines.Values)
+                if (line != null) Destroy(line);
+            movementLines.Clear();
+            if (movementMaterial != null) Destroy(movementMaterial);
         }
     }
 }
