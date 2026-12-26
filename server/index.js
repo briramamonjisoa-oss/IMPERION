@@ -2613,7 +2613,9 @@ const server = http.createServer((req, res) => {
         const route=buildSeaRoute(a,b);
         if(!route)return json(res,409,{error:"Aucune route maritime navigable trouvée entre ces ports"});
         const distance=routeDistance(route);
-        const now=Date.now(),duration=Math.max(60,Math.ceil(distance*(fleet.ship_type==="warship"?5:7)));
+        const navigationLevel=getScienceLevel(owner.country_code,"navigation");
+        const navigationFactor=Math.max(0.7,1-navigationLevel*0.06);
+        const now=Date.now(),duration=Math.max(60,Math.ceil(distance*(fleet.ship_type==="warship"?5:7)*navigationFactor));
         const id=crypto.randomUUID();
         db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at) VALUES(?,?,?,?,?,?,?,?)").run(id,fleet.id,owner.country_code,origin.id,target.id,JSON.stringify(route),now,now+duration*1000);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.fleet_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,targetCityId:target.id,duration}),now);
