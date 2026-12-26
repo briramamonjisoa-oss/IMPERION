@@ -45,6 +45,13 @@ namespace Imperion.Client
             return await SendAsync<MapFeatureCollection>("GET", "/api/map/geography?layer=" + layer, null, false);
         }
 
+        public async Task<ReliefGrid> GetReliefGridAsync(int width = 128, int height = 128)
+        {
+            width = Math.Max(8, Math.Min(256, width));
+            height = Math.Max(8, Math.Min(256, height));
+            return await SendAsync<ReliefGrid>("GET", "/api/map/relief?width=" + width + "&height=" + height, null, false);
+        }
+
         public async Task<WorldSnapshot> GetWorldAsync()
         {
             return await SendAsync<WorldSnapshot>("GET", "/api/world", null, false);
