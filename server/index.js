@@ -2325,11 +2325,13 @@ const server = http.createServer((req, res) => {
           return json(res,403,{error:"Garnison non autorisée"});
         if (!Number.isInteger(quantity) || quantity < 1 || quantity > garrison.quantity)
           return json(res,400,{error:"Effectif invalide"});
+        const releasePoint=provinceCenter(garrison.territory_id);
+        if(!releasePoint)return json(res,409,{error:"Centre de province indisponible pour libérer cette garnison"});
         db.transaction(() => {
           db.prepare("UPDATE garrisons SET quantity=quantity-? WHERE id=?").run(quantity,garrison.id);
           db.prepare("DELETE FROM garrisons WHERE id=? AND quantity<=0").run(garrison.id);
-          db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,created_at) VALUES(?,?,?,?,?)")
-            .run(crypto.randomUUID(),owner.country_code,garrison.unit_type,quantity,Date.now());
+          db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,created_at) VALUES(?,?,?,?,?,?,?)")
+            .run(crypto.randomUUID(),owner.country_code,garrison.unit_type,quantity,releasePoint.x,releasePoint.y,Date.now());
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('garrison.released',?,?)")
             .run(JSON.stringify({territoryId:garrison.territory_id,countryCode:owner.country_code,unitType:garrison.unit_type,quantity}),Date.now());
         })();
