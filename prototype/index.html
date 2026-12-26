@@ -766,7 +766,7 @@ resize();requestAnimationFrame(loop);
   const fortSelect=$('fortificationTerritory'),oldFortTerritory=fortSelect.value;
   fortSelect.innerHTML='<option value="">Province à fortifier (défenses)</option>'+ownTerritories.map(t=>'<option value="'+t.territory_id+'">'+provinceLabel(t.territory_id)+'</option>').join('');
   if(ownTerritories.some(t=>t.territory_id===oldFortTerritory))fortSelect.value=oldFortTerritory;
-  const fortificationTypes=['palisade','stone_wall','watchtower','fortress','town_center','port','shipyard'];
+  const fortificationTypes=['house','palisade','stone_wall','watchtower','fortress','town_center','port','shipyard'];
   const selectedBuild=$('buildingSelect').value;
   fortSelect.style.display=fortificationTypes.includes(selectedBuild)?'block':'none';
   const territorySelect=$('garrisonTerritory'), previousTerritory=territorySelect.value;
@@ -985,7 +985,7 @@ $('recruitButton').addEventListener('click',async()=>{
  });
 
  $('buildFarm').addEventListener('click',async()=>{
-  try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['town_center','port','shipyard'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
+  try{const buildingType=$('buildingSelect').value;const defensive=['palisade','stone_wall','watchtower','fortress'].includes(buildingType);const needsTerritory=defensive||['house','town_center','port','shipyard'].includes(buildingType);const result=await api('/api/construction',{method:'POST',body:JSON.stringify({playerId,buildingType,territoryId:needsTerritory?$('fortificationTerritory').value:null})});renderWorld(result.snapshot);status(buildingType==='house'?'Maison en construction dans la province sélectionnée.':defensive?'Fortification en chantier dans la province sélectionnée.':buildingType==='town_center'?'Centre-ville en chantier. Une nouvelle cité sera fondée à la fin.':buildingType==='port'?'Port commercial en construction.':buildingType==='shipyard'?'Chantier naval en construction.':'Construction lancée. Les coûts ont été débités et la production commencera à la fin.')}
   catch(e){status(e.message)}
  });
  const refreshCaravanButton=()=>{$('dispatchCaravan').disabled=!selectedCountry||!$('shipmentFrom').value||!$('shipmentTo').value||$('shipmentFrom').value===$('shipmentTo').value||Number($('shipmentAmount').value)<1};
