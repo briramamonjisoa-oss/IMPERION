@@ -1,16 +1,21 @@
 "use strict";
 
-function geometryRings(geometry) {
-  const polygons = geometry?.type === "Polygon"
+function geometryPolygons(geometry) {
+  const source = geometry?.type === "Polygon"
     ? [geometry.coordinates || []]
     : geometry?.type === "MultiPolygon" ? geometry.coordinates || [] : [];
-  return polygons.flatMap(polygon => polygon)
-    .filter(ring => Array.isArray(ring) && ring.length >= 2)
+  return source.map(polygon => polygon
+    .filter(ring => Array.isArray(ring) && ring.length >= 3)
     .map(ring => ({
       points: ring.map(point => ({ lon: Number(point[0]), lat: Number(point[1]) }))
         .filter(point => Number.isFinite(point.lon) && Number.isFinite(point.lat))
     }))
-    .filter(ring => ring.points.length >= 2);
+    .filter(ring => ring.points.length >= 3))
+    .filter(polygon => polygon.length > 0);
+}
+
+function geometryRings(geometry) {
+  return geometryPolygons(geometry).flat();
 }
 
 function buildCountryMap(source) {
@@ -65,14 +70,15 @@ function buildTerritoryMap(source, ownership = []) {
       const id = String(properties.adm1_code || "");
       const countryCode = String(properties.iso_a2 || "");
       if (!id || !countryCode || countryCode === "-99") return null;
-      const rings = geometryRings(feature.geometry);
-      if (!rings.length) return null;
+      const polygons = geometryPolygons(feature.geometry);
+      if (!polygons.length) return null;
       return {
         id,
         name: String(properties.name_fr || properties.name || "Territoire"),
         countryCode,
         ownerCountry: owners.get(id) || countryCode,
-        rings
+        polygons,
+        rings: polygons.flat()
       };
     })
     .filter(Boolean);
