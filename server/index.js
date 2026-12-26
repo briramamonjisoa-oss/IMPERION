@@ -4187,8 +4187,10 @@ const server = http.createServer((req, res) => {
         const targetExists=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=? UNION SELECT 1 FROM players WHERE country_code=? LIMIT 1").get(target,target);
         const embargo=db.prepare("SELECT 1 FROM trade_embargoes WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?))")
           .get(Date.now(),owner?.country_code||"",target,target,owner?.country_code||"");
+        const sanction=owner?db.prepare("SELECT 1 FROM economic_sanctions WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?)) AND (resource='all' OR resource IN (?,?))")
+          .get(Date.now(),owner.country_code,target,target,owner.country_code,input.offerResource,input.requestResource):null;
 
-        if(!owner||!targetExists||embargo||target===owner.country_code||
+        if(!owner||!targetExists||embargo||sanction||target===owner.country_code||
           !resources.includes(input.offerResource)||!resources.includes(input.requestResource)||
           !Number.isInteger(offer)||!Number.isInteger(request)||offer<1||request<1||offer>100000||request>100000)
           return json(res,400,{error:"Offre commerciale invalide"});
@@ -4222,7 +4224,9 @@ const server = http.createServer((req, res) => {
         if(!trade||trade.to_country!==owner.country_code)return json(res,403,{error:"Offre introuvable ou non destinée à votre pays"});
         const embargo=db.prepare("SELECT 1 FROM trade_embargoes WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?))")
           .get(Date.now(),trade.from_country,trade.to_country,trade.to_country,trade.from_country);
-        if(embargo)return json(res,403,{error:"Un embargo commercial bloque cet échange."});
+        const sanction=db.prepare("SELECT 1 FROM economic_sanctions WHERE status='active' AND expires_at>? AND ((issuer_country=? AND target_country=?) OR (issuer_country=? AND target_country=?)) AND (resource='all' OR resource IN (?,?))")
+          .get(Date.now(),trade.from_country,trade.to_country,trade.to_country,trade.from_country,trade.offer_resource,trade.request_resource);
+        if(embargo||sanction)return json(res,403,{error:"Un embargo ou une sanction économique bloque cet échange."});
 
         const resources=["food","wood","stone","gold","iron","coal","oil"];
         if(!resources.includes(trade.offer_resource)||!resources.includes(trade.request_resource)||
