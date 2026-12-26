@@ -49,7 +49,7 @@ namespace Imperion.Client
             if (mapCamera == null) mapCamera = gameObject.AddComponent<Camera>();
             mapCamera.orthographic = true;
             mapCamera.orthographicSize = 10f;
-            mapCamera.transform.position = new Vector3(0, 0, -20);
+            mapCamera.transform.position = new Vector3(0, 4.25f, -20);
             mapCamera.transform.rotation = Quaternion.Euler(12f, 0f, 0f);
             lineMaterial = new Material(Shader.Find("Sprites/Default"));
             fillMaterial = new Material(Shader.Find("Sprites/Default"));
@@ -205,7 +205,7 @@ namespace Imperion.Client
                         { contains = true; break; }
                     }
                     if (contains) continue;
-                    indices.Add(prev); indices.Add(current); indices.Add(next);
+                    indices.Add(prev); indices.Add(next); indices.Add(current);
                     remaining.RemoveAt(i);
                     clipped = true;
                     break;
@@ -321,8 +321,8 @@ namespace Imperion.Client
                 int b = a + 1;
                 int c = a + grid.width;
                 int d = c + 1;
-                if (valid[a] && valid[b] && valid[c]) { triangles.Add(a); triangles.Add(c); triangles.Add(b); }
-                if (valid[b] && valid[c] && valid[d]) { triangles.Add(b); triangles.Add(c); triangles.Add(d); }
+                if (valid[a] && valid[b] && valid[c]) { triangles.Add(a); triangles.Add(b); triangles.Add(c); }
+                if (valid[b] && valid[c] && valid[d]) { triangles.Add(b); triangles.Add(d); triangles.Add(c); }
             }
             if (triangles.Count == 0) throw new InvalidOperationException("La grille ne contient aucune zone altimétrique valide.");
 
