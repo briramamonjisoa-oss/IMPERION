@@ -1360,6 +1360,7 @@ function initializeCivilWar(countryCode,upheavalId,timestamp){
     .run(rebelId,upheavalId,countryCode,"Forces de résistance",timestamp);
   const territories=db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=? ORDER BY territory_id").all(countryCode);
   const insertForce=db.prepare("INSERT INTO civil_war_forces(id,faction_id,country_code,territory_id,unit_type,quantity,morale,updated_at) VALUES(?,?,?,?,?,?,?,?)");
+  let frontCount=0;
   const insertFront=db.prepare("INSERT INTO civil_war_fronts(id,upheaval_id,country_code,territory_id,government_faction_id,rebel_faction_id,control_faction_id,status,last_battle_at,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?)");
   for(const territory of territories){
     const territoryId=territory.territory_id;
@@ -1379,16 +1380,17 @@ function initializeCivilWar(countryCode,upheavalId,timestamp){
     const population=db.prepare("SELECT population FROM province_economy WHERE territory_id=?").get(territoryId)?.population||0;
     const governmentMilitia=Math.min(5000,Math.floor(population*0.006));
     const rebelMilitia=Math.min(5000,Math.floor(population*0.004));
-    if(governmentMilitia>0)insertForce.run(crypto.randomUUID(),governmentId,countryCode,territoryId,"militia",governmentMilitia,60,timestamp);
-    if(rebelMilitia>0)insertForce.run(crypto.randomUUID(),rebelId,countryCode,territoryId,"militia",rebelMilitia,50,timestamp);
+    if(governmentMilitia>0)insertForce.run(crypto.randomUUID(),governmentId,countryCode,territoryId,"local_militia",governmentMilitia,60,timestamp);
+    if(rebelMilitia>0)insertForce.run(crypto.randomUUID(),rebelId,countryCode,territoryId,"local_militia",rebelMilitia,50,timestamp);
     const governmentStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM civil_war_forces WHERE faction_id=? AND territory_id=?").get(governmentId,territoryId).n;
     const rebelStrength=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM civil_war_forces WHERE faction_id=? AND territory_id=?").get(rebelId,territoryId).n;
     if(governmentStrength>0||rebelStrength>0){
       insertFront.run(crypto.randomUUID(),upheavalId,countryCode,territoryId,governmentId,rebelId,governmentId,timestamp,timestamp);
+      frontCount++;
     }
   }
   db.prepare("INSERT INTO events(type,payload,created_at) VALUES('civil_war.factions_created',?,?)")
-    .run(JSON.stringify({upheavalId,countryCode,governmentFactionId:governmentId,rebelFactionId:rebelId,fronts:territories.length}),timestamp);
+    .run(JSON.stringify({upheavalId,countryCode,governmentFactionId:governmentId,rebelFactionId:rebelId,fronts:frontCount}),timestamp);
 }
 
 function applyCivilWarLosses(factionId,territoryId,totalLosses,timestamp){
