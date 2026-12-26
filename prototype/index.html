@@ -138,7 +138,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],worldBattleUrbanBuildingGarrisons=[],worldGarrisons=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],worldBattleUrbanBuildingGarrisons=[],worldGarrisons=[],worldCityDistricts=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -292,6 +292,26 @@ function drawWorldMap(){
    if(ruined){ctx.strokeStyle='#c56b54';ctx.beginPath();ctx.moveTo(-8,-8);ctx.lineTo(8,7);ctx.moveTo(8,-8);ctx.lineTo(-8,7);ctx.stroke();}
    ctx.fillStyle='#fff';ctx.font='7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(Math.round(health)+'%',0,16);ctx.restore();
   });
+ }
+ // Quartiers urbains schématiques : représentation de jeu, sans prétention géographique.
+ const citiesForDistricts=worldCityDistricts;
+ const cityRows=window.imperionCities||[];
+ for(const city of cityRows){
+  const feature=provinceFeatures.find(item=>item.properties?.adm1_code===city.territory_id);
+  if(!feature?.geometry)continue;
+  const rings=feature.geometry.type==='Polygon'?feature.geometry.coordinates:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates.flat():[];
+  const coords=rings.flat();if(!coords.length)continue;
+  const center=projectGeo(coords.reduce((n,c)=>n+c[0],0)/coords.length,coords.reduce((n,c)=>n+c[1],0)/coords.length);
+  const districts=citiesForDistricts.filter(d=>d.city_id===city.id);
+  const styles={residential:{color:'#d9b77a',label:'H'},commercial:{color:'#7eb6c9',label:'C'},industrial:{color:'#b18c83',label:'I'},agricultural:{color:'#91b77c',label:'A'}};
+  const offsets=[[-13,-12],[13,-12],[-13,12],[13,12]];
+  districts.forEach((district,index)=>{
+   const style=styles[district.district_type],o=offsets[index]||[0,0];
+   ctx.fillStyle=style.color;ctx.globalAlpha=.88;ctx.fillRect(center.x+o[0]-5,center.y+o[1]-5,10,10);ctx.globalAlpha=1;
+   ctx.strokeStyle='#18232a';ctx.lineWidth=1;ctx.strokeRect(center.x+o[0]-5,center.y+o[1]-5,10,10);
+   ctx.fillStyle='#18232a';ctx.font='bold 7px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(style.label,center.x+o[0],center.y+2);
+  });
+  ctx.fillStyle='#fff0c8';ctx.font='bold 9px Inter,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(city.name,center.x,center.y+27);
  }
  const selectedCountry=$('countrySelect')?.value||'';
  const formationGroups=worldUnits.filter(g=>g.country_code===selectedCountry&&Number(g.quantity)>0&&g.unit_type!=='villager');
@@ -764,6 +784,8 @@ resize();requestAnimationFrame(loop);
 
   $('battleStatus').textContent=activeBattleList.length?'Combats en cours : '+activeBattleList.length+' · '+activeBattleList.map(b=>b.attacker_country+' contre '+b.defender_country).join(' | '):'Aucun combat en cours.';
   worldBuildings=snapshot.structures||[];
+  worldCityDistricts=snapshot.cityDistricts||[];
+  window.imperionCities=snapshot.cities||[];
   window.imperionView.setPlayers([...(snapshot.players||[]),...(snapshot.aiPlayers||[]).map(ai=>({country_code:ai.country_code,player_id:'IA'}))]);
   window.imperionView.setTerritories(snapshot.territories||[]);updateTerritoryInfo();
   const me=snapshot.players.find(p=>p.player_id===playerId);
