@@ -68,7 +68,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="citySelect" aria-label="Choisir une ville"><option value="">Choisir une ville</option></select>
 <div id="cityInfo" class="statusline" aria-live="polite">Les villes de votre pays apparaîtront ici.</div>
 </div>
-<div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="school">École — bonheur</option><option value="hospital">Hôpital — bonheur</option><option value="civic_hall">Administration urbaine — bonheur</option><option value="fire_station">Caserne de pompiers</option><option value="ambulance_depot">Centre médical et ambulances</option><option value="flood_pump">Station de pompage anti-inondation</option><option value="emergency_barracks">Caserne de protection civile</option><option value="evacuation_center">Centre d'évacuation</option><option value="command_center">Centre de commandement des secours</option><option value="workshop">Atelier artisanal — or</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
+<div class="online"><h2>ÉCONOMIE ET CONSTRUCTION</h2><div id="economyInfo" class="statusline">Choisissez un pays pour gérer ses stocks.</div><select id="buildingSelect"><option value="farm">Ferme — nourriture</option><option value="lumber_mill">Camp de bûcherons — bois</option><option value="quarry">Carrière — pierre</option><option value="mine">Mine — fer</option><option value="coal_mine">Mine — charbon</option><option value="oil_well">Puits — pétrole</option><option value="market">Marché — or</option><option value="house">Maison — capacité habitants</option><option value="town_center">Centre-ville — grande capacité</option><option value="school">École — bonheur</option><option value="hospital">Hôpital — bonheur</option><option value="civic_hall">Administration urbaine — bonheur</option><option value="trade_post">Comptoir commercial</option><option value="fire_station">Caserne de pompiers</option><option value="ambulance_depot">Centre médical et ambulances</option><option value="flood_pump">Station de pompage anti-inondation</option><option value="emergency_barracks">Caserne de protection civile</option><option value="evacuation_center">Centre d'évacuation</option><option value="command_center">Centre de commandement des secours</option><option value="workshop">Atelier artisanal — or</option><option value="palisade">Palissade — défense</option><option value="stone_wall">Muraille de pierre — défense</option><option value="watchtower">Tour de guet — défense</option><option value="fortress">Forteresse — défense renforcée</option><option value="port">Port commercial — transport maritime</option><option value="shipyard">Chantier naval — navires marchands</option></select><select id="fortificationTerritory"><option value="">Province d'implantation (ville ou défense)</option></select><button id="buildFarm" disabled>Construire le bâtiment sélectionné</button><div class="statusline" id="buildStatus">Choisissez d'abord un pays.</div>
 <select id="constructionProject"><option value="">Choisir un chantier actif</option></select>
 <select id="constructionWorkerGroup"><option value="">Groupe de villageois à affecter</option></select>
 <button id="assignConstructionWorkers" disabled>Affecter les ouvriers</button>
@@ -79,6 +79,12 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="roadTo"><option value="">Ville d'arrivée</option></select>
 <button id="buildRoad" disabled>Construire une route</button>
 <div class="statusline" id="roadStatus">Reliez vos villes pour développer le commerce.</div>
+</div>
+<div class="online"><h2>MARCHÉ MONDIAL</h2>
+<div id="worldMarketInfo" class="statusline">Prix mondiaux calculés selon les stocks connus.</div>
+<select id="embargoTarget"><option value="">Pays visé par un embargo</option></select>
+<button id="declareEmbargo" disabled>Déclarer un embargo de 7 jours</button>
+<div id="embargoStatus" class="statusline">Un embargo bloque les nouvelles offres et les échanges en attente entre les deux pays.</div>
 </div>
 <div class="online"><h2>OFFRES COMMERCIALES ENTRE NATIONS</h2>
 <select id="tradeTarget"><option value="">Pays destinataire</option></select>
@@ -919,6 +925,16 @@ resize();requestAnimationFrame(loop);
   $('diplomacyActive').textContent=active.length?'Relations actives : '+active.map(r=>r.from_country===selectedCountry?r.to_country+' ('+r.relation+')':r.from_country+' ('+r.relation+')').join(' · '):'Aucune relation diplomatique active.';
  }
  function renderTrade(snapshot){
+  const market=snapshot.worldMarket||{resources:[],embargoes:[]};
+  $('worldMarketInfo').textContent=(market.resources||[]).map(item=>item.resource+': '+item.price+' or / unité · stock mondial '+item.stock.toLocaleString('fr-FR')).join(' | ')||'Marché indisponible.';
+  const embargoSelect=$('embargoTarget'),oldEmbargo=embargoSelect.value;
+  embargoSelect.innerHTML='<option value="">Pays visé par un embargo</option>';
+  occupied.forEach(p=>{const option=document.createElement('option');option.value=p.country_code;option.textContent=p.country_code;embargoSelect.appendChild(option)});
+  if(occupied.some(p=>p.country_code===oldEmbargo))embargoSelect.value=oldEmbargo;
+  $('declareEmbargo').disabled=!selectedCountry||!embargoSelect.value;
+  const active=(market.embargoes||[]).filter(e=>e.issuer_country===selectedCountry||e.target_country===selectedCountry);
+  $('embargoStatus').textContent=active.length?'Embargos actifs : '+active.map(e=>e.issuer_country+' → '+e.target_country+' jusqu’au '+new Date(e.expires_at).toLocaleDateString('fr-FR')).join(' · '):'Aucun embargo commercial actif.';
+
   const target=$('tradeTarget'),previous=target.value;
   const occupied=[...(snapshot.players||[]),...(snapshot.aiPlayers||[])].filter(p=>p.country_code!==selectedCountry);
   target.innerHTML='<option value="">Pays destinataire</option>';
@@ -1195,7 +1211,12 @@ resize();requestAnimationFrame(loop);
   $('countrySelect').innerHTML='<option value="">Sélectionner un pays…</option>'+countries.map(c=>'<option value="'+c.code+'" '+(c.available?'':'disabled')+'>'+c.name+(c.available?'':' — déjà choisi')+'</option>').join('');
  }
  $('tradeTarget').addEventListener('change',()=>{$('tradePropose').disabled=!selectedCountry||!$('tradeTarget').value});
- $('tradePropose').addEventListener('click',async()=>{
+ $('declareEmbargo').addEventListener('click',async()=>{
+  const button=$('declareEmbargo');button.disabled=true;
+  try{const result=await api('/api/trade/embargo',{method:'POST',body:JSON.stringify({targetCountry:$('embargoTarget').value,durationDays:7})});renderWorld(result.snapshot);$('embargoStatus').textContent='Embargo déclaré pour 7 jours.';}
+  catch(error){$('embargoStatus').textContent=error.message;button.disabled=false;}
+});
+$('tradePropose').addEventListener('click',async()=>{
   try{
    const result=await api('/api/trade',{method:'POST',body:JSON.stringify({playerId,targetCountry:$('tradeTarget').value,offerResource:$('tradeOfferResource').value,offerAmount:Number($('tradeOfferAmount').value),requestResource:$('tradeRequestResource').value,requestAmount:Number($('tradeRequestAmount').value)})});
    renderWorld(result.snapshot);status('Offre commerciale envoyée. Les ressources proposées sont réservées.');
@@ -1309,7 +1330,7 @@ $('recruitButton').addEventListener('click',async()=>{
    $('disasterRepairStatus').textContent='Bâtiment réparé à 100 %. Ressources utilisées : '+Object.entries(result.costs).map(([k,v])=>k+' '+v).join(' · ');
   }catch(error){$('disasterRepairStatus').textContent=error.message;button.disabled=false;}
  });
- $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['house','palisade','stone_wall','watchtower','fortress','town_center','school','hospital','civic_hall','fire_station','ambulance_depot','flood_pump','emergency_barracks','evacuation_center','command_center','workshop','port','shipyard'].includes($('buildingSelect').value)?'block':'none'});
+ $('buildingSelect').addEventListener('change',()=>{$('fortificationTerritory').style.display=['house','palisade','stone_wall','watchtower','fortress','town_center','school','hospital','civic_hall','trade_post','fire_station','ambulance_depot','flood_pump','emergency_barracks','evacuation_center','command_center','workshop','port','shipyard'].includes($('buildingSelect').value)?'block':'none'});
  $('constructionProject').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
  $('constructionWorkerGroup').addEventListener('change',()=>{$('assignConstructionWorkers').disabled=!selectedCountry||!$('constructionProject').value||!$('constructionWorkerGroup').value});
  $('assignConstructionWorkers').addEventListener('click',async()=>{
