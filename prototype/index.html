@@ -96,6 +96,16 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button type="button" id="establishRegionalCouncil" disabled>Établir un conseil régional · 180 or, 80 bois, 100 pierre</button>
 <div id="regionalCouncilStatus" class="statusline" aria-live="polite">Les élections régionales sont simulées tous les 30 jours de jeu.</div>
 </div>
+<div class="online"><h2>POLITIQUE NATIONALE ET ÉLECTIONS</h2>
+<div id="politicsInfo" class="statusline" aria-live="polite">Partis politiques, candidats et gouvernement de votre pays.</div>
+<input id="politicalPartyName" maxlength="48" placeholder="Nom du parti politique" style="width:100%;box-sizing:border-box;margin:5px 0;padding:8px;background:#17232c;color:#fff;border:1px solid #53616b;border-radius:7px">
+<select id="politicalPartyIdeology"><option value="moderate">Modéré</option><option value="traditional">Traditionaliste</option><option value="progressive">Progressiste</option><option value="liberal">Libéral</option><option value="social">Social</option><option value="national">National</option></select>
+<button type="button" id="createPoliticalParty">Fonder un parti · 100 or</button>
+<button type="button" id="startNationalElection">Organiser une élection nationale</button>
+<select id="nationalCandidateSelect"><option value="">Choisir un candidat</option></select>
+<button type="button" id="voteNationalCandidate" disabled>Voter pour ce candidat</button>
+<div id="politicsStatus" class="statusline" aria-live="polite">Les élections nationales durent 7 jours de jeu et reviennent tous les 90 jours.</div>
+</div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
 <select id="disasterRepairBuilding" aria-label="Bâtiment à réparer"><option value="">Choisir un bâtiment endommagé</option></select>
@@ -1162,6 +1172,20 @@ resize();requestAnimationFrame(loop);
 
   if(!snapshot||!snapshot.world)return;
   window.lastImperionSnapshot=snapshot;
+  const politicalParties=(snapshot.politicalParties||[]).filter(p=>p.country_code===selectedCountry);
+  const nationalElections=(snapshot.nationalElections||[]).filter(e=>e.country_code===selectedCountry);
+  const activeNationalElection=nationalElections.find(e=>e.status==='open');
+  const nationalGovernment=(snapshot.nationalGovernments||[]).find(g=>g.country_code===selectedCountry);
+  const ownParty=politicalParties.find(p=>(snapshot.partyMembers||[]).some(m=>m.party_id===p.id&&m.player_id===playerId));
+  $('politicsInfo').textContent='Partis : '+politicalParties.length+' · '+(ownParty?'Votre parti : '+ownParty.name+' · Popularité '+ownParty.popularity+'/100':'Vous n’êtes membre d’aucun parti.')+' · '+(nationalGovernment?'Chef du gouvernement : '+nationalGovernment.president_name+' · Approbation '+nationalGovernment.approval+'/100':'Aucun gouvernement élu pour le moment.')+(activeNationalElection?' · Élection en cours jusqu’au '+new Date(activeNationalElection.closes_at).toLocaleDateString('fr-FR'):'');
+  const candidateSelect=$('nationalCandidateSelect'),oldCandidate=candidateSelect.value;
+  const candidates=(snapshot.nationalCandidates||[]).filter(c=>activeNationalElection&&c.election_id===activeNationalElection.id);
+  candidateSelect.innerHTML='<option value="">Choisir un candidat</option>'+candidates.map(c=>'<option value="'+c.id+'">'+c.candidate_name+' · '+c.support+'% soutien</option>').join('');
+  if(candidates.some(c=>c.id===oldCandidate))candidateSelect.value=oldCandidate;
+  $('voteNationalCandidate').disabled=!activeNationalElection||!candidateSelect.value;
+  $('startNationalElection').disabled=!selectedCountry||!politicalParties.length||!!activeNationalElection;
+  $('createPoliticalParty').disabled=!selectedCountry||!!ownParty;
+
   const liberated=(snapshot.liberatedGovernments||[]).filter(item=>item.country_code===selectedCountry);
   const liberatedSelect=$('liberatedTerritory'),oldLiberated=liberatedSelect.value;
   liberatedSelect.innerHTML='<option value="">Choisir une province libérée</option>'+liberated.map(item=>'<option value="'+item.territory_id+'">'+provinceLabel(item.territory_id)+'</option>').join('');
@@ -1514,6 +1538,25 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
   finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
  }));
+ $('createPoliticalParty').addEventListener('click',async()=>{
+  const name=$('politicalPartyName').value.trim(),ideology=$('politicalPartyIdeology').value;
+  $('politicsStatus').textContent='Fondation du parti…';
+  try{const result=await api('/api/politics/party',{method:'POST',body:JSON.stringify({name,ideology})});renderWorld(result.snapshot);$('politicsStatus').textContent='Parti politique fondé. 100 or ont été dépensés.';}
+  catch(error){$('politicsStatus').textContent=error.message;}
+ });
+ $('startNationalElection').addEventListener('click',async()=>{
+  $('startNationalElection').disabled=true;$('politicsStatus').textContent='Ouverture de l’élection nationale…';
+  try{const result=await api('/api/politics/election/start',{method:'POST',body:JSON.stringify({})});renderWorld(result.snapshot);$('politicsStatus').textContent='Élection ouverte : vous disposez de 7 jours de jeu pour voter.';}
+  catch(error){$('politicsStatus').textContent=error.message;$('startNationalElection').disabled=false;}
+ });
+ $('nationalCandidateSelect').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)});
+ $('voteNationalCandidate').addEventListener('click',async()=>{
+  const election=(window.lastImperionSnapshot?.nationalElections||[]).find(e=>e.country_code===selectedCountry&&e.status==='open');
+  if(!election||!$('nationalCandidateSelect').value)return;
+  $('voteNationalCandidate').disabled=true;$('politicsStatus').textContent='Enregistrement du vote…';
+  try{const result=await api('/api/politics/election/vote',{method:'POST',body:JSON.stringify({electionId:election.id,candidateId:$('nationalCandidateSelect').value})});renderWorld(result.snapshot);$('politicsStatus').textContent='Votre vote a été enregistré.';}
+  catch(error){$('politicsStatus').textContent=error.message;}
+ });
  $('liberatedTerritory').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)}); $('establishRegionalCouncil').addEventListener('click',async()=>{
   const territoryId=$('liberatedTerritory').value;if(!territoryId)return;
   $('establishRegionalCouncil').disabled=true;$('regionalCouncilStatus').textContent='Établissement du conseil…';
