@@ -408,6 +408,55 @@ db.exec(`
     effect_json TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS political_parties (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    ideology TEXT NOT NULL CHECK(ideology IN ('liberal','conservative','social_democratic','green','nationalist','centrist')),
+    support INTEGER NOT NULL DEFAULT 10 CHECK(support BETWEEN 0 AND 100),
+    created_at INTEGER NOT NULL,
+    UNIQUE(country_code,name)
+  );
+  CREATE TABLE IF NOT EXISTS election_candidates (
+    id TEXT PRIMARY KEY,
+    election_id TEXT NOT NULL,
+    party_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    manifesto TEXT NOT NULL DEFAULT '',
+    campaign_points INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE(election_id,party_id)
+  );
+  CREATE TABLE IF NOT EXISTS national_elections (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'campaign' CHECK(status IN ('campaign','voting','finished','contested')),
+    campaign_ends_at INTEGER NOT NULL,
+    voting_ends_at INTEGER NOT NULL,
+    winner_candidate_id TEXT,
+    winner_party_id TEXT,
+    turnout INTEGER NOT NULL DEFAULT 0 CHECK(turnout BETWEEN 0 AND 100),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS national_election_votes (
+    election_id TEXT NOT NULL,
+    voter_country TEXT NOT NULL,
+    candidate_id TEXT NOT NULL,
+    voted_at INTEGER NOT NULL,
+    PRIMARY KEY(election_id,voter_country)
+  );
+  CREATE TABLE IF NOT EXISTS national_election_results (
+    id TEXT PRIMARY KEY,
+    election_id TEXT NOT NULL,
+    candidate_id TEXT NOT NULL,
+    party_id TEXT NOT NULL,
+    votes INTEGER NOT NULL,
+    vote_share REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(election_id,candidate_id)
+  );
   CREATE TABLE IF NOT EXISTS national_society (
     country_code TEXT PRIMARY KEY,
     public_approval INTEGER NOT NULL DEFAULT 50 CHECK(public_approval BETWEEN 0 AND 100),
@@ -3136,6 +3185,111 @@ const server = http.createServer((req, res) => {
     });return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/elections/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code;
+    const parties=db.prepare("SELECT * FROM political_parties WHERE country_code=? ORDER BY support DESC,name").all(country);
+    const elections=db.prepare("SELECT * FROM national_elections WHERE country_code=? ORDER BY created_at DESC LIMIT 10").all(country);
+    const candidates=db.prepare("SELECT c.*,p.name AS party_name,p.ideology,p.support FROM election_candidates c JOIN political_parties p ON p.id=c.party_id WHERE c.country_code=? ORDER BY c.created_at").all(country);
+    const results=db.prepare("SELECT r.*,c.name AS candidate_name,p.name AS party_name FROM national_election_results r JOIN election_candidates c ON c.id=r.candidate_id JOIN political_parties p ON p.id=r.party_id WHERE r.election_id IN (SELECT id FROM national_elections WHERE country_code=?) ORDER BY r.vote_share DESC").all(country);
+    const votes=db.prepare("SELECT election_id,candidate_id,voted_at FROM national_election_votes WHERE voter_country=?").all(country);
+    return json(res,200,{ok:true,countryCode:country,parties,elections,candidates,results,votes});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/elections/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,action=input.action,now=Date.now();
+        const active=db.prepare("SELECT * FROM national_elections WHERE country_code=? AND status IN ('campaign','voting') ORDER BY created_at DESC LIMIT 1").get(country);
+        if(action==="create_party"){
+          const name=String(input.name||"").trim().slice(0,60),ideology=input.ideology;
+          if(name.length<3||!["liberal","conservative","social_democratic","green","nationalist","centrist"].includes(ideology))return json(res,400,{error:"Nom ou orientation politique invalide."});
+          if(db.prepare("SELECT COUNT(*) AS n FROM political_parties WHERE country_code=?").get(country).n>=8)return json(res,409,{error:"Maximum de huit partis par pays."});
+          const id=crypto.randomUUID();
+          db.prepare("INSERT INTO political_parties(id,country_code,name,ideology,support,created_at) VALUES(?,?,?,?,10,?)").run(id,country,name,ideology,now);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,201,{ok:true,partyId:id,snapshot});
+        }
+        if(action==="call_election"){
+          if(active)return json(res,409,{error:"Une élection est déjà en cours."});
+          const parties=db.prepare("SELECT COUNT(*) AS n FROM political_parties WHERE country_code=?").get(country).n;
+          if(parties<2)return json(res,409,{error:"Créez au moins deux partis avant de convoquer une élection."});
+          const id=crypto.randomUUID(),campaignEnds=now+3*86400000,votingEnds=now+5*86400000;
+          db.prepare("INSERT INTO national_elections(id,country_code,status,campaign_ends_at,voting_ends_at,created_at) VALUES(?,?,'campaign',?,?,?)").run(id,country,campaignEnds,votingEnds,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('election.called',?,?)").run(JSON.stringify({countryCode:country,electionId:id,campaignEndsAt:campaignEnds,votingEndsAt:votingEnds}),now);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,201,{ok:true,electionId:id,campaignEndsAt:campaignEnds,votingEndsAt:votingEnds,snapshot});
+        }
+        if(!active)return json(res,404,{error:"Aucune élection active."});
+        if(action==="register_candidate"){
+          if(active.status!=="campaign"||now>=active.campaign_ends_at)return json(res,409,{error:"La période de candidature est terminée."});
+          const party=db.prepare("SELECT * FROM political_parties WHERE id=? AND country_code=?").get(String(input.partyId||""),country);
+          const name=String(input.name||"").trim().slice(0,80),manifesto=String(input.manifesto||"").trim().slice(0,1000);
+          if(!party||name.length<2)return json(res,400,{error:"Parti ou nom de candidat invalide."});
+          if(db.prepare("SELECT 1 FROM election_candidates WHERE election_id=? AND party_id=?").get(active.id,party.id))return json(res,409,{error:"Ce parti a déjà un candidat."});
+          const id=crypto.randomUUID();
+          db.prepare("INSERT INTO election_candidates(id,election_id,party_id,country_code,name,manifesto,campaign_points,created_at) VALUES(?,?,?,?,?,?,0,?)").run(id,active.id,party.id,country,name,manifesto,now);
+          return json(res,201,{ok:true,candidateId:id});
+        }
+        if(action==="campaign"){
+          if(active.status!=="campaign"||now>=active.campaign_ends_at)return json(res,409,{error:"La campagne électorale est terminée."});
+          const candidate=db.prepare("SELECT c.*,p.support FROM election_candidates c JOIN political_parties p ON p.id=c.party_id WHERE c.id=? AND c.election_id=? AND c.country_code=?").get(String(input.candidateId||""),active.id,country);
+          if(!candidate)return json(res,404,{error:"Candidat introuvable."});
+          const cost=150;ensureEconomy(country);
+          const update=db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,country,cost);
+            if(debit.changes!==1)throw new Error("Or insuffisant pour financer la campagne.");
+            db.prepare("UPDATE election_candidates SET campaign_points=campaign_points+5 WHERE id=?").run(candidate.id);
+            db.prepare("UPDATE political_parties SET support=MIN(100,support+3) WHERE id=?").run(candidate.party_id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('election.campaign',?,?)").run(JSON.stringify({countryCode:country,electionId:active.id,candidateId:candidate.id,costGold:cost}),now);
+          });
+          update();const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,costGold:cost,snapshot});
+        }
+        if(action==="vote"){
+          if(now<active.campaign_ends_at)return json(res,409,{error:"Le scrutin n'a pas encore commencé."});
+          if(now>=active.voting_ends_at)return json(res,409,{error:"Le scrutin est terminé."});
+          const candidate=db.prepare("SELECT id FROM election_candidates WHERE id=? AND election_id=? AND country_code=?").get(String(input.candidateId||""),active.id,country);
+          if(!candidate)return json(res,400,{error:"Candidat invalide."});
+          if(db.prepare("SELECT 1 FROM national_election_votes WHERE election_id=? AND voter_country=?").get(active.id,country))return json(res,409,{error:"Votre pays a déjà enregistré son vote."});
+          db.prepare("INSERT INTO national_election_votes(election_id,voter_country,candidate_id,voted_at) VALUES(?,?,?,?)").run(active.id,country,candidate.id,now);
+          if(active.status==="campaign")db.prepare("UPDATE national_elections SET status='voting' WHERE id=?").run(active.id);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,voted:true,snapshot});
+        }
+        if(action==="resolve"){
+          if(now<active.voting_ends_at)return json(res,409,{error:"Le dépouillement n'est possible qu'à la clôture du scrutin."});
+          const candidates=db.prepare("SELECT c.*,p.support,p.name AS party_name FROM election_candidates c JOIN political_parties p ON p.id=c.party_id WHERE c.election_id=? AND c.country_code=?").all(active.id,country);
+          if(candidates.length<2)return json(res,409,{error:"Il faut au moins deux candidats pour valider l'élection."});
+          const totalSupport=candidates.reduce((n,c)=>n+Math.max(1,c.support+c.campaign_points),0);
+          const population=db.prepare("SELECT population FROM country_population WHERE country_code=?").get(country)?.population||1000;
+          const electorate=Math.max(100,population);
+          const results=candidates.map(c=>({candidate:c,share:(c.support+c.campaign_points)/totalSupport}));
+          const winner=[...results].sort((a,b)=>b.share-a.share)[0];
+          const turnout=Math.max(20,Math.min(95,Math.round(45+results.reduce((n,r)=>n+r.candidate.campaign_points,0)*0.4)));
+          const resolve=db.transaction(()=>{
+            for(const r of results){
+              const votes=Math.round(electorate*turnout/100*r.share);
+              db.prepare("INSERT INTO national_election_results(id,election_id,candidate_id,party_id,votes,vote_share,created_at) VALUES(?,?,?,?,?,?,?)")
+                .run(crypto.randomUUID(),active.id,r.candidate.id,r.candidate.party_id,votes,r.share*100,now);
+            }
+            db.prepare("UPDATE national_elections SET status='finished',winner_candidate_id=?,winner_party_id=?,turnout=?,resolved_at=? WHERE id=?").run(winner.candidate.id,winner.candidate.party_id,turnout,now,active.id);
+            db.prepare("UPDATE country_governments SET head_of_state=?,head_of_government=?,legitimacy=MIN(100,legitimacy+8),stability=MIN(100,stability+3),updated_at=? WHERE country_code=?").run(winner.candidate.name,winner.candidate.name,now,country);
+            db.prepare("UPDATE national_society SET public_approval=MIN(100,public_approval+5),unrest=MAX(0,unrest-8),updated_at=? WHERE country_code=?").run(now,country);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('election.results',?,?)").run(JSON.stringify({countryCode:country,electionId:active.id,winner:winner.candidate.name,party:winner.candidate.party_name,turnout}),now);
+          });
+          resolve();const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,winner:winner.candidate.name,party:winner.candidate.party_name,turnout,results:results.map(r=>({candidate:r.candidate.name,party:r.candidate.party_name,voteShare:Number((r.share*100).toFixed(2))})),snapshot});
+        }
+        return json(res,400,{error:"Action électorale inconnue."});
+      }catch(error){return json(res,400,{error:error.message||"Action électorale impossible."});}
+    });return;
+  }
   if(req.method==="GET"&&url.pathname==="/api/society/status"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
