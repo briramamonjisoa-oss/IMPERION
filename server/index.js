@@ -806,6 +806,19 @@ function advanceAI(timestamp) {
           .run(battleId,group.id,target.enemy.id,ai.country_code,target.enemy.country_code,territory.id,(group.x+target.enemy.x)/2,(group.y+target.enemy.y)/2,timestamp);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.started',?,?)")
           .run(JSON.stringify({battleId,attackerGroupId:group.id,defenderGroupId:target.enemy.id,aiInitiated:true}),timestamp);
+
+        // AI siege preparation: assign a suitable entry method as soon as the battle begins.
+        const targetFortifications=db.prepare("SELECT building_type,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0")
+          .all(territory.id,target.enemy.country_code);
+        const hasWalls=targetFortifications.some(building=>["palisade","stone_wall","curtain_wall","gatehouse","bastion","fortress"].includes(building.building_type));
+        const assaultMethod=hasWalls&&group.unit_type==="siege"?"breach":
+          hasWalls&&group.unit_type==="infantry"?"ladder":null;
+        if(assaultMethod){
+          db.prepare("INSERT INTO battle_assault_orders(group_id,battle_id,country_code,method,progress,updated_at) VALUES(?,?,?,?,0,?) ON CONFLICT(group_id) DO UPDATE SET battle_id=excluded.battle_id,country_code=excluded.country_code,method=excluded.method,progress=0,updated_at=excluded.updated_at")
+            .run(group.id,battleId,ai.country_code,assaultMethod,timestamp);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.assault_order',?,?)")
+            .run(JSON.stringify({battleId,groupId:group.id,countryCode:ai.country_code,method:assaultMethod,aiInitiated:true}),timestamp);
+        }
       }
     }
     if(!atWar){
