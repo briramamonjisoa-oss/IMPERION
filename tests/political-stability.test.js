@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront } = require("../server/political-stability");
+const { assessPoliticalCrisis, assessPoliticalUpheaval, resolveCivilWarFront, assessPeaceOffer } = require("../server/political-stability");
 
 test("no crisis when legitimacy and stability are healthy", () => {
   assert.equal(assessPoliticalCrisis(70, 65), null);
@@ -54,4 +54,19 @@ test("empty fronts are safely abandoned", () => {
 test("a faction wins immediately when the opposing front has no forces", () => {
   assert.deepEqual(resolveCivilWarFront(25, 0), { governmentLosses: 0, rebelLosses: 0, controller: "government", status: "government_victory" });
   assert.deepEqual(resolveCivilWarFront(0, 25), { governmentLosses: 0, rebelLosses: 0, controller: "rebel", status: "rebel_victory" });
+});
+
+test("AI accepts affordable armistices", () => {
+  assert.equal(assessPeaceOffer("armistice", 20, 500, 100, 100), true);
+  assert.equal(assessPeaceOffer("armistice", 80, 500, 100, 100), false);
+});
+
+test("capitulation requires a clear military advantage", () => {
+  assert.equal(assessPeaceOffer("capitulation", 0, 0, 130, 100), true);
+  assert.equal(assessPeaceOffer("capitulation", 0, 0, 120, 100), false);
+});
+
+test("invalid peace terms are rejected", () => {
+  assert.equal(assessPeaceOffer("annexation", 0, 100, 100, 10), false);
+  assert.equal(assessPeaceOffer("armistice", -1, 100, 100, 10), false);
 });
