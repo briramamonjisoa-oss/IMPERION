@@ -23,11 +23,11 @@ The client sends commands only. Country ownership, account identity, resources, 
 ## Run locally
 
 1. Start the server from the repository root with `npm install` and `npm start`.
-2. Open the Unity project (Unity 2022.3 LTS or newer recommended).
-3. Create a scene and an empty GameObject named `ImperionNetwork`.
-4. Add the `ImperionApiClient` component.
-5. Keep the API URL at `http://127.0.0.1:8787` for the same PC, or set the reachable server URL in the Inspector.
-6. Call `CreateGuestSessionAsync()` or `LoginAsync(email, password)` from the login UI.
+2. Open the `client-unity/` folder directly in Unity Hub (Unity 2022.3 LTS recommended). The repository now includes a minimal Unity project manifest and runtime bootstrap.
+3. Open any scene and press Play. `ImperionSceneBootstrap` creates a main camera and attaches `WorldMapRenderer` automatically.
+4. Start the Node.js server from the repository root before entering Play mode.
+5. The map camera supports mouse-wheel zoom, middle/right-button panning, and Home to reset the view. `ImperionApiClient` can be added to a scene object for account and command calls.
+6. For a remote server, change the endpoint fields in the Inspector and use HTTPS.
 
 ## Important current limits
 
