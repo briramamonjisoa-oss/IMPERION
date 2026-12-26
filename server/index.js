@@ -408,6 +408,33 @@ db.exec(`
     effect_json TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS national_society (
+    country_code TEXT PRIMARY KEY,
+    public_approval INTEGER NOT NULL DEFAULT 50 CHECK(public_approval BETWEEN 0 AND 100),
+    corruption INTEGER NOT NULL DEFAULT 25 CHECK(corruption BETWEEN 0 AND 100),
+    unrest INTEGER NOT NULL DEFAULT 10 CHECK(unrest BETWEEN 0 AND 100),
+    reform_momentum INTEGER NOT NULL DEFAULT 0 CHECK(reform_momentum BETWEEN 0 AND 100),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS public_demonstrations (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    cause TEXT NOT NULL CHECK(cause IN ('cost_of_living','corruption','political_freedom','labor','general')),
+    size INTEGER NOT NULL CHECK(size BETWEEN 1 AND 5),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','addressed','dispersed','escalated')),
+    started_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS national_reforms (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    reform_type TEXT NOT NULL CHECK(reform_type IN ('anti_corruption','social_support','political_opening','labor_protection')),
+    approval_change INTEGER NOT NULL,
+    stability_change INTEGER NOT NULL,
+    gold_cost INTEGER NOT NULL,
+    enacted_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS national_security_services (
     country_code TEXT PRIMARY KEY,
     level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 3),
@@ -3109,6 +3136,85 @@ const server = http.createServer((req, res) => {
     });return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/society/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code;
+    const government=db.prepare("SELECT government_type,legitimacy,stability,head_of_state,head_of_government FROM country_governments WHERE country_code=?").get(country)||null;
+    const population=db.prepare("SELECT population,happiness FROM country_population WHERE country_code=?").get(country)||null;
+    const society=db.prepare("SELECT * FROM national_society WHERE country_code=?").get(country);
+    const demonstrations=db.prepare("SELECT id,cause,size,status,started_at,updated_at,resolved_at FROM public_demonstrations WHERE country_code=? ORDER BY started_at DESC LIMIT 50").all(country);
+    const reforms=db.prepare("SELECT reform_type,approval_change,stability_change,gold_cost,enacted_at FROM national_reforms WHERE country_code=? ORDER BY enacted_at DESC LIMIT 50").all(country);
+    return json(res,200,{ok:true,countryCode:country,government,population,society,demonstrations,reforms});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/society/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,action=input.action,now=Date.now();
+        const gov=db.prepare("SELECT legitimacy,stability FROM country_governments WHERE country_code=?").get(country);
+        const pop=db.prepare("SELECT happiness FROM country_population WHERE country_code=?").get(country);
+        if(!gov||!pop)return json(res,409,{error:"Les données politiques et démographiques du pays sont indisponibles."});
+        db.prepare("INSERT OR IGNORE INTO national_society(country_code,public_approval,corruption,unrest,reform_momentum,updated_at) VALUES(?,?,25,10,0,?)").run(country,pop.happiness,now);
+        const society=db.prepare("SELECT * FROM national_society WHERE country_code=?").get(country);
+        if(action==="demonstrate"){
+          const cause=["cost_of_living","corruption","political_freedom","labor","general"].includes(input.cause)?input.cause:"general";
+          const active=db.prepare("SELECT COUNT(*) AS n FROM public_demonstrations WHERE country_code=? AND status='active'").get(country).n;
+          if(active>=3)return json(res,409,{error:"Trois manifestations sont déjà actives dans le pays."});
+          const id=crypto.randomUUID(),size=Math.max(1,Math.min(5,Math.round((100-society.public_approval+society.unrest)/25)));
+          db.prepare("INSERT INTO public_demonstrations(id,country_code,cause,size,status,started_at,updated_at) VALUES(?,?,?,?,'active',?,?)").run(id,country,cause,size,now,now);
+          db.prepare("UPDATE national_society SET unrest=MIN(100,unrest+?),updated_at=? WHERE country_code=?").run(5+size*3,now,country);
+          db.prepare("UPDATE country_governments SET stability=MAX(0,stability-?),updated_at=? WHERE country_code=?").run(2+size,now,country);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('society.demonstration',?,?)").run(JSON.stringify({countryCode:country,demonstrationId:id,cause,size}),now);
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,201,{ok:true,demonstrationId:id,size,snapshot});
+        }
+        const actions=["anti_corruption","social_support","political_opening","labor_protection","dialogue","repression"];
+        if(!actions.includes(action))return json(res,400,{error:"Action sociale ou politique inconnue."});
+        const costByAction={anti_corruption:300,social_support:450,political_opening:250,labor_protection:350,dialogue:100,repression:180};
+        const cost=costByAction[action];ensureEconomy(country);
+        const result=db.transaction(()=>{
+          const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,country,cost);
+          if(debit.changes!==1)throw new Error("Or insuffisant pour cette décision.");
+          let approval=0,stability=0,unrest=0,corruption=0,approvalChange=0,stabilityChange=0;
+          if(action==="anti_corruption"){
+            corruption=-15;approval=8;stability=2;approvalChange=8;stabilityChange=2;
+          }else if(action==="social_support"){
+            approval=10;stability=3;unrest=-10;approvalChange=10;stabilityChange=3;
+          }else if(action==="political_opening"){
+            approval=7;stability=-2;unrest=-8;approvalChange=7;stabilityChange=-2;
+          }else if(action==="labor_protection"){
+            approval=8;stability=2;unrest=-7;approvalChange=8;stabilityChange=2;
+          }else if(action==="dialogue"){
+            approval=3;stability=2;unrest=-12;approvalChange=3;stabilityChange=2;
+          }else{
+            approval=-8;stability=-5;unrest=12;approvalChange=-8;stabilityChange=-5;
+          }
+          db.prepare("UPDATE national_society SET public_approval=MAX(0,MIN(100,public_approval+?)),corruption=MAX(0,MIN(100,corruption+?)),unrest=MAX(0,MIN(100,unrest+?)),reform_momentum=MIN(100,reform_momentum+?),updated_at=? WHERE country_code=?")
+            .run(approval,corruption,unrest,action==="repression"?0:5,now,country);
+          db.prepare("UPDATE country_governments SET legitimacy=MAX(0,MIN(100,legitimacy+?)),stability=MAX(0,MIN(100,stability+?)),updated_at=? WHERE country_code=?").run(approval,stability,now,country);
+          db.prepare("UPDATE country_population SET happiness=MAX(0,MIN(100,happiness+?)) WHERE country_code=?").run(approval,country);
+          if(action==="repression"){
+            db.prepare("UPDATE public_demonstrations SET status='dispersed',updated_at=?,resolved_at=? WHERE country_code=? AND status='active'").run(now,now,country);
+          }else if(action==="dialogue"||action==="social_support"||action==="political_opening"||action==="labor_protection"){
+            db.prepare("UPDATE public_demonstrations SET status='addressed',updated_at=?,resolved_at=? WHERE country_code=? AND status='active'").run(now,now,country);
+          }
+          if(["anti_corruption","social_support","political_opening","labor_protection"].includes(action)){
+            db.prepare("INSERT INTO national_reforms(id,country_code,reform_type,approval_change,stability_change,gold_cost,enacted_at) VALUES(?,?,?,?,?,?,?)")
+              .run(crypto.randomUUID(),country,action,approvalChange,stabilityChange,cost,now);
+          }
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('society.policy_decision',?,?)").run(JSON.stringify({countryCode:country,action,cost,approvalChange,stabilityChange}),now);
+          return {action,costGold:cost,approvalChange,stabilityChange};
+        });
+        const outcome=result(),snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,...outcome,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Décision impossible."});}
+    });return;
+  }
   if(req.method==="GET"&&url.pathname==="/api/security/status"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
