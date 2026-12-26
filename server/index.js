@@ -557,6 +557,17 @@ db.exec(`
     minister_name TEXT, deputy_id TEXT, appointed_at INTEGER,
     PRIMARY KEY(country_code,ministry_key), UNIQUE(country_code,deputy_id)
   );
+  CREATE TABLE IF NOT EXISTS national_laws (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, title TEXT NOT NULL,
+    category TEXT NOT NULL, description TEXT NOT NULL, sponsor_party_id TEXT NOT NULL,
+    proposed_by TEXT NOT NULL, proposed_at INTEGER NOT NULL, closes_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'debating' CHECK(status IN ('debating','adopted','rejected')),
+    yes_seats INTEGER NOT NULL DEFAULT 0, no_seats INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS national_law_votes (
+    law_id TEXT NOT NULL, party_id TEXT NOT NULL, vote TEXT NOT NULL CHECK(vote IN ('yes','no')),
+    voted_by TEXT NOT NULL, voted_at INTEGER NOT NULL, PRIMARY KEY(law_id,party_id)
+  );
 
 `);
 
@@ -1440,6 +1451,35 @@ function advanceWorld() {
         .run(approval>=65?2:approval<40?-2:0,timestamp,council.territory_id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('regional.election',?,?)")
         .run(JSON.stringify({territoryId:council.territory_id,countryCode:council.country_code,turnout,approval,result}),timestamp);
+    })();
+  }
+  // Resolve parliamentary bills after the three-day debate period.
+  const closingLaws=db.prepare("SELECT * FROM national_laws WHERE status='debating' AND closes_at<=?").all(timestamp);
+  for(const law of closingLaws){
+    const parties=db.prepare("SELECT p.id,p.ideology,COALESCE(ps.seats,0) AS seats FROM political_parties p LEFT JOIN parliament_seats ps ON ps.party_id=p.id AND ps.country_code=p.country_code WHERE p.country_code=?").all(law.country_code);
+    let yesSeats=0,noSeats=0;
+    const existingVotes=db.prepare("SELECT party_id,vote FROM national_law_votes WHERE law_id=?").all(law.id);
+    const voteByParty=new Map(existingVotes.map(v=>[v.party_id,v.vote]));
+    const government=db.prepare("SELECT party_id FROM national_governments WHERE country_code=?").get(law.country_code);
+    for(const party of parties){
+      if(party.seats<=0)continue;
+      let vote=voteByParty.get(party.id);
+      if(!vote){
+        const ideology=party.ideology;
+        const aligned=(law.category==="social"&&["social","progressive"].includes(ideology))||
+          (law.category==="economy"&&["liberal","moderate"].includes(ideology))||
+          (law.category==="security"&&["traditional","national"].includes(ideology))||
+          (law.category==="environment"&&["progressive","social"].includes(ideology))||
+          (law.category==="institutions"&&["moderate","traditional"].includes(ideology));
+        vote=party.id===government?.party_id||aligned?"yes":"no";
+      }
+      if(vote==="yes")yesSeats+=party.seats;else noSeats+=party.seats;
+    }
+    const status=yesSeats>noSeats?"adopted":"rejected";
+    db.transaction(()=>{
+      db.prepare("UPDATE national_laws SET status=?,yes_seats=?,no_seats=? WHERE id=?").run(status,yesSeats,noSeats,law.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('legislation.law_resolved',?,?)")
+        .run(JSON.stringify({lawId:law.id,countryCode:law.country_code,title:law.title,status,yesSeats,noSeats}),timestamp);
     })();
   }
   // Resolve national elections after their seven-day campaign period.
@@ -2386,6 +2426,8 @@ function getSnapshot() {
   const parliamentSeats=db.prepare("SELECT ps.*,p.name AS party_name FROM parliament_seats ps JOIN political_parties p ON p.id=ps.party_id ORDER BY ps.country_code,ps.seats DESC").all();
   const parliamentDeputies=db.prepare("SELECT * FROM parliament_deputies ORDER BY country_code,seat_number").all();
   const governmentMinistries=db.prepare("SELECT * FROM government_ministries ORDER BY country_code,ministry_name").all();
+  const nationalLaws=db.prepare("SELECT * FROM national_laws ORDER BY proposed_at DESC LIMIT 100").all();
+  const nationalLawVotes=db.prepare("SELECT * FROM national_law_votes").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2401,7 +2443,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, governmentMinistries, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, governmentMinistries, nationalLaws, nationalLawVotes, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3771,6 +3813,51 @@ const server = http.createServer((req, res) => {
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/laws/propose") {
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>12000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour proposer une loi."});
+      const title=String(input.title||"").trim().slice(0,100);
+      const description=String(input.description||"").trim().slice(0,1200);
+      const category=String(input.category||"institutions");
+      if(title.length<5||description.length<15)return json(res,400,{error:"Le titre doit faire 5 caractères et le texte 15 caractères minimum."});
+      if(!["economy","social","security","environment","institutions"].includes(category))return json(res,400,{error:"Catégorie de loi invalide."});
+      const party=db.prepare("SELECT p.* FROM political_party_members m JOIN political_parties p ON p.id=m.party_id WHERE m.player_id=? AND p.country_code=?").get(owner.player_id,owner.country_code);
+      if(!party)return json(res,403,{error:"Vous devez être membre d’un parti politique pour déposer une proposition."});
+      if(!db.prepare("SELECT 1 FROM national_parliaments WHERE country_code=?").get(owner.country_code))return json(res,409,{error:"Le Parlement doit être constitué avant de proposer une loi."});
+      if(db.prepare("SELECT 1 FROM national_laws WHERE country_code=? AND status='debating'").get(owner.country_code))return json(res,409,{error:"Une proposition est déjà en débat dans votre pays."});
+      const now=Date.now(),id=crypto.randomUUID();
+      db.prepare("INSERT INTO national_laws(id,country_code,title,category,description,sponsor_party_id,proposed_by,proposed_at,closes_at) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(id,owner.country_code,title,category,description,party.id,owner.player_id,now,now+3*24*3600000);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('legislation.law_proposed',?,?)")
+        .run(JSON.stringify({lawId:id,countryCode:owner.country_code,title,category,partyId:party.id}),now);
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,lawId:id,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}});
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/laws/vote") {
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour voter."});
+      const law=db.prepare("SELECT * FROM national_laws WHERE id=? AND country_code=? AND status='debating'").get(String(input.lawId||""),owner.country_code);
+      if(!law)return json(res,404,{error:"Proposition introuvable ou débat terminé."});
+      if(Date.now()>=law.closes_at)return json(res,409,{error:"Le débat est clos."});
+      const party=db.prepare("SELECT p.id FROM political_party_members m JOIN political_parties p ON p.id=m.party_id WHERE m.player_id=? AND p.country_code=?").get(owner.player_id,owner.country_code);
+      if(!party)return json(res,403,{error:"Vous devez appartenir à un parti pour voter au nom de votre groupe parlementaire."});
+      const seats=db.prepare("SELECT seats FROM parliament_seats WHERE country_code=? AND party_id=?").get(owner.country_code,party.id);
+      if(!seats||seats.seats<=0)return json(res,403,{error:"Votre parti ne détient aucun siège au Parlement."});
+      const vote=String(input.vote||"");
+      if(!["yes","no"].includes(vote))return json(res,400,{error:"Vote invalide."});
+      db.prepare("INSERT INTO national_law_votes(law_id,party_id,vote,voted_by,voted_at) VALUES(?,?,?,?,?) ON CONFLICT(law_id,party_id) DO UPDATE SET vote=excluded.vote,voted_by=excluded.voted_by,voted_at=excluded.voted_at")
+        .run(law.id,party.id,vote,owner.player_id,Date.now());
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,200,{ok:true,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}});
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/government/minister") {
