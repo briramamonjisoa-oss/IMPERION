@@ -58,6 +58,7 @@ namespace Imperion.Client
         private bool releasingGarrison;
         private string garrisonActionMessage;
         private string selectionDetails = "Cliquez sur une province pour consulter ses informations militaires.";
+        private Vector2 territoryScrollPosition;
         private bool loadingDetails;
 
         private static readonly Color[] OwnerPalette =
@@ -278,7 +279,8 @@ namespace Imperion.Client
         private void OnGUI()
         {
             if (selectedTerritory == null) return;
-            GUILayout.BeginArea(new Rect(Screen.width - 410f, 16f, 394f, 520f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(Screen.width - 410f, 16f, 394f, Mathf.Min(Screen.height - 32f, 650f)), GUI.skin.box);
+            territoryScrollPosition = GUILayout.BeginScrollView(territoryScrollPosition);
             GUILayout.Label("IMPERION · FICHE TERRITORIALE");
             GUILayout.Label(selectedTerritory.name + " (" + selectedTerritory.id + ")");
             GUILayout.Label("Pays : " + selectedTerritory.countryCode + " · Contrôle : " + selectedTerritory.ownerCountry);
@@ -288,6 +290,25 @@ namespace Imperion.Client
             if (!string.IsNullOrEmpty(playerCountry) && selectedTerritory.ownerCountry == playerCountry)
             {
                 GUILayout.Space(6f);
+                GUILayout.Label("DÉVELOPPEMENT ÉCONOMIQUE");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Ferme") && !releasingGarrison) _ = BuildStructureAsync("farm");
+                if (GUILayout.Button("Scierie") && !releasingGarrison) _ = BuildStructureAsync("lumber_mill");
+                if (GUILayout.Button("Carrière") && !releasingGarrison) _ = BuildStructureAsync("quarry");
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Mine de fer") && !releasingGarrison) _ = BuildStructureAsync("mine");
+                if (GUILayout.Button("Mine charbon") && !releasingGarrison) _ = BuildStructureAsync("coal_mine");
+                if (GUILayout.Button("Marché") && !releasingGarrison) _ = BuildStructureAsync("market");
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Maison") && !releasingGarrison) _ = BuildStructureAsync("house");
+                if (GUILayout.Button("Centre-ville") && !releasingGarrison) _ = BuildStructureAsync("town_center");
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Port") && !releasingGarrison) _ = BuildStructureAsync("port");
+                if (GUILayout.Button("Chantier naval") && !releasingGarrison) _ = BuildStructureAsync("shipyard");
+                GUILayout.EndHorizontal();
                 GUILayout.Label("FORTIFICATIONS");
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Palissade") && !releasingGarrison) _ = BuildStructureAsync("palisade");
@@ -319,6 +340,7 @@ namespace Imperion.Client
                 }
             }
             if (GUILayout.Button("Fermer la fiche")) { selectedTerritory = null; SelectedTerritoryId = null; SelectedTerritoryOwnerCountry = null; selectedGarrisons.Clear(); selectionDetails = "Sélectionnez une province."; ApplyTerritories(territories.ToArray()); }
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
