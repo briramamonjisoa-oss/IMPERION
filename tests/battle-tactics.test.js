@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {calculateTacticFactors,calculateBattleCasualties}=require("../server/battle-tactics");
+const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle}=require("../server/battle-tactics");
 
 test("attack order increases attacker combat power",()=>{
   const result=calculateTacticFactors({attackerTactic:"attack"});
@@ -67,4 +67,11 @@ test("battle casualties are capped by the remaining unit counts",()=>{
     towerDamage:100,random:()=>1
   });
   assert.deepEqual(losses,{attackerLoss:2,defenderLoss:2});
+});
+
+test("only surviving groups with broken morale are ordered to retreat",()=>{
+  assert.equal(shouldRetreatFromBattle({quantity:12,morale:18}),true);
+  assert.equal(shouldRetreatFromBattle({quantity:12,morale:0}),true);
+  assert.equal(shouldRetreatFromBattle({quantity:12,morale:19}),false);
+  assert.equal(shouldRetreatFromBattle({quantity:0,morale:0}),false);
 });
