@@ -372,7 +372,7 @@ namespace Imperion.Client
 
         private bool IsPointerOverCommandPanel()
         {
-            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 430f;
+            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 510f;
         }
 
         private async Task SendMoveOrderAsync(string groupId, float x, float y)
@@ -392,6 +392,28 @@ namespace Imperion.Client
             {
                 statusMessage = exception.Message;
                 Debug.LogWarning("IMPERION movement order failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
+        private async Task RecruitUnitAsync(string unitType, int quantity)
+        {
+            if (sendingOrder || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.RecruitUnitsAsync(unitType, quantity);
+                statusMessage = "Recrutement lancé : " + unitType + " ×" + quantity + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION recruitment failed: " + exception.Message);
             }
             finally
             {
@@ -484,7 +506,7 @@ namespace Imperion.Client
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 410f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 490f), GUI.skin.box);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
             GUILayout.BeginHorizontal();
@@ -494,6 +516,19 @@ namespace Imperion.Client
                 _ = ClaimCountryAsync();
             GUILayout.EndHorizontal();
             GUILayout.Label(countryClaimed ? "Territoire actif · clic gauche : sélectionner une armée" : "Exemples : FR, MG, US, DE");
+            if (countryClaimed)
+            {
+                GUILayout.Space(5f);
+                GUILayout.Label("RECRUTEMENT MILITAIRE");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Infanterie ×5")) _ = RecruitUnitAsync("infantry", 5);
+                if (GUILayout.Button("Archers ×5")) _ = RecruitUnitAsync("archer", 5);
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Cavalerie ×5")) _ = RecruitUnitAsync("cavalry", 5);
+                if (GUILayout.Button("Éclaireurs ×5")) _ = RecruitUnitAsync("scout", 5);
+                GUILayout.EndHorizontal();
+            }
             if (!string.IsNullOrEmpty(selectedBattleId))
                 GUILayout.Label("BATAILLE · " + selectedBattleSummary);
             if (!string.IsNullOrEmpty(selectedGroupId))
