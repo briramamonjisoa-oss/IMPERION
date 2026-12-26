@@ -85,7 +85,6 @@ namespace Imperion.Client
         private string selectedBattleId;
         private string selectedBattleSummary;
         private string selectedOrderStatus = "Aucun ordre de déplacement actif.";
-        private float selectedOrderProgress;
         private bool selectedOrderActive;
         private bool sendingOrder;
         private bool claimingCountry;
@@ -213,8 +212,7 @@ namespace Imperion.Client
                     if (order.group_id == selectedGroupId)
                     {
                         selectedOrderActive = true;
-                        selectedOrderProgress = Mathf.Clamp01(order.path_progress);
-                        selectedOrderStatus = "Déplacement en cours · progression " + Mathf.RoundToInt(selectedOrderProgress * 100f) + "%";
+                        selectedOrderStatus = "Déplacement en cours · route affichée sur la carte.";
                     }
                     string wrapped = "{\"points\":" + order.path_json + "}";
                     RouteWrapper route;
