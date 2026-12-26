@@ -34,6 +34,18 @@ function calculateTerritoryDefenseScore(garrisons = [], buildings = []) {
   return garrisonPower + buildingPower;
 }
 
+function selectAISiegeAssault(unitType, fortifications = []) {
+  const hasIntactWall = fortifications.some(building =>
+    ["palisade", "stone_wall", "curtain_wall", "gatehouse", "bastion", "fortress"].includes(
+      building.building_type ?? building.type
+    ) && Number(building.durability ?? 100) > 0
+  );
+  if (!hasIntactWall) return null;
+  if (unitType === "siege") return "breach";
+  if (unitType === "infantry") return "ladder";
+  return null;
+}
+
 function shouldCommitToEnemy(committedStrength, enemyStrength, maximumRatio = 1.25) {
   const committed = Math.max(0, Number(committedStrength) || 0);
   const enemy = Math.max(0, Number(enemyStrength) || 0);
@@ -50,5 +62,6 @@ module.exports = {
   UNIT_POWER,
   calculateTerritoryDefenseScore,
   scoreAIAttackTarget,
-  shouldCommitToEnemy
+  shouldCommitToEnemy,
+  selectAISiegeAssault
 };
