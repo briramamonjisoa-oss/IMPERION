@@ -19,6 +19,39 @@ namespace Imperion.Client
             public FleetPosition[] fleetPositions;
             public Battle[] battles;
             public UnitOrder[] orders;
+            public Economy[] economies;
+            public Construction[] construction;
+            public Recruitment[] recruitment;
+        }
+
+        [Serializable] private sealed class Economy
+        {
+            public string country_code;
+            public int food;
+            public int wood;
+            public int stone;
+            public int iron;
+            public int gold;
+        }
+
+        [Serializable] private sealed class Construction
+        {
+            public string id;
+            public string country_code;
+            public string building_type;
+            public string territory_id;
+            public bool completed;
+            public float progress;
+            public long completes_at;
+        }
+
+        [Serializable] private sealed class Recruitment
+        {
+            public string country_code;
+            public string unit_type;
+            public int quantity;
+            public bool completed;
+            public long completes_at;
         }
 
         [Serializable] private sealed class UnitGroup
@@ -95,6 +128,10 @@ namespace Imperion.Client
         private bool countryClaimed;
         private string countryCode = "FR";
         private string statusMessage = "Choisissez un pays pour commencer.";
+        private Economy playerEconomy;
+        private readonly List<Construction> playerConstructions = new List<Construction>();
+        private readonly List<Recruitment> playerRecruitments = new List<Recruitment>();
+        private Vector2 commandScrollPosition;
 
         private void Awake()
         {
@@ -152,6 +189,7 @@ namespace Imperion.Client
 
         private void ApplySnapshot(Snapshot snapshot)
         {
+            UpdateManagementSnapshot(snapshot);
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
             HashSet<string> active = new HashSet<string>();
@@ -218,6 +256,34 @@ namespace Imperion.Client
                 selectedGroupInBattle = false;
                 selectedGroupIsBattleAttacker = false;
             }
+        }
+
+        private void UpdateManagementSnapshot(Snapshot snapshot)
+        {
+            playerEconomy = null;
+            playerConstructions.Clear();
+            playerRecruitments.Clear();
+            string activeCountry = countryCode.Trim().ToUpperInvariant();
+            if (snapshot.economies != null)
+                foreach (Economy economy in snapshot.economies)
+                    if (economy != null && economy.country_code == activeCountry)
+                    {
+                        playerEconomy = economy;
+                        break;
+                    }
+            if (snapshot.construction != null)
+                foreach (Construction project in snapshot.construction)
+                    if (project != null && project.country_code == activeCountry && !project.completed)
+                        playerConstructions.Add(project);
+            if (snapshot.recruitment != null)
+                foreach (Recruitment order in snapshot.recruitment)
+                    if (order != null && order.country_code == activeCountry && !order.completed)
+                        playerRecruitments.Add(order);
+        }
+
+        private string FormatProgress(float progress)
+        {
+            return Mathf.RoundToInt(Mathf.Clamp01(progress) * 100f) + "%";
         }
 
         private void ApplyMovementOrders(UnitOrder[] orders)
@@ -506,7 +572,8 @@ namespace Imperion.Client
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 490f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16f, 16f, 410f, Mathf.Min(Screen.height - 32f, 650f)), GUI.skin.box);
+            commandScrollPosition = GUILayout.BeginScrollView(commandScrollPosition);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
             GUILayout.BeginHorizontal();
@@ -518,6 +585,25 @@ namespace Imperion.Client
             GUILayout.Label(countryClaimed ? "Territoire actif · clic gauche : sélectionner une armée" : "Exemples : FR, MG, US, DE");
             if (countryClaimed)
             {
+                if (playerEconomy != null)
+                {
+                    GUILayout.Space(5f);
+                    GUILayout.Label("ÉCONOMIE · " + countryCode.Trim().ToUpperInvariant());
+                    GUILayout.Label("Nourriture " + playerEconomy.food.ToString("N0") + "  ·  Bois " + playerEconomy.wood.ToString("N0"));
+                    GUILayout.Label("Pierre " + playerEconomy.stone.ToString("N0") + "  ·  Fer " + playerEconomy.iron.ToString("N0") + "  ·  Or " + playerEconomy.gold.ToString("N0"));
+                }
+                if (playerConstructions.Count > 0)
+                {
+                    GUILayout.Label("CHANTIERS EN COURS");
+                    foreach (Construction project in playerConstructions)
+                        GUILayout.Label(project.building_type + " · " + FormatProgress(project.progress));
+                }
+                if (playerRecruitments.Count > 0)
+                {
+                    GUILayout.Label("RECRUTEMENTS EN COURS");
+                    foreach (Recruitment order in playerRecruitments)
+                        GUILayout.Label(order.unit_type + " ×" + order.quantity);
+                }
                 GUILayout.Space(5f);
                 GUILayout.Label("RECRUTEMENT MILITAIRE");
                 GUILayout.BeginHorizontal();
@@ -578,6 +664,7 @@ namespace Imperion.Client
             else if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId))
                 GUILayout.Label("Sélectionnez un groupe engagé dans cette bataille pour donner des ordres.");
             GUILayout.Label("Clic droit : ordre de déplacement · Molette : zoom · Bouton central : déplacer la carte");
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
