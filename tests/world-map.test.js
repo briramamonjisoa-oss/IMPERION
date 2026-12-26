@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildCountryMap, buildCityMap } = require("../server/world-map");
+const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("../server/world-map");
 
 test("country map serializer keeps real names, ISO codes and polygon points", () => {
   const result = buildCountryMap({
@@ -67,4 +67,27 @@ test("city map serializer skips invalid or unassigned locations", () => {
     { properties: { NAME: "Bad", ISO_A2: "FR" }, geometry: { type: "Point", coordinates: ["x", 2] } }
   ]});
   assert.deepEqual(result.features, []);
+});
+
+
+test("territory map serializer includes real provinces and current owner", () => {
+  const result = buildTerritoryMap({ features: [{
+    properties: { adm1_code: "FRA.1", iso_a2: "FR", name_fr: "Ain" },
+    geometry: { type: "Polygon", coordinates: [[[5, 46], [6, 46], [5, 46]]] }
+  }]}, [{ territory_id: "FRA.1", owner_country: "DE" }]);
+
+  assert.equal(result.features.length, 1);
+  assert.equal(result.features[0].id, "FRA.1");
+  assert.equal(result.features[0].name, "Ain");
+  assert.equal(result.features[0].countryCode, "FR");
+  assert.equal(result.features[0].ownerCountry, "DE");
+  assert.deepEqual(result.features[0].rings[0].points[0], { lon: 5, lat: 46 });
+});
+
+test("territory map serializer defaults unrecorded province ownership to its real country", () => {
+  const result = buildTerritoryMap({ features: [{
+    properties: { adm1_code: "MG.1", iso_a2: "MG", name: "Analamanga" },
+    geometry: { type: "Polygon", coordinates: [[[47, -19], [48, -19], [47, -19]]] }
+  }]}, []);
+  assert.equal(result.features[0].ownerCountry, "MG");
 });
