@@ -91,6 +91,11 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 </div>
 <div id="liberatedReconstructionStatus" class="statusline" aria-live="polite">Chaque action consomme des ressources nationales.</div>
 </div>
+<div class="online"><h2>CONSEILS RÉGIONAUX ET ÉLECTIONS</h2>
+<div id="regionalCouncilInfo" class="statusline" aria-live="polite">Les conseils régionaux et leurs élections seront affichés ici.</div>
+<button type="button" id="establishRegionalCouncil" disabled>Établir un conseil régional · 180 or, 80 bois, 100 pierre</button>
+<div id="regionalCouncilStatus" class="statusline" aria-live="polite">Les élections régionales sont simulées tous les 30 jours de jeu.</div>
+</div>
 <div class="online"><h2>SECOURS ET RECONSTRUCTION</h2>
 <div id="disasterRecoveryInfo" class="statusline" aria-live="polite">Les bâtiments endommagés et les catastrophes récentes apparaîtront ici.</div>
 <select id="disasterRepairBuilding" aria-label="Bâtiment à réparer"><option value="">Choisir un bâtiment endommagé</option></select>
@@ -1162,6 +1167,11 @@ resize();requestAnimationFrame(loop);
   liberatedSelect.innerHTML='<option value="">Choisir une province libérée</option>'+liberated.map(item=>'<option value="'+item.territory_id+'">'+provinceLabel(item.territory_id)+'</option>').join('');
   if(liberated.some(item=>item.territory_id===oldLiberated))liberatedSelect.value=oldLiberated;
   const liberatedGovernment=liberated.find(item=>item.territory_id===liberatedSelect.value);
+  const council=(snapshot.regionalCouncils||[]).find(item=>item.territory_id===liberatedSelect.value);
+  const elections=(snapshot.regionalElections||[]).filter(item=>item.territory_id===liberatedSelect.value);
+  const latestElection=elections[0];
+  $('regionalCouncilInfo').textContent=liberatedGovernment?(council?'Conseil '+council.council_type+' · Légitimité '+council.legitimacy+'/100 · Fiscalité locale '+council.local_tax_rate+'% · Dernière élection : '+(latestElection?latestElection.approval+'% d’approbation, '+latestElection.turnout+'% de participation':'à venir'):'Aucun conseil régional établi.'):'Sélectionnez une province libérée.';
+  $('establishRegionalCouncil').disabled=!liberatedGovernment||!!council;
   $('liberatedGovernmentInfo').textContent=liberatedGovernment?'Institutions : niveau '+liberatedGovernment.institution_level+'/5 · Autonomie locale : '+liberatedGovernment.autonomy+'/100 · Trésorerie locale : '+liberatedGovernment.local_treasury+' or':'Aucune province libérée à reconstruire.';
   document.querySelectorAll('[data-liberation-action]').forEach(button=>button.disabled=!liberatedGovernment);
   const formerTerritories=(snapshot.territoryOccupations||[]).filter(item=>item.former_owner===selectedCountry);
@@ -1504,7 +1514,13 @@ $('recruitButton').addEventListener('click',async()=>{
   }catch(error){$('provinceUpgradeStatus').textContent=error.message;}
   finally{document.querySelectorAll('[data-province-upgrade]').forEach(b=>b.disabled=false);}
  }));
- $('liberatedTerritory').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)});
+ $('liberatedTerritory').addEventListener('change',()=>{if(window.lastImperionSnapshot)renderWorld(window.lastImperionSnapshot)}); $('establishRegionalCouncil').addEventListener('click',async()=>{
+  const territoryId=$('liberatedTerritory').value;if(!territoryId)return;
+  $('establishRegionalCouncil').disabled=true;$('regionalCouncilStatus').textContent='Établissement du conseil…';
+  try{const result=await api('/api/regional-council/establish',{method:'POST',body:JSON.stringify({territoryId})});renderWorld(result.snapshot);$('liberatedTerritory').value=territoryId;$('regionalCouncilStatus').textContent='Conseil régional établi.';}
+  catch(error){$('regionalCouncilStatus').textContent=error.message;$('establishRegionalCouncil').disabled=false;}
+ });
+
  document.querySelectorAll('[data-liberation-action]').forEach(button=>button.addEventListener('click',async()=>{
   const territoryId=$('liberatedTerritory').value,action=button.dataset.liberationAction;
   if(!territoryId)return;
