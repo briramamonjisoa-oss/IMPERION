@@ -563,6 +563,12 @@ db.exec(`
     last_gather_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'gathering'
   );
+  CREATE TABLE IF NOT EXISTS unit_group_formations (
+    group_id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    formation TEXT NOT NULL CHECK(formation IN ('line','wedge','square','dispersed','shield_wall')),
+    updated_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS battles (
     id TEXT PRIMARY KEY,
     attacker_group_id TEXT NOT NULL,
@@ -2402,8 +2408,20 @@ function advanceWorld() {
       if(progress>=100)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.city_entered',?,?)").run(JSON.stringify({battleId:battle.id,attackerCountry:battle.attacker_country,method:cityEntry.method}),timestamp);
     }
     const cityEntryBonus=cityEntry?.status==="inside_city"?1.2:cityEntry?.status==="crossing"?1.08:1;
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus;
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor:0;
+    const formationProfile=(group)=>{
+      const formation=db.prepare("SELECT formation FROM unit_group_formations WHERE group_id=? AND country_code=?").get(group.id,group.country_code)?.formation||"line";
+      const profiles={
+        line:{infantry:1.04,archer:1.05,cavalry:1,siege:1.04,scout:1},
+        wedge:{infantry:1.02,archer:.9,cavalry:1.22,siege:.92,scout:1.08},
+        square:{infantry:1.14,archer:.96,cavalry:.72,siege:.92,scout:.9},
+        dispersed:{infantry:.94,archer:1.18,cavalry:.9,siege:.88,scout:1.16},
+        shield_wall:{infantry:1.2,archer:.92,cavalry:.78,siege:.9,scout:.88}
+      };
+      return {formation,factor:profiles[formation]?.[group.unit_type]||1};
+    };
+    const attackerFormation=formationProfile(attacker),defenderFormation=defender?formationProfile(defender):{formation:"line",factor:1};
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus*attackerFormation.factor;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*defenderFormation.factor:0;
     const urbanDefenseOrders=defender?db.prepare("SELECT building_id FROM battle_urban_building_orders WHERE battle_id=? AND group_id=? AND country_code=? AND action='defend'").all(battle.id,defender.id,battle.defender_country):[];
     const activeUrbanDefense=urbanDefenseOrders.filter(order=>db.prepare("SELECT 1 FROM buildings WHERE id=? AND country_code=? AND durability>0").get(order.building_id,battle.defender_country));
     const urbanBuildingDefenseBonus=activeUrbanDefense.length>0?1.25:1;
@@ -6034,6 +6052,35 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/military/field"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code;
+    const groups=db.prepare("SELECT g.*,c.name AS commander_name,f.formation FROM unit_groups g LEFT JOIN military_commanders c ON c.id=g.commander_id LEFT JOIN unit_group_formations f ON f.group_id=g.id WHERE g.country_code=? AND g.unit_type<>'villager' AND g.quantity>0 ORDER BY g.created_at").all(country);
+    const garrisons=db.prepare("SELECT * FROM garrisons WHERE owner_country=? ORDER BY territory_id").all(country);
+    const battles=db.prepare("SELECT b.*,a.unit_type AS attacker_type,a.quantity AS attacker_quantity,d.unit_type AS defender_type,d.quantity AS defender_quantity FROM battles b LEFT JOIN unit_groups a ON a.id=b.attacker_group_id LEFT JOIN unit_groups d ON d.id=b.defender_group_id WHERE b.status='active' AND (b.attacker_country=? OR b.defender_country=?) ORDER BY b.started_at DESC").all(country,country);
+    const commanders=db.prepare("SELECT c.*,COUNT(g.id) AS assigned_groups FROM military_commanders c LEFT JOIN unit_groups g ON g.commander_id=c.id AND g.quantity>0 WHERE c.country_code=? GROUP BY c.id ORDER BY c.rank DESC,c.experience DESC").all(country);
+    return json(res,200,{ok:true,countryCode:country,groups,garrisons,battles,commanders});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/military/formation"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type<>'villager' AND quantity>0").get(input.groupId,owner?.country_code||"");
+        const formation=String(input.formation||"");
+        const allowed=["line","wedge","square","dispersed","shield_wall"];
+        const compatible={line:["infantry","archer","cavalry","siege","scout"],wedge:["infantry","cavalry","scout"],square:["infantry","archer"],dispersed:["archer","scout","infantry"],shield_wall:["infantry"]};
+        if(!owner||!group||!allowed.includes(formation)||!compatible[formation].includes(group.unit_type))return json(res,400,{error:"Formation incompatible avec cette unité ou groupe non autorisé."});
+        const now=Date.now();
+        db.prepare("INSERT INTO unit_group_formations(group_id,country_code,formation,updated_at) VALUES(?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET formation=excluded.formation,updated_at=excluded.updated_at").run(group.id,owner.country_code,formation,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.formation_changed',?,?)").run(JSON.stringify({groupId:group.id,countryCode:owner.country_code,formation}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,groupId:group.id,formation,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Changement de formation impossible."});}
+    });return;
+  }
   if(req.method==="POST"&&url.pathname==="/api/military/commander"){
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
