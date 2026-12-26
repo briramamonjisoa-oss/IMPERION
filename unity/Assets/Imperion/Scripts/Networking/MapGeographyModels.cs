@@ -2,6 +2,24 @@ using System;
 
 namespace Imperion.Client
 {
+    [Serializable] public sealed class ReliefGrid
+    {
+        public bool available;
+        public string message;
+        public string source;
+        public string unit;
+        public ReliefBounds bounds;
+        public int width;
+        public int height;
+        public float noData;
+        public float[] values;
+    }
+
+    [Serializable] public sealed class ReliefBounds
+    {
+        public float west, south, east, north;
+    }
+
     [Serializable] public sealed class MapFeatureCollection
     {
         public string type;
