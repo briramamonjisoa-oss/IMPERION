@@ -180,7 +180,12 @@ namespace Imperion.Client
             }
         }
 
-        private void OnDestroy()\n        {\n            StopWorldPolling();\n        }\n\n        private void EnsureSession()
+        private void OnDestroy()
+        {
+            StopWorldPolling();
+        }
+
+        private void EnsureSession()
         {
             if (!IsAuthenticated)
                 throw new InvalidOperationException("Connectez-vous avant d'effectuer cette action.");
