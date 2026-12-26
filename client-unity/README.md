@@ -26,7 +26,7 @@ The client sends commands only. Country ownership, account identity, resources, 
 2. Open the `client-unity/` folder directly in Unity Hub (Unity 2022.3 LTS recommended). The repository now includes a minimal Unity project manifest and runtime bootstrap.
 3. Open any scene and press Play. `ImperionSceneBootstrap` creates a main camera and attaches `WorldMapRenderer` automatically.
 4. Start the Node.js server from the repository root before entering Play mode.
-5. The map camera supports mouse-wheel zoom, middle/right-button panning, and Home to reset the view. `ImperionApiClient` can be added to a scene object for account and command calls.
+5. The map camera supports mouse-wheel zoom, middle-button panning, and Home to reset the view. `WorldSnapshotOverlay` synchronizes live land groups and naval fleets from `/api/world`, displays them as selectable markers, and provides a compact command HUD. Enter a two-letter country code (for example `FR` or `MG`) and claim it; left-click an army marker to select it, then right-click the map to send a server-validated movement order. A guest session is created automatically. The server remains authoritative for ownership, movement, routing, combat and world state.
 6. For a remote server, change the endpoint fields in the Inspector and use HTTPS.
 
 ## Important current limits
