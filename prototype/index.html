@@ -58,6 +58,9 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <button id="repairDisasterBuilding" disabled>Réparer / reconstruire le bâtiment</button>
 <div id="disasterRepairStatus" class="statusline" aria-live="polite">Les hôpitaux et administrations locales réduisent le coût des réparations.</div>
 </div>
+<div class="online"><h2>POPULATION CIVILE</h2>
+<div id="demographyInfo" class="statusline">Naissances, migrations, emploi, santé et éducation seront calculés pour chaque ville.</div>
+</div>
 <div class="online"><h2>VILLES ET DÉMOGRAPHIE</h2>
 <select id="citySelect" aria-label="Choisir une ville"><option value="">Choisir une ville</option></select>
 <div id="cityInfo" class="statusline" aria-live="polite">Les villes de votre pays apparaîtront ici.</div>
@@ -1043,6 +1046,14 @@ resize();requestAnimationFrame(loop);
   const ownTerritories=(snapshot.territories||[]).filter(t=>t.owner_country===selectedCountry);
   renderProvinceEconomy(snapshot,ownTerritories);
   renderCities(snapshot);
+  const ownedCities=(snapshot.cities||[]).filter(city=>city.country_code===selectedCountry);
+  const demographics=snapshot.cityDemographics||[];
+  $('demographyInfo').textContent=ownedCities.length?ownedCities.map(city=>{
+    const d=demographics.find(item=>item.city_id===city.id)||{};
+    const labor=Math.floor(city.population*0.62);
+    return city.name+': '+city.population.toLocaleString('fr-FR')+' hab. · actifs '+labor.toLocaleString('fr-FR')+' · employés '+(d.employed||0).toLocaleString('fr-FR')+' · chômage '+(labor?Math.round((d.unemployed||0)/labor*100):0)+'% · santé '+(d.health??'—')+'% · éducation '+(d.education??'—')+'% · naissances '+(d.births_total||0)+' · décès '+(d.deaths_total||0)+' · immigration '+(d.immigration_total||0)+' · émigration '+(d.emigration_total||0);
+  }).join(' | '):'Aucune ville sous votre contrôle.';
+
   const damaged=(snapshot.structures||[]).filter(building=>building.country_code===selectedCountry&&building.durability<100&&(snapshot.territories||[]).some(t=>t.territory_id===building.territory_id&&t.owner_country===selectedCountry));
   const repairSelect=$('disasterRepairBuilding'),previousRepair=repairSelect.value;
   repairSelect.innerHTML='<option value="">Choisir un bâtiment endommagé</option>'+damaged.map(b=>'<option value="'+b.id+'">'+(snapshot.buildings?.[b.building_type]?.label||b.building_type)+' · '+provinceLabel(b.territory_id)+' · '+b.durability+'% de solidité</option>').join('');
