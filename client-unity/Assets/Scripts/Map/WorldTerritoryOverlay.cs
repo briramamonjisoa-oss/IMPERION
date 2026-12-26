@@ -336,6 +336,7 @@ namespace Imperion.Client
                 if (GUILayout.Button("Forteresse") && !releasingGarrison) _ = BuildStructureAsync("fortress");
                 if (GUILayout.Button("Porte fortifiée") && !releasingGarrison) _ = BuildStructureAsync("gatehouse");
                 if (GUILayout.Button("Rempart") && !releasingGarrison) _ = BuildStructureAsync("curtain_wall");
+                if (GUILayout.Button("Bastion") && !releasingGarrison) _ = BuildStructureAsync("bastion");
                 GUILayout.EndHorizontal();
             }
             if (!string.IsNullOrEmpty(playerCountry) && selectedGarrisons.Count > 0)
