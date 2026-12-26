@@ -563,6 +563,25 @@ db.exec(`
     last_gather_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'gathering'
   );
+  CREATE TABLE IF NOT EXISTS military_campaign_fronts (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    enemy_country TEXT NOT NULL,
+    target_territory TEXT NOT NULL,
+    objective TEXT NOT NULL CHECK(objective IN ('advance','defend','recapture','capital')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','completed','cancelled')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS military_campaign_groups (
+    front_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'assigned' CHECK(status IN ('assigned','advancing','engaged','withdrawn','arrived')),
+    assigned_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(front_id,group_id)
+  );
   CREATE TABLE IF NOT EXISTS unit_group_formations (
     group_id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -6052,6 +6071,69 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if(req.method==="GET"&&url.pathname==="/api/military/campaigns"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code;
+    const fronts=db.prepare("SELECT f.*,COUNT(g.group_id) AS assigned_groups FROM military_campaign_fronts f LEFT JOIN military_campaign_groups g ON g.front_id=f.id WHERE f.country_code=? GROUP BY f.id ORDER BY f.created_at DESC LIMIT 50").all(country);
+    const groups=db.prepare("SELECT g.*,a.front_id,a.status AS campaign_status FROM unit_groups g LEFT JOIN military_campaign_groups a ON a.group_id=g.id AND a.status IN ('assigned','advancing','arrived') WHERE g.country_code=? AND g.unit_type<>'villager' AND g.quantity>0 ORDER BY g.created_at").all(country);
+    const activeBattles=db.prepare("SELECT * FROM battles WHERE status='active' AND (attacker_country=? OR defender_country=?) ORDER BY started_at DESC").all(country,country);
+    return json(res,200,{ok:true,countryCode:country,fronts,groups,activeBattles});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/military/campaigns"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const enemyCountry=String(input.enemyCountry||"").trim(),targetTerritory=String(input.targetTerritory||"").trim();
+        const objective=String(input.objective||"advance");
+        if(!enemyCountry||enemyCountry===owner.country_code||!["advance","defend","recapture","capital"].includes(objective))return json(res,400,{error:"Objectif ou pays adverse invalide."});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,enemyCountry,enemyCountry,owner.country_code);
+        if(relation?.relation!=="war")return json(res,409,{error:"Une guerre active doit exister avant de créer un front."});
+        const territory=db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?").get(targetTerritory,enemyCountry);
+        if(!territory)return json(res,404,{error:"La province cible n'appartient pas au pays adverse."});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.prepare("INSERT INTO military_campaign_fronts(id,country_code,enemy_country,target_territory,objective,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run(id,owner.country_code,enemyCountry,targetTerritory,objective,now,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.campaign_created',?,?)").run(JSON.stringify({frontId:id,countryCode:owner.country_code,enemyCountry,targetTerritory,objective}),now);
+        return json(res,201,{ok:true,front:db.prepare("SELECT * FROM military_campaign_fronts WHERE id=?").get(id)});
+      }catch(error){return json(res,400,{error:error.message||"Création du front impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/military/campaigns/order"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const front=db.prepare("SELECT * FROM military_campaign_fronts WHERE id=? AND country_code=? AND status='active'").get(input.frontId,owner.country_code);
+        const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND unit_type<>'villager' AND quantity>0").get(input.groupId,owner.country_code);
+        if(!front||!group)return json(res,403,{error:"Front ou groupe militaire non autorisé."});
+        const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,front.enemy_country,front.enemy_country,owner.country_code);
+        if(relation?.relation!=="war")return json(res,409,{error:"Le front ne peut plus avancer : la guerre n'est plus active."});
+        const target=db.prepare("SELECT territory_id FROM territory_control WHERE territory_id=? AND owner_country=?").get(front.target_territory,front.enemy_country);
+        if(!target)return json(res,409,{error:"La province cible a changé de propriétaire."});
+        const battle=db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id);
+        if(battle)return json(res,409,{error:"Cette unité est déjà engagée dans une bataille."});
+        const center=provinceCenter(front.target_territory);
+        if(!center)return json(res,409,{error:"Centre géographique de la province indisponible."});
+        const route=landRouter.buildRoute({x:group.x,y:group.y},center);
+        if(!route||!route.length)return json(res,409,{error:"Aucun itinéraire terrestre praticable vers cette province."});
+        const now=Date.now(),orderId=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(group.id);
+          db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress,status) VALUES(?,?,?,'campaign',?,?,?,?,?,0,'moving')").run(orderId,group.id,owner.country_code,center.x,center.y,now,now,JSON.stringify(route));
+          db.prepare("INSERT INTO military_campaign_groups(front_id,group_id,country_code,status,assigned_at,updated_at) VALUES(?,?,?,'advancing',?,?) ON CONFLICT(front_id,group_id) DO UPDATE SET status='advancing',assigned_at=excluded.assigned_at,updated_at=excluded.updated_at").run(front.id,group.id,owner.country_code,now,now);
+          db.prepare("UPDATE military_campaign_fronts SET updated_at=? WHERE id=?").run(now,front.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.campaign_order',?,?)").run(JSON.stringify({frontId:front.id,groupId:group.id,countryCode:owner.country_code,targetTerritory:front.target_territory,orderId}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,frontId:front.id,groupId:group.id,targetTerritory:front.target_territory,path:route,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Ordre de campagne impossible."});}
+    });return;
+  }
   if(req.method==="GET"&&url.pathname==="/api/military/field"){
     const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
     if(!owner)return json(res,401,{error:"Connexion requise."});
