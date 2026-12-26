@@ -2617,6 +2617,48 @@ function advanceWorld() {
       break;
     }
   }
+  // Synchronise les unités affectées aux campagnes avec les combats et les objectifs réellement atteints.
+  const campaignAssignments=db.prepare("SELECT cg.*,cf.target_territory,cf.objective,cf.status AS front_status FROM military_campaign_groups cg JOIN military_campaign_fronts cf ON cf.id=cg.front_id WHERE cf.status='active'").all();
+  for(const assignment of campaignAssignments){
+    const group=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=?").get(assignment.group_id,assignment.country_code);
+    if(!group||group.quantity<=0){
+      db.prepare("UPDATE military_campaign_groups SET status='withdrawn',updated_at=? WHERE front_id=? AND group_id=?").run(timestamp,assignment.front_id,assignment.group_id);
+      continue;
+    }
+    const activeBattle=db.prepare("SELECT id FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?) LIMIT 1").get(group.id,group.id);
+    if(activeBattle){
+      db.prepare("UPDATE military_campaign_groups SET status='engaged',updated_at=? WHERE front_id=? AND group_id=?").run(timestamp,assignment.front_id,group.id);
+      continue;
+    }
+    const targetControl=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(assignment.target_territory);
+    const occupation=db.prepare("SELECT occupying_country FROM territory_occupations WHERE territory_id=?").get(assignment.target_territory);
+    const objectiveReached=assignment.objective==="defend"
+      ?targetControl?.owner_country===assignment.country_code
+      :targetControl?.owner_country===assignment.country_code&&occupation?.occupying_country===assignment.country_code;
+    if(objectiveReached){
+      db.prepare("UPDATE military_campaign_groups SET status='arrived',updated_at=? WHERE front_id=? AND group_id=?").run(timestamp,assignment.front_id,group.id);
+      if(assignment.objective!=="defend"){
+        db.prepare("UPDATE military_campaign_fronts SET status='completed',updated_at=? WHERE id=? AND status='active'").run(timestamp,assignment.front_id);
+        db.prepare("UPDATE military_campaign_groups SET status='arrived',updated_at=? WHERE front_id=?").run(timestamp,assignment.front_id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.campaign_objective_completed',?,?)")
+          .run(JSON.stringify({frontId:assignment.front_id,groupId:group.id,countryCode:assignment.country_code,territoryId:assignment.target_territory,objective:assignment.objective}),timestamp);
+      }
+      continue;
+    }
+    const dx=((Number(assignment.target_territory) - Number(assignment.target_territory))||0);
+    const center=provinceCenter(assignment.target_territory);
+    if(center){
+      const longitudeDelta=((center.x-group.x+540)%360)-180;
+      const distance=Math.hypot(longitudeDelta*Math.cos((center.y+group.y)*Math.PI/360),center.y-group.y);
+      if(distance<=1.5){
+        db.prepare("UPDATE military_campaign_groups SET status='arrived',updated_at=? WHERE front_id=? AND group_id=?").run(timestamp,assignment.front_id,group.id);
+        continue;
+      }
+    }
+    const moving=db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id);
+    db.prepare("UPDATE military_campaign_groups SET status=?,updated_at=? WHERE front_id=? AND group_id=?")
+      .run(moving?"advancing":"assigned",timestamp,assignment.front_id,group.id);
+  }
   // Les réserves de campagne diminuent avec le temps; sans vivres, le moral baisse.
   const supplyGroups=db.prepare("SELECT * FROM unit_groups WHERE unit_type<>'villager' AND quantity>0").all();
   for(const group of supplyGroups){
