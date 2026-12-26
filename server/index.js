@@ -1481,21 +1481,15 @@ function advanceWorld() {
       break;
     }
   }
-  // Ravitaillement national : chaque groupe consomme de la nourriture au fil du temps.
+  // Les réserves de campagne diminuent avec le temps; sans vivres, le moral baisse.
   const supplyGroups=db.prepare("SELECT * FROM unit_groups WHERE unit_type<>'villager' AND quantity>0").all();
   for(const group of supplyGroups){
     const from=Math.max(group.last_supply_at||group.created_at,timestamp-86_400_000);
     const hours=Math.max(0,(timestamp-from)/3_600_000);
     if(hours<=0)continue;
-    const required=Math.max(1,Math.ceil(group.quantity/20))*hours;
-    const stock=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(group.country_code);
-    const available=Math.max(0,stock?.food||0);
-    const consumed=Math.min(available,Math.ceil(required));
-    if(consumed>0)db.prepare("UPDATE country_economy SET food=food-? WHERE country_code=?").run(consumed,group.country_code);
-    const supplied=consumed>=required;
-    const morale= Math.max(0,Math.min(100,(group.morale||100)+(supplied?Math.min(2,hours*.5):-Math.min(12,hours*3))));
-    const supplyDays=supplied?Math.min(7,(group.supply_days||0)+hours/24):Math.max(0,(group.supply_days||0)-hours/24);
-    db.prepare("UPDATE unit_groups SET morale=?,supply_days=?,last_supply_at=? WHERE id=?").run(morale,supplyDays,timestamp,group.id);
+    const days=Math.max(0,(group.supply_days||0)-hours/24);
+    const morale=Math.max(0,Math.min(100,(group.morale||100)+(days>0?Math.min(1,hours*.15):-Math.min(12,hours*2))));
+    db.prepare("UPDATE unit_groups SET morale=?,supply_days=?,last_supply_at=? WHERE id=?").run(morale,days,timestamp,group.id);
   }
   const movingOrders=db.prepare("SELECT * FROM unit_orders WHERE status='moving'").all();
   for(const order of movingOrders){
