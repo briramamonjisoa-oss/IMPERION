@@ -700,9 +700,12 @@ namespace Imperion.Client
                     }
                 }
                 GUILayout.Space(5f);
-                GUILayout.Label("RECRUTEMENT MILITAIRE");
+                GUILayout.Label("RECRUTEMENT");
                 GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Villageois ×5")) _ = RecruitUnitAsync("villager", 5);
                 if (GUILayout.Button("Infanterie ×5")) _ = RecruitUnitAsync("infantry", 5);
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Archers ×5")) _ = RecruitUnitAsync("archer", 5);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
