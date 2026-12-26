@@ -135,3 +135,14 @@ IMPERION must not present hand-authored mountain belts or approximate named-pass
 The live server uses elevation-derived slope costs only when an explicit, validated `IMPERION_ELEVATION_GRID` is configured. Until an official Copernicus DEM-derived grid has been imported and validated, the server uses baseline provisional terrain costs rather than inventing mountain elevations or pass advantages. The Copernicus source is official; a derived game grid becomes usable only after its source metadata, coverage, coordinate reference system, vertical units, no-data handling and attribution have been checked.
 
 Likewise, the hand-authored river and bridge sketch is a prototype, not an official hydrography layer. Replace it with validated HydroSHEDS/HydroRIVERS data and verified bridge/ford infrastructure before treating those features as factual map data.
+
+
+## Territory coverage fallback
+
+The bundled Natural Earth admin-1 file has incomplete country coverage. To avoid countries
+being selectable but having no playable territory, the server derives one national-level
+territory from the matching official country polygon for each country with no admin-1
+feature. These IDs use the `NAT-<ISO2>` form. They are runtime-derived records only:
+the protected GeoJSON files and their lock hashes are never edited. No artificial
+subnational boundaries are created. When a verified admin-1 dataset is added in a future
+approved data update, those countries can receive their real regional territories.
