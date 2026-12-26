@@ -294,6 +294,34 @@ db.exec(`
     level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 10),
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS city_transport_hubs (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    hub_type TEXT NOT NULL CHECK(hub_type IN ('rail_station','airport')),
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 5),
+    created_at INTEGER NOT NULL,
+    UNIQUE(city_id,hub_type)
+  );
+  CREATE TABLE IF NOT EXISTS railway_links (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    from_city_id TEXT NOT NULL,
+    to_city_id TEXT NOT NULL,
+    distance REAL NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1 CHECK(level BETWEEN 1 AND 5),
+    created_at INTEGER NOT NULL,
+    UNIQUE(from_city_id,to_city_id)
+  );
+  CREATE TABLE IF NOT EXISTS infrastructure_projects (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    project_type TEXT NOT NULL CHECK(project_type IN ('rail_station','airport','railway')),
+    status TEXT NOT NULL DEFAULT 'completed',
+    cost_gold INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS roads (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
@@ -4761,6 +4789,124 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"caravan",snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/transport/status"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code;
+    const hubs=db.prepare("SELECT h.*,c.name AS city_name FROM city_transport_hubs h JOIN cities c ON c.id=h.city_id WHERE h.country_code=? ORDER BY c.name,h.hub_type").all(country);
+    const railways=db.prepare("SELECT r.*,a.name AS from_city,b.name AS to_city FROM railway_links r JOIN cities a ON a.id=r.from_city_id JOIN cities b ON b.id=r.to_city_id WHERE r.country_code=? ORDER BY a.name,b.name").all(country);
+    const roads=db.prepare("SELECT r.*,a.name AS from_city,b.name AS to_city FROM roads r JOIN cities a ON a.id=r.from_city_id JOIN cities b ON b.id=r.to_city_id WHERE r.country_code=? ORDER BY r.started_at DESC").all(country);
+    const shipments=db.prepare("SELECT * FROM shipments WHERE from_country=? OR to_country=? ORDER BY dispatched_at DESC LIMIT 50").all(country,country);
+    const projects=db.prepare("SELECT * FROM infrastructure_projects WHERE country_code=? ORDER BY created_at DESC LIMIT 50").all(country);
+    return json(res,200,{ok:true,countryCode:country,hubs,railways,roads,shipments,projects});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/transport/action"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action;
+        if(action==="build_hub"){
+          const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(String(input.cityId||""),country);
+          const type=input.hubType;
+          if(!city||!["rail_station","airport"].includes(type))return json(res,400,{error:"Ville ou infrastructure invalide."});
+          const control=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(city.territory_id);
+          if(control?.owner_country!==country)return json(res,403,{error:"Vous devez contrôler le territoire de cette ville."});
+          if(db.prepare("SELECT 1 FROM city_transport_hubs WHERE city_id=? AND hub_type=?").get(city.id,type))return json(res,409,{error:"Cette infrastructure existe déjà dans cette ville."});
+          ensureEconomy(country,now);
+          const cost=type==="airport"?{gold:1200,wood:300,stone:250}:{gold:500,wood:220,stone:180};
+          const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country);
+          if(Object.entries(cost).some(([r,v])=>stock[r]<v))return json(res,409,{error:"Ressources insuffisantes.",required:cost});
+          const id=crypto.randomUUID();
+          db.transaction(()=>{
+            db.prepare("UPDATE country_economy SET gold=gold-?,wood=wood-?,stone=stone-? WHERE country_code=?").run(cost.gold,cost.wood,cost.stone,country);
+            db.prepare("INSERT INTO city_transport_hubs(id,country_code,city_id,hub_type,created_at) VALUES(?,?,?,?,?)").run(id,country,city.id,type,now);
+            db.prepare("INSERT INTO infrastructure_projects(id,country_code,city_id,project_type,cost_gold,created_at) VALUES(?,?,?,?,?,?)").run(crypto.randomUUID(),country,city.id,type,cost.gold,now);
+          })();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,201,{ok:true,hubId:id,cost,snapshot});
+        }
+        if(action==="build_railway"){
+          const from=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(String(input.fromCityId||""),country);
+          const to=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(String(input.toCityId||""),country);
+          if(!from||!to||from.id===to.id)return json(res,400,{error:"Deux villes de votre pays sont nécessaires."});
+          const controlled=[from,to].every(c=>db.prepare("SELECT 1 FROM territory_control WHERE territory_id=? AND owner_country=?").get(c.territory_id,country));
+          if(!controlled)return json(res,403,{error:"Vous devez contrôler les deux territoires."});
+          const stations=[from,to].every(c=>db.prepare("SELECT 1 FROM city_transport_hubs WHERE city_id=? AND hub_type='rail_station'").get(c.id));
+          if(!stations)return json(res,409,{error:"Construisez une gare dans chaque ville avant la liaison ferroviaire."});
+          if(db.prepare("SELECT 1 FROM railway_links WHERE (from_city_id=? AND to_city_id=?) OR (from_city_id=? AND to_city_id=?)").get(from.id,to.id,to.id,from.id))return json(res,409,{error:"Une liaison ferroviaire existe déjà."});
+          const a=provinceCenter(from.territory_id),b=provinceCenter(to.territory_id);
+          const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+          const cost={gold:Math.max(300,Math.ceil(distance*12)),iron:Math.max(30,Math.ceil(distance*2)),stone:Math.max(50,Math.ceil(distance*3))};
+          ensureEconomy(country,now);const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country);
+          if(Object.entries(cost).some(([r,v])=>stock[r]<v))return json(res,409,{error:"Ressources insuffisantes pour la voie ferrée.",required:cost});
+          const id=crypto.randomUUID();
+          db.transaction(()=>{
+            db.prepare("UPDATE country_economy SET gold=gold-?,iron=iron-?,stone=stone-? WHERE country_code=?").run(cost.gold,cost.iron,cost.stone,country);
+            db.prepare("INSERT INTO railway_links(id,country_code,from_city_id,to_city_id,distance,created_at) VALUES(?,?,?,?,?,?)").run(id,country,from.id,to.id,distance,now);
+            db.prepare("INSERT INTO infrastructure_projects(id,country_code,city_id,project_type,cost_gold,created_at) VALUES(?,?,?,'railway',?,?)").run(crypto.randomUUID(),country,from.id,cost.gold,now);
+          })();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,201,{ok:true,railwayId:id,distance,cost,snapshot});
+        }
+        if(action==="upgrade_hub"){
+          const hub=db.prepare("SELECT * FROM city_transport_hubs WHERE id=? AND country_code=?").get(String(input.hubId||""),country);
+          if(!hub)return json(res,404,{error:"Infrastructure introuvable."});
+          if(hub.level>=5)return json(res,409,{error:"Niveau maximal atteint."});
+          const costGold=hub.level*500,costIron=hub.level*40;
+          ensureEconomy(country,now);
+          const tx=db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-?,iron=iron-? WHERE country_code=? AND gold>=? AND iron>=?").run(costGold,costIron,country,costGold,costIron);
+            if(debit.changes!==1)throw new Error("Or ou fer insuffisant pour améliorer cette infrastructure.");
+            db.prepare("UPDATE city_transport_hubs SET level=level+1 WHERE id=?").run(hub.id);
+          });tx();
+          const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+          return json(res,200,{ok:true,level:hub.level+1,cost:{gold:costGold,iron:costIron},snapshot});
+        }
+        return json(res,400,{error:"Action de transport inconnue."});
+      }catch(error){return json(res,400,{error:error.message||"Opération de transport impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/transport/dispatch"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const mode=input.mode,resource=String(input.resource||""),amount=Number(input.amount);
+        if(!owner||!["rail","air"].includes(mode)||!["food","wood","stone","gold","iron","coal","oil"].includes(resource)||!Number.isInteger(amount)||amount<1||amount>50000)return json(res,400,{error:"Expédition invalide."});
+        const from=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.fromCityId,owner.country_code);
+        const to=db.prepare("SELECT * FROM cities WHERE id=?").get(input.toCityId);
+        if(!from||!to||from.id===to.id)return json(res,400,{error:"Villes de départ ou d'arrivée invalides."});
+        if(to.country_code!==owner.country_code){
+          const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,to.country_code,to.country_code,owner.country_code);
+          if(!relation||!["alliance","non_aggression"].includes(relation.relation))return json(res,409,{error:"Un pacte commercial est nécessaire avec le pays destinataire."});
+        }
+        const hubType=mode==="rail"?"rail_station":"airport";
+        const fromHub=db.prepare("SELECT * FROM city_transport_hubs WHERE city_id=? AND hub_type=?").get(from.id,hubType);
+        const toHub=db.prepare("SELECT * FROM city_transport_hubs WHERE city_id=? AND hub_type=?").get(to.id,hubType);
+        if(!fromHub||!toHub)return json(res,409,{error:mode==="rail"?"Une gare est nécessaire dans les deux villes.":"Un aéroport est nécessaire dans les deux villes."});
+        if(mode==="rail"&& !db.prepare("SELECT 1 FROM railway_links WHERE (from_city_id=? AND to_city_id=?) OR (from_city_id=? AND to_city_id=?)").get(from.id,to.id,to.id,from.id))return json(res,409,{error:"Aucune liaison ferroviaire directe entre ces villes."});
+        const a=provinceCenter(from.territory_id),b=provinceCenter(to.territory_id);
+        const distance=a&&b?Math.hypot((a.x-b.x)*Math.cos((a.y+b.y)*Math.PI/360),a.y-b.y)*111:100;
+        const speed=mode==="air"?1.5:5;
+        const duration=Math.max(30,Math.ceil(distance*speed/(Math.min(fromHub.level,toHub.level))));
+        ensureEconomy(owner.country_code);
+        const stock=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(stock[resource]<amount)return json(res,409,{error:"Stock insuffisant pour cette expédition."});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("INSERT INTO shipments(id,from_country,to_country,from_city_id,to_city_id,resource,amount,transport,distance,dispatched_at,arrives_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id,owner.country_code,to.country_code,from.id,to.id,resource,amount,mode,distance,now,now+duration*1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('shipment.dispatched',?,?)").run(JSON.stringify({shipmentId:id,fromCountry:owner.country_code,toCountry:to.country_code,fromCity:from.name,toCity:to.name,resource,amount,distance,transport:mode}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,shipmentId:id,mode,duration,distance,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Transport impossible."});}
     });return;
   }
   if(req.method==="POST"&&url.pathname==="/api/road"){
