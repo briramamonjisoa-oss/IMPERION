@@ -142,6 +142,33 @@ db.exec(`
     contested INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
     PRIMARY KEY(battle_id,district_id)
   );
+  CREATE TABLE IF NOT EXISTS national_currencies (
+    country_code TEXT PRIMARY KEY,
+    currency_name TEXT NOT NULL,
+    currency_code TEXT NOT NULL UNIQUE,
+    central_bank_rate INTEGER NOT NULL DEFAULT 5 CHECK(central_bank_rate BETWEEN 0 AND 25),
+    foreign_reserves INTEGER NOT NULL DEFAULT 0 CHECK(foreign_reserves >= 0),
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS external_sovereign_debt (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    principal INTEGER NOT NULL CHECK(principal > 0),
+    outstanding INTEGER NOT NULL CHECK(outstanding >= 0),
+    interest_rate INTEGER NOT NULL CHECK(interest_rate BETWEEN 1 AND 25),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','repaid')),
+    issued_at INTEGER NOT NULL,
+    repaid_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS global_economic_crises (
+    id TEXT PRIMARY KEY,
+    crisis_type TEXT NOT NULL CHECK(crisis_type IN ('market_crash','energy_shock','recession','debt_crisis')),
+    severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 5),
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','resolved')),
+    started_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS national_finance (
     country_code TEXT PRIMARY KEY,
     treasury INTEGER NOT NULL DEFAULT 5000 CHECK(treasury >= 0),
@@ -3661,6 +3688,131 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,market:db.prepare("SELECT * FROM global_market_prices ORDER BY resource").all(),stock:db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(country),snapshot});
       }catch(error){return json(res,400,{error:error.message||"Opération de marché impossible."});}
+    });return;
+  }
+  if(req.method==="GET"&&url.pathname==="/api/economy/global"){
+    const now=Date.now();
+    db.prepare("UPDATE global_economic_crises SET status='resolved' WHERE status='active' AND ends_at<=?").run(now);
+    const prices=db.prepare("SELECT resource,current_price,base_price,updated_at FROM global_market_prices ORDER BY resource").all();
+    const finance=db.prepare("SELECT COUNT(*) AS countries,COALESCE(SUM(gdp),0) AS totalGdp,ROUND(AVG(inflation)) AS averageInflation,ROUND(AVG(debt*100.0/CASE WHEN gdp>0 THEN gdp ELSE 1 END)) AS averageDebtRatio FROM national_finance").get();
+    const crises=db.prepare("SELECT * FROM global_economic_crises WHERE status='active' ORDER BY severity DESC,started_at DESC").all();
+    const currencies=db.prepare("SELECT c.country_code,c.currency_name,c.currency_code,c.central_bank_rate,c.foreign_reserves,f.inflation,f.gdp FROM national_currencies c JOIN national_finance f ON f.country_code=c.country_code ORDER BY f.gdp DESC LIMIT 50").all();
+    return json(res,200,{ok:true,asOf:now,indicators:finance,prices,crises,currencies});
+  }
+  if(req.method==="GET"&&url.pathname==="/api/economy/currency"){
+    const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+    if(!owner)return json(res,401,{error:"Connexion requise."});
+    const country=owner.country_code,now=Date.now();
+    db.prepare("INSERT OR IGNORE INTO national_finance(country_code,updated_at) VALUES(?,?)").run(country,now);
+    db.prepare("INSERT OR IGNORE INTO national_currencies(country_code,currency_name,currency_code,updated_at) VALUES(?,?,?,?)").run(country,"Couronne "+country,country.slice(0,3).toUpperCase(),now);
+    const currency=db.prepare("SELECT * FROM national_currencies WHERE country_code=?").get(country);
+    const finance=db.prepare("SELECT inflation,gdp,debt,interest_rate FROM national_finance WHERE country_code=?").get(country);
+    const debt=db.prepare("SELECT id,principal,outstanding,interest_rate,status,issued_at FROM external_sovereign_debt WHERE country_code=? ORDER BY issued_at DESC LIMIT 20").all(country);
+    return json(res,200,{ok:true,countryCode:country,currency,finance,externalDebt:debt});
+  }
+  if(req.method==="POST"&&url.pathname==="/api/economy/monetary-policy"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),rate=Number(input.centralBankRate);
+        if(!Number.isInteger(rate)||rate<0||rate>25)return json(res,400,{error:"Le taux directeur doit être compris entre 0 et 25 %."});
+        const currencyName=String(input.currencyName||"").trim().slice(0,40),currencyCode=String(input.currencyCode||"").trim().toUpperCase();
+        if(currencyName.length<2||!/^[A-Z]{3}$/.test(currencyCode))return json(res,400,{error:"Nom de monnaie et code de trois lettres requis."});
+        const previous=db.prepare("SELECT currency_code FROM national_currencies WHERE country_code=?").get(country);
+        const duplicate=db.prepare("SELECT country_code FROM national_currencies WHERE currency_code=? AND country_code<>?").get(currencyCode,country);
+        if(duplicate)return json(res,409,{error:"Ce code monétaire est déjà utilisé."});
+        db.transaction(()=>{
+          db.prepare("INSERT INTO national_currencies(country_code,currency_name,currency_code,central_bank_rate,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(country_code) DO UPDATE SET currency_name=excluded.currency_name,currency_code=excluded.currency_code,central_bank_rate=excluded.central_bank_rate,updated_at=excluded.updated_at").run(country,currencyName,currencyCode,rate,now);
+          db.prepare("INSERT OR IGNORE INTO national_finance(country_code,updated_at) VALUES(?,?)").run(country,now);
+          const finance=db.prepare("SELECT inflation,interest_rate FROM national_finance WHERE country_code=?").get(country);
+          const inflation=Math.max(0,Math.min(100,finance.inflation+Math.round((rate-finance.interest_rate)*0.35)));
+          db.prepare("UPDATE national_finance SET interest_rate=?,inflation=?,updated_at=? WHERE country_code=?").run(Math.max(1,Math.min(20,rate||1)),inflation,now,country);
+          db.prepare("INSERT INTO national_finance_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?, 'monetary_policy',0,?,?)").run(crypto.randomUUID(),country,"Banque centrale : taux directeur fixé à "+rate+" %"+(previous&&previous.currency_code!==currencyCode?" ; réforme monétaire":"") ,now);
+        })();
+        return json(res,200,{ok:true,currency:db.prepare("SELECT * FROM national_currencies WHERE country_code=?").get(country),finance:db.prepare("SELECT inflation,interest_rate FROM national_finance WHERE country_code=?").get(country)});
+      }catch(error){return json(res,400,{error:error.message||"Politique monétaire impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/economy/exchange"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),side=input.side,amount=Number(input.amount);
+        if(!["buy","sell"].includes(side)||!Number.isInteger(amount)||amount<10||amount>100000)return json(res,400,{error:"Opération de change invalide (10 à 100 000 unités)."});
+        db.prepare("INSERT OR IGNORE INTO national_currencies(country_code,currency_name,currency_code,updated_at) VALUES(?,?,?,?)").run(country,"Couronne "+country,country.slice(0,3).toUpperCase(),now);
+        db.prepare("INSERT OR IGNORE INTO national_finance(country_code,updated_at) VALUES(?,?)").run(country,now);
+        ensureEconomy(country,now);
+        const currency=db.prepare("SELECT * FROM national_currencies WHERE country_code=?").get(country);
+        const finance=db.prepare("SELECT inflation FROM national_finance WHERE country_code=?").get(country);
+        const rate=Math.max(0.25,Math.min(4,1+(currency.central_bank_rate-5)*0.018-(finance.inflation-3)*0.012));
+        const fee=Math.max(1,Math.ceil(amount*0.02));
+        if(side==="buy"){
+          const cost=Math.ceil(amount/rate)+fee;
+          const tx=db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(cost,country,cost);
+            if(debit.changes!==1)throw new Error("Or insuffisant pour acheter des réserves de change.");
+            db.prepare("UPDATE national_currencies SET foreign_reserves=foreign_reserves+?,updated_at=? WHERE country_code=?").run(amount,now,country);
+          });
+          tx();
+          return json(res,200,{ok:true,side,foreignCurrencyUnits:amount,goldCost:cost,exchangeRate:rate,fee});
+        }
+        const proceeds=Math.max(0,Math.floor(amount*rate)-fee);
+        const tx=db.transaction(()=>{
+          const debit=db.prepare("UPDATE national_currencies SET foreign_reserves=foreign_reserves-?,updated_at=? WHERE country_code=? AND foreign_reserves>=?").run(amount,now,country,amount);
+          if(debit.changes!==1)throw new Error("Réserves de change insuffisantes.");
+          db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(proceeds,country);
+        });
+        tx();
+        return json(res,200,{ok:true,side,goldReceived:proceeds,exchangeRate:rate,fee});
+      }catch(error){return json(res,400,{error:error.message||"Change impossible."});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/economy/external-debt"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        if(!owner)return json(res,401,{error:"Connexion requise."});
+        const country=owner.country_code,now=Date.now(),action=input.action,amount=Number(input.amount);
+        db.prepare("INSERT OR IGNORE INTO national_finance(country_code,updated_at) VALUES(?,?)").run(country,now);
+        db.prepare("INSERT OR IGNORE INTO national_currencies(country_code,currency_name,currency_code,updated_at) VALUES(?,?,?,?)").run(country,"Couronne "+country,country.slice(0,3).toUpperCase(),now);
+        ensureEconomy(country,now);
+        if(action==="borrow"){
+          if(!Number.isInteger(amount)||amount<500||amount>100000)return json(res,400,{error:"Emprunt extérieur compris entre 500 et 100 000."});
+          const finance=db.prepare("SELECT * FROM national_finance WHERE country_code=?").get(country);
+          const externalDebt=db.prepare("SELECT COALESCE(SUM(outstanding),0) AS total FROM external_sovereign_debt WHERE country_code=? AND status='active'").get(country).total;
+          if(externalDebt+amount>Math.max(20000,finance.gdp*3))return json(res,409,{error:"Le plafond de dette extérieure serait dépassé."});
+          const crisis=db.prepare("SELECT MAX(severity) AS severity FROM global_economic_crises WHERE status='active'").get().severity||0;
+          const interest=Math.min(25,Math.max(2,finance.interest_rate+Math.floor(externalDebt/Math.max(1,finance.gdp)*2)+crisis));
+          const id=crypto.randomUUID();
+          db.transaction(()=>{
+            db.prepare("INSERT INTO external_sovereign_debt(id,country_code,principal,outstanding,interest_rate,issued_at) VALUES(?,?,?,?,?,?)").run(id,country,amount,amount,interest,now);
+            db.prepare("UPDATE national_currencies SET foreign_reserves=foreign_reserves+?,updated_at=? WHERE country_code=?").run(amount,now,country);
+          })();
+          return json(res,201,{ok:true,loanId:id,principal:amount,interestRate:interest,externalDebt:externalDebt+amount});
+        }
+        if(action==="repay"){
+          if(!Number.isInteger(amount)||amount<1)return json(res,400,{error:"Montant de remboursement invalide."});
+          const loan=db.prepare("SELECT * FROM external_sovereign_debt WHERE id=? AND country_code=? AND status='active'").get(input.loanId,country);
+          if(!loan)return json(res,404,{error:"Dette extérieure introuvable."});
+          const paid=Math.min(amount,loan.outstanding),goldCost=paid;
+          db.transaction(()=>{
+            const debit=db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?").run(goldCost,country,goldCost);
+            if(debit.changes!==1)throw new Error("Or insuffisant pour rembourser la dette extérieure.");
+            const remaining=loan.outstanding-paid;
+            db.prepare("UPDATE external_sovereign_debt SET outstanding=?,status=?,repaid_at=? WHERE id=?").run(remaining,remaining===0?"repaid":"active",remaining===0?now:null,loan.id);
+          })();
+          return json(res,200,{ok:true,paid,remaining:loan.outstanding-paid});
+        }
+        return json(res,400,{error:"Action de dette extérieure inconnue."});
+      }catch(error){return json(res,400,{error:error.message||"Opération de dette extérieure impossible."});}
     });return;
   }
   if(req.method==="GET"&&url.pathname==="/api/finance/status"){
