@@ -1070,9 +1070,12 @@ resize();requestAnimationFrame(loop);
   const revoltInfo=lastRevolt
    ?'<br>Dernier soulèvement : '+new Date(lastRevolt.started_at).toLocaleDateString('fr-FR')+' · Intensité '+lastRevolt.severity+'/5'
    :'';
+  const governance=(snapshot.territoryGovernance||[]).find(item=>item.territory_id===province.territory_id);
+  const policyNames={autonomy:'Autonomie locale',integration:'Intégration administrative',military:'Administration militaire'};
   const occupationInfo=occupation
    ?'<hr><b>Occupation militaire</b><br>'+ (occupation.integrated_at?'Province intégrée':'Stabilité : '+occupation.stability+' / 100')+
-    '<br>Ancien propriétaire : '+occupation.former_owner+' · Depuis le '+new Date(occupation.started_at).toLocaleDateString('fr-FR')+revoltInfo
+    '<br>Ancien propriétaire : '+occupation.former_owner+' · Depuis le '+new Date(occupation.started_at).toLocaleDateString('fr-FR')+
+    '<br>Gouvernance : '+(policyNames[governance?.policy||'autonomy'])+' · Administration niv. '+(governance?.administration_level||1)+revoltInfo
    :'';
   $('provinceEconomyInfo').innerHTML=
    '<b>'+provinceLabel(province.territory_id)+'</b><br>'+
