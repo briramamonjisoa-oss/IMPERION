@@ -391,6 +391,16 @@ namespace Imperion.Client
         private async Task SendBattleCommandAsync(string action)
         {
             if (sendingOrder) return;
+            if (string.IsNullOrEmpty(selectedBattleId) || string.IsNullOrEmpty(selectedGroupId) || !selectedGroupInBattle)
+            {
+                statusMessage = "Sélectionnez une bataille active et l'une de vos armées engagées.";
+                return;
+            }
+            if (!countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant())
+            {
+                statusMessage = "Vous ne pouvez commander que vos propres armées.";
+                return;
+            }
             sendingOrder = true;
             try
             {
