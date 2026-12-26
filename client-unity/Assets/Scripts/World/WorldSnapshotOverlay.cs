@@ -207,6 +207,17 @@ namespace Imperion.Client
                 Destroy(markers[key]);
                 markers.Remove(key);
             }
+
+            if (!string.IsNullOrEmpty(selectedGroupId) && !markers.ContainsKey("army:" + selectedGroupId))
+            {
+                selectedGroupId = null;
+                selectedGroupCountry = null;
+                selectedGroupType = null;
+                selectedGroupQuantity = 0;
+                selectedOrderStatus = "Aucun groupe sélectionné.";
+                selectedGroupInBattle = false;
+                selectedGroupIsBattleAttacker = false;
+            }
         }
 
         private void ApplyMovementOrders(UnitOrder[] orders)
