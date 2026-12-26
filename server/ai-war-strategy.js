@@ -34,6 +34,13 @@ function calculateTerritoryDefenseScore(garrisons = [], buildings = []) {
   return garrisonPower + buildingPower;
 }
 
+function shouldCommitToEnemy(committedStrength, enemyStrength, maximumRatio = 1.25) {
+  const committed = Math.max(0, Number(committedStrength) || 0);
+  const enemy = Math.max(0, Number(enemyStrength) || 0);
+  if (enemy <= 0) return false;
+  return committed < enemy * maximumRatio;
+}
+
 function scoreAIAttackTarget({ distance = 0, defenseScore = 0, isCapital = false } = {}) {
   return Number(distance || 0) + Number(defenseScore || 0) * 0.12 - (isCapital ? 4 : 0);
 }
@@ -42,5 +49,6 @@ module.exports = {
   DEFENSE_POWER,
   UNIT_POWER,
   calculateTerritoryDefenseScore,
-  scoreAIAttackTarget
+  scoreAIAttackTarget,
+  shouldCommitToEnemy
 };
