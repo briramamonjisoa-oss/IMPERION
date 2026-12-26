@@ -105,7 +105,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 <select id="battleGroupSelect"><option value="">Groupe engagé</option></select>
 <div class="buttonrow"><button id="battleAttack" disabled>Attaquer</button><button id="battleDefend" disabled>Défendre</button><button id="battleHold" disabled>Tenir la position</button><button id="battleRetreat" disabled>Retraite</button></div><div class="buttonrow"><select id="battleSpecialAction" disabled><option value="charge">Charge</option><option value="volley">Salve</option><option value="brace">Se mettre en garde</option><option value="bombard">Bombardement</option><option value="ladder">Échelles d'assaut</option><option value="breach">Ouvrir une brèche</option></select><button id="battleSpecial" disabled>Exécuter</button></div>
 <div class="statusline" id="tacticalStatus">Sélectionnez un combat pour afficher le champ de bataille.</div>
-<div class="statusline" id="urbanBuildingPanel">Sélectionnez un bâtiment dans la ville pour afficher sa fiche.</div><button id="urbanBuildingAttack" disabled>Attaquer le bâtiment</button><button id="urbanBuildingDefend" disabled>Défendre le bâtiment</button></div>
+<div class="statusline" id="urbanBuildingPanel">Sélectionnez un bâtiment dans la ville pour afficher sa fiche.</div><button id="urbanBuildingAttack" disabled>Attaquer le bâtiment</button><button id="urbanBuildingDefend" disabled>Défendre le bâtiment</button><select id="urbanGarrisonSource"><option value="">Garnison provinciale disponible</option></select><select id="urbanGarrisonQuantity"><option value="1">1 soldat</option><option value="3">3 soldats</option><option value="5">5 soldats</option><option value="10">10 soldats</option></select><button id="urbanGarrisonDeploy" disabled>Placer dans ce bâtiment</button><div class="statusline" id="urbanGarrisonStatus">Réservé au défenseur de la ville.</div></div>
 <select id="armyFormation"><option value="line">Ligne de bataille</option><option value="defensive">Formation défensive</option><option value="wedge">Pointe d'attaque</option></select>
 <button id="formationOrder" disabled>Donner un ordre de formation</button>
 <div class="statusline" id="formationStatus">Choisissez une formation, puis donnez un ordre sur la carte mondiale.</div>
@@ -122,7 +122,7 @@ button{border:1px solid #53616b;background:#202b34;color:#fff;border-radius:8px;
 (()=> {
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
-let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
+let W=0,H=0,dpr=1,zoom=1,cam={x:0,y:0},drag=null,tick=0,mapMode=false,formationOrderMode=false,tacticalCommandMode=false,selectedArmyGroupId=null,selectedBattleId=null,battleZoom=1,geoFeatures=[],geoPlaces=[],provinceFeatures=[],resourceNodes=[],worldPlayers=[],worldTerritories=[],worldFleetPositions=[],worldUnits=[],worldConstruction=[],worldConstructionWorkers=[],worldBuildings=[],worldSnapshotOrders=[],worldBattles=[],worldBattleSpecialOrders=[],worldBattleCityEntries=[],worldBattleUrbanPositions=[],worldBattleUrbanDistricts=[],worldBattleUrbanBuildings=[],worldBattleUrbanBuildingGarrisons=[],worldGarrisons=[],urbanSceneRect=null,urbanCommandMode=false,selectedUrbanBuildingId=null;
 let res={food:250,wood:180,stone:120,gold:90};
 const tile=54,cols=54,rows=42;
 let map=[];
@@ -680,7 +680,7 @@ resize();requestAnimationFrame(loop);
  worldBattles=snapshot.battles||[];
   worldBattleSpecialOrders=snapshot.battleSpecialOrders||[];
   worldBattleCityEntries=snapshot.battleCityEntries||[];
-   worldBattleUrbanPositions=snapshot.battleUrbanPositions||[];worldBattleUrbanDistricts=snapshot.battleUrbanDistricts||[];worldBattleUrbanBuildings=snapshot.battleUrbanBuildings||[];
+   worldBattleUrbanPositions=snapshot.battleUrbanPositions||[];worldBattleUrbanDistricts=snapshot.battleUrbanDistricts||[];worldBattleUrbanBuildings=snapshot.battleUrbanBuildings||[];worldBattleUrbanBuildingGarrisons=snapshot.battleUrbanBuildingGarrisons||[];worldGarrisons=snapshot.garrisons||[];
   const activeBattleList=worldBattles.filter(b=>b.status==='active');
   const battleSelect=$('battleSelect'),previousBattle=battleSelect.value;
   battleSelect.innerHTML='<option value="">Choisir un combat</option>'+activeBattleList.map(b=>'<option value="'+b.id+'">'+b.attacker_country+' contre '+b.defender_country+'</option>').join('');
@@ -689,6 +689,12 @@ resize();requestAnimationFrame(loop);
   else battleSelect.value=activeBattleList[0]?.id||'';
   selectedBattleId=battleSelect.value||null;
   const activeBattle=activeBattleList.find(b=>b.id===selectedBattleId);
+  const urbanGarrisonSource=$('urbanGarrisonSource'),previousGarrison=urbanGarrisonSource.value;
+  const availableUrbanGarrisons=activeBattle?worldGarrisons.filter(g=>g.owner_country===selectedCountry&&g.territory_id===activeBattle.territory_id&&activeBattle.defender_country===selectedCountry):[];
+  urbanGarrisonSource.innerHTML='<option value="">Garnison provinciale disponible</option>'+availableUrbanGarrisons.map(g=>'<option value="'+g.id+'">'+g.unit_type+' · '+g.quantity+' disponibles</option>').join('');
+  if(availableUrbanGarrisons.some(g=>g.id===previousGarrison))urbanGarrisonSource.value=previousGarrison;
+  $('urbanGarrisonDeploy').disabled=!selectedUrbanBuildingId||!urbanGarrisonSource.value||!activeBattle||activeBattle.defender_country!==selectedCountry;
+
   const ownBattleGroups=activeBattle?worldUnits.filter(g=>g.country_code===selectedCountry&&(g.id===activeBattle.attacker_group_id||g.id===activeBattle.defender_group_id)):[];
   const battleGroupSelect=$('battleGroupSelect'),oldGroup=battleGroupSelect.value;
   battleGroupSelect.innerHTML='<option value="">Groupe engagé</option>'+ownBattleGroups.map(g=>'<option value="'+g.id+'">'+g.unit_type+' · '+g.quantity+' soldats</option>').join('');
@@ -959,6 +965,14 @@ $('recruitButton').addEventListener('click',async()=>{
  });
  $('garrisonTerritory').addEventListener('change',()=>{$('garrisonDeploy').disabled=!selectedCountry||!$('garrisonTerritory').value||!$('garrisonGroup').value});
  $('garrisonGroup').addEventListener('change',()=>{$('garrisonDeploy').disabled=!selectedCountry||!$('garrisonTerritory').value||!$('garrisonGroup').value});
+ $('urbanGarrisonSource').addEventListener('change',()=>{$('urbanGarrisonDeploy').disabled=!selectedUrbanBuildingId||!$('urbanGarrisonSource').value});
+ $('urbanGarrisonDeploy').addEventListener('click',async()=>{
+  try{
+   if(!window.selectedUrbanBuildingId||!window.selectedUrbanBattleId||!$('urbanGarrisonSource').value)throw new Error('Choisissez un bâtiment allié et une garnison provinciale.');
+   const result=await api('/api/battle/urban-building-garrison',{method:'POST',body:JSON.stringify({battleId:window.selectedUrbanBattleId,buildingId:window.selectedUrbanBuildingId,garrisonId:$('urbanGarrisonSource').value,quantity:Number($('urbanGarrisonQuantity').value)})});
+   renderWorld(result.snapshot);$('urbanGarrisonStatus').textContent='Garnison installée dans le bâtiment.';
+  }catch(error){$('urbanGarrisonStatus').textContent=error.message}
+ });
  $('garrisonDeploy').addEventListener('click',async()=>{
   try{const result=await api('/api/garrison',{method:'POST',body:JSON.stringify({playerId,territoryId:$('garrisonTerritory').value,groupId:$('garrisonGroup').value,quantity:Number($('garrisonQuantity').value)})});renderWorld(result.snapshot);status('Garnison déployée.')}
   catch(e){status(e.message)}
