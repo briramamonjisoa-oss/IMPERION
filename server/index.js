@@ -3368,8 +3368,8 @@ const server = http.createServer((req, res) => {
         if(!geometry)return null;
         const rawPolygons=geometry.type==="Polygon"?[geometry.coordinates]:geometry.type==="MultiPolygon"?geometry.coordinates:[];
         const polygons=rawPolygons.map(polygon=>({
-          rings:(polygon||[]).map(ring=>{points:(ring||[]).map(point=>({x:Number(point[0]),y:Number(point[1])}))})
-            .filter(ring=>ring.length>=4)
+          rings:(polygon||[]).map(ring=>({points:(ring||[]).map(point=>({x:Number(point[0]),y:Number(point[1])}))}))
+            .filter(ring=>ring.points.length>=4)
         })).filter(polygon=>polygon.rings.length);
         if(!polygons.length)return null;
         if(layer==="countries"){
