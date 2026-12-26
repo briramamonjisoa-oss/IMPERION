@@ -12,7 +12,7 @@ This directory is the beginning of the final PC-first Unity client. The browser 
 - retrieve the shared world snapshot;
 - retrieve available countries;
 - claim a country;
-- log out.
+- log out;\n- poll the authoritative world snapshot every five seconds and publish it through a Unity event;\n- send validated unit movement orders.
 
 The client sends commands only. Country ownership, account identity, resources, movement, construction and combat outcomes remain server-authoritative.
 
@@ -30,5 +30,5 @@ The client sends commands only. Country ownership, account identity, resources, 
 - This is a networking foundation, not a finished Unity game.
 - The session token currently lives in memory; it is not written to PlayerPrefs.
 - The world snapshot is returned as JSON text so the Unity presentation layer can be built against the real server schema without inventing client-side game state.
-- WebSocket snapshot synchronization, typed world models, map rendering, selection, movement controls, combat UI, and production-ready deployment are subsequent integration milestones.
+- The first synchronization pass uses HTTP polling. WebSocket streaming, typed world models, map rendering, selection UI, combat UI, and production-ready deployment remain subsequent integration milestones.
 - For a remote server, use HTTPS. Do not expose the local development server directly to the public internet.
