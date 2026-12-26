@@ -568,6 +568,19 @@ db.exec(`
     law_id TEXT NOT NULL, party_id TEXT NOT NULL, vote TEXT NOT NULL CHECK(vote IN ('yes','no')),
     voted_by TEXT NOT NULL, voted_at INTEGER NOT NULL, PRIMARY KEY(law_id,party_id)
   );
+  CREATE TABLE IF NOT EXISTS fiscal_accounts (
+    country_code TEXT PRIMARY KEY, tax_revenue_total INTEGER NOT NULL DEFAULT 0,
+    expenditure_total INTEGER NOT NULL DEFAULT 0, debt INTEGER NOT NULL DEFAULT 0 CHECK(debt>=0),
+    daily_tax_revenue INTEGER NOT NULL DEFAULT 0, last_settlement_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS ministry_budgets (
+    country_code TEXT NOT NULL, ministry_key TEXT NOT NULL, budget_percent REAL NOT NULL DEFAULT 0 CHECK(budget_percent>=0 AND budget_percent<=100),
+    PRIMARY KEY(country_code,ministry_key)
+  );
+  CREATE TABLE IF NOT EXISTS fiscal_ledger (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, entry_type TEXT NOT NULL,
+    amount INTEGER NOT NULL, description TEXT NOT NULL, created_at INTEGER NOT NULL
+  );
 
 `);
 
@@ -2307,6 +2320,13 @@ function advanceWorld() {
       db.prepare(`UPDATE country_economy
         SET food=food+?,wood=wood+?,stone=stone+?,gold=gold+?
         WHERE country_code=?`).run(food,wood,stone,gold,province.owner_country);
+      if(gold>0){
+        db.prepare("INSERT OR IGNORE INTO fiscal_accounts(country_code,last_settlement_at) VALUES(?,?)").run(province.owner_country,timestamp);
+        db.prepare("UPDATE fiscal_accounts SET tax_revenue_total=tax_revenue_total+?,daily_tax_revenue=daily_tax_revenue+? WHERE country_code=?")
+          .run(gold,gold,province.owner_country);
+        db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
+          .run(crypto.randomUUID(),province.owner_country,"revenue",gold,"Recettes fiscales provinciales",timestamp);
+      }
     }
     updateProvinceEconomy.run(
       foodNumerator%6000,
@@ -2316,6 +2336,29 @@ function advanceWorld() {
       province.last_tick_at+steps*60_000,
       province.territory_id
     );
+  }
+  // Daily public spending is financed by the previous 24h of tax receipts.
+  const fiscalRows=db.prepare("SELECT * FROM fiscal_accounts").all();
+  for(const account of fiscalRows){
+    if(timestamp-account.last_settlement_at<86_400_000)continue;
+    const allocations=db.prepare("SELECT * FROM ministry_budgets WHERE country_code=?").all(account.country_code);
+    const totalPercent=allocations.reduce((sum,row)=>sum+row.budget_percent,0);
+    const dailyRevenue=account.daily_tax_revenue;
+    const totalSpend=Math.floor(dailyRevenue*Math.min(100,totalPercent)/100);
+    const treasury=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(account.country_code);
+    const available=Math.max(0,treasury?.gold||0);
+    const paid=Math.min(available,totalSpend);
+    const deficit=totalSpend-paid;
+    const transaction=db.transaction(()=>{
+      if(paid)db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=?").run(paid,account.country_code);
+      db.prepare("UPDATE fiscal_accounts SET expenditure_total=expenditure_total+?,debt=debt+?,daily_tax_revenue=0,last_settlement_at=? WHERE country_code=?")
+        .run(totalSpend,deficit,timestamp,account.country_code);
+      if(totalSpend)db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
+        .run(crypto.randomUUID(),account.country_code,"expenditure",totalSpend,"Dépenses quotidiennes des ministères",timestamp);
+      if(deficit)db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
+        .run(crypto.randomUUID(),account.country_code,"deficit",deficit,"Déficit financé par la dette publique",timestamp);
+    });
+    transaction();
   }
   return getSnapshot();
 }
@@ -2428,6 +2471,9 @@ function getSnapshot() {
   const governmentMinistries=db.prepare("SELECT * FROM government_ministries ORDER BY country_code,ministry_name").all();
   const nationalLaws=db.prepare("SELECT * FROM national_laws ORDER BY proposed_at DESC LIMIT 100").all();
   const nationalLawVotes=db.prepare("SELECT * FROM national_law_votes").all();
+  const fiscalAccounts=db.prepare("SELECT * FROM fiscal_accounts ORDER BY country_code").all();
+  const ministryBudgets=db.prepare("SELECT * FROM ministry_budgets ORDER BY country_code,ministry_key").all();
+  const fiscalLedger=db.prepare("SELECT * FROM fiscal_ledger ORDER BY created_at DESC LIMIT 200").all();
   const provinceEconomies=db.prepare("SELECT * FROM province_economy ORDER BY territory_id").all();
   const naturalResources=db.prepare("SELECT * FROM natural_resource_deposits ORDER BY resource_type,name").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
@@ -2443,7 +2489,7 @@ function getSnapshot() {
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, governmentMinistries, nationalLaws, nationalLawVotes, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, climate, worldMarket, naturalDisasters, naturalResources, cityDemographics, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, provinceEconomies, units, militaryCommanders, militaryIndustry, militaryTechnologies, countryEras, historicalEras: HISTORICAL_ERAS, scientificResearch, researchLabs, scientificTechnologies: SCIENTIFIC_TECHNOLOGIES, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, seaEncounters, fleetPositions, relations, internationalOrganizations, organizationMembers, organizationSanctions, tradeOffers, territories, territoryOccupations, territoryRevolts, territoryGovernance, resistanceMovements, resistanceForces, liberatedGovernments, regionalCouncils, regionalElections, politicalParties, partyMembers, nationalElections, nationalCandidates, nationalGovernments, nationalParliaments, parliamentSeats, parliamentDeputies, governmentMinistries, nationalLaws, nationalLawVotes, fiscalAccounts, ministryBudgets, fiscalLedger, garrisons, structures, cities, cityDistricts, cityDistrictBuildings, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3813,6 +3859,84 @@ const server = http.createServer((req, res) => {
         return json(res,200,{ok:true,buildingId:building.id,costs,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/finance/budget") {
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour gérer le budget national."});
+      if(!db.prepare("SELECT 1 FROM national_governments WHERE country_code=?").get(owner.country_code))return json(res,409,{error:"Un gouvernement élu est nécessaire."});
+      const ministryKey=String(input.ministryKey||"");
+      const percent=Number(input.budgetPercent);
+      const ministry=db.prepare("SELECT 1 FROM government_ministries WHERE country_code=? AND ministry_key=?").get(owner.country_code,ministryKey);
+      if(!ministry)return json(res,404,{error:"Ministère introuvable."});
+      if(!Number.isFinite(percent)||percent<0||percent>100)return json(res,400,{error:"Le budget doit être compris entre 0 et 100 %."});
+      const current=db.prepare("SELECT COALESCE(SUM(budget_percent),0) AS total FROM ministry_budgets WHERE country_code=? AND ministry_key<>?").get(owner.country_code,ministryKey).total;
+      if(current+percent>100.001)return json(res,409,{error:"La somme des budgets ministériels ne peut pas dépasser 100 % des recettes fiscales."});
+      db.prepare("INSERT INTO ministry_budgets(country_code,ministry_key,budget_percent) VALUES(?,?,?) ON CONFLICT(country_code,ministry_key) DO UPDATE SET budget_percent=excluded.budget_percent")
+        .run(owner.country_code,ministryKey,percent);
+      const now=Date.now();db.prepare("INSERT OR IGNORE INTO fiscal_accounts(country_code,last_settlement_at) VALUES(?,?)").run(owner.country_code,now);
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,200,{ok:true,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}});
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/finance/invest") {
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour investir."});
+      if(!db.prepare("SELECT 1 FROM national_governments WHERE country_code=?").get(owner.country_code))return json(res,409,{error:"Un gouvernement élu est nécessaire."});
+      const territoryId=String(input.territoryId||"");
+      const amount=Number(input.amount);
+      if(!Number.isSafeInteger(amount)||amount<100||amount>1000000)return json(res,400,{error:"L’investissement doit être compris entre 100 et 1 000 000 pièces d’or."});
+      const province=db.prepare("SELECT pe.development FROM province_economy pe JOIN territory_control tc ON tc.territory_id=pe.territory_id WHERE pe.territory_id=? AND tc.owner_country=?").get(territoryId,owner.country_code);
+      if(!province)return json(res,404,{error:"Cette province ne fait pas partie de votre pays ou n’a pas de données économiques."});
+      if(province.development>=100)return json(res,409,{error:"Cette province a déjà atteint le niveau maximal de développement."});
+      const treasury=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(owner.country_code);
+      if(!treasury||treasury.gold<amount)return json(res,409,{error:"Trésorerie insuffisante."});
+      const gain=Math.max(1,Math.min(10,Math.floor(amount/1000)));
+      const transaction=db.transaction(()=>{
+        db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=?").run(amount,owner.country_code);
+        db.prepare("UPDATE province_economy SET development=MIN(100,development+?) WHERE territory_id=?").run(gain,territoryId);
+        db.prepare("INSERT INTO fiscal_accounts(country_code,last_settlement_at) VALUES(?,?) ON CONFLICT(country_code) DO NOTHING").run(owner.country_code,Date.now());
+        db.prepare("UPDATE fiscal_accounts SET expenditure_total=expenditure_total+? WHERE country_code=?").run(amount,owner.country_code);
+        db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
+          .run(crypto.randomUUID(),owner.country_code,"investment",amount,"Investissement public dans "+territoryId,Date.now());
+      });
+      transaction();const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,200,{ok:true,developmentGain:gain,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}});
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/finance/debt") {
+    let body="";req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT player_id,country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      if(!owner)return json(res,403,{error:"Connectez-vous pour gérer la dette publique."});
+      if(!db.prepare("SELECT 1 FROM national_governments WHERE country_code=?").get(owner.country_code))return json(res,409,{error:"Un gouvernement élu est nécessaire."});
+      const amount=Number(input.amount),action=String(input.action||"");
+      if(!Number.isSafeInteger(amount)||amount<100||amount>1000000||!["borrow","repay"].includes(action))return json(res,400,{error:"Montant ou opération invalide."});
+      db.prepare("INSERT OR IGNORE INTO fiscal_accounts(country_code,last_settlement_at) VALUES(?,?)").run(owner.country_code,Date.now());
+      const account=db.prepare("SELECT debt FROM fiscal_accounts WHERE country_code=?").get(owner.country_code);
+      const treasury=db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(owner.country_code);
+      if(action==="repay"&&(account.debt<amount||!treasury||treasury.gold<amount))return json(res,409,{error:"Dette ou trésorerie insuffisante pour ce remboursement."});
+      const transaction=db.transaction(()=>{
+        if(action==="borrow"){
+          db.prepare("UPDATE fiscal_accounts SET debt=debt+? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(amount,owner.country_code);
+        }else{
+          db.prepare("UPDATE fiscal_accounts SET debt=debt-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=?").run(amount,owner.country_code);
+        }
+        db.prepare("UPDATE fiscal_accounts SET expenditure_total=expenditure_total+? WHERE country_code=? AND ?='repay'").run(action==="repay"?amount:0,owner.country_code,action);
+        db.prepare("INSERT INTO fiscal_ledger(id,country_code,entry_type,amount,description,created_at) VALUES(?,?,?,?,?,?)")
+          .run(crypto.randomUUID(),owner.country_code,action==="borrow"?"borrowing":"repayment",amount,action==="borrow"?"Emprunt public":"Remboursement de la dette",Date.now());
+      });
+      transaction();const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,200,{ok:true,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Données invalides."});}});
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/laws/propose") {
