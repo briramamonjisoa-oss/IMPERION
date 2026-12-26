@@ -345,6 +345,9 @@ for(const [column,definition] of [
   }
 }
 
+const cityColumns=db.prepare("PRAGMA table_info(cities)").all().map(column=>column.name);
+if(!cityColumns.includes("happiness"))db.exec("ALTER TABLE cities ADD COLUMN happiness INTEGER NOT NULL DEFAULT 65 CHECK(happiness BETWEEN 0 AND 100)");
+
 const diplomacyColumns = db.prepare("PRAGMA table_info(diplomacy)").all().map(column => column.name);
 if (!diplomacyColumns.includes("resolved_at")) {
   db.exec("ALTER TABLE diplomacy ADD COLUMN resolved_at INTEGER");
@@ -513,7 +516,7 @@ const BUILDINGS = {
   coal_mine: { label: "Mine de charbon", cost: { wood: 45, stone: 35 }, duration: 120, production: { coal: 5 } },
   oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 } },
   market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
-  house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
+  house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500, requiresTerritory: true },
   town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
@@ -1423,15 +1426,22 @@ function advanceWorld() {
       continue;
     }
     const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(city.country_code);
-    const population=db.prepare("SELECT population,happiness FROM country_population WHERE country_code=?").get(city.country_code);
-    const housing=db.prepare("SELECT COALESCE(SUM(CASE building_type WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity FROM construction WHERE country_code=? AND completed=1").get(city.country_code).capacity;
-    const fed=(economy?.food||0)>Math.ceil((population?.population||0)/1000)*3*hours;
-    const rate=fed?Math.max(1,Math.floor(city.population*(0.003+(city.prosperity/10000)))):0;
-    const growth=Math.min(rate*hours,Math.max(0,5000+housing-city.population));
+    const housing=db.prepare(`SELECT COALESCE(SUM(CASE building_type
+      WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity
+      FROM buildings WHERE territory_id=? AND durability>0`).get(city.territory_id).capacity;
+    const capacity=5000+housing;
+    const consumption=Math.ceil(city.population/1000)*2*hours;
+    const fed=(economy?.food||0)>=consumption;
+    if(consumption>0)db.prepare("UPDATE country_economy SET food=MAX(0,food-?) WHERE country_code=?").run(consumption,city.country_code);
+    const room=Math.max(0,capacity-city.population);
+    const rate=fed?Math.max(1,Math.floor(city.population*(0.001+city.prosperity/50000+(city.happiness||65)/50000))):0;
+    const growth=Math.min(rate*hours,room);
     const nextPopulation=city.population+growth;
     const nextLevel=nextPopulation>=100000?5:nextPopulation>=25000?4:nextPopulation>=5000?3:nextPopulation>=1500?2:1;
-    db.prepare("UPDATE cities SET population=?,level=?,prosperity=MAX(0,MIN(100,prosperity+?)),last_growth_at=? WHERE id=?")
-      .run(nextPopulation,nextLevel,fed?Math.min(2,hours):-Math.min(5,hours),city.last_growth_at+hours*3_600_000,city.id);
+    const nextHappiness=Math.max(10,Math.min(100,(city.happiness||65)+(fed?Math.min(2,hours):-Math.min(4,hours))-(room===0?Math.min(2,hours):0)));
+    const prosperityChange=nextHappiness>=70?Math.min(2,hours):nextHappiness<40?-Math.min(3,hours):0;
+    db.prepare("UPDATE cities SET population=?,level=?,happiness=?,prosperity=MAX(0,MIN(100,prosperity+?)),last_growth_at=? WHERE id=?")
+      .run(nextPopulation,nextLevel,nextHappiness,prosperityChange,city.last_growth_at+hours*3_600_000,city.id);
     if(nextLevel>city.level)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.level_up',?,?)")
       .run(JSON.stringify({cityId:city.id,name:city.name,level:nextLevel,population:nextPopulation}),timestamp);
   }
