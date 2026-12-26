@@ -6,4 +6,14 @@ function assessPoliticalCrisis(legitimacy, stability) {
   return null;
 }
 
-module.exports = { assessPoliticalCrisis };
+function assessPoliticalUpheaval(legitimacy, stability) {
+  const l = Number(legitimacy);
+  const s = Number(stability);
+  if (!Number.isFinite(l) || !Number.isFinite(s)) return null;
+  if (s <= 8 && l <= 20) return "civil_war";
+  if (l <= 10) return "revolution";
+  if (s <= 10) return "coup";
+  return null;
+}
+
+module.exports = { assessPoliticalCrisis, assessPoliticalUpheaval };
