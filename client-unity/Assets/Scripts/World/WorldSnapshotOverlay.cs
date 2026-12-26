@@ -361,7 +361,7 @@ namespace Imperion.Client
 
         private bool IsPointerOverCommandPanel()
         {
-            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 390f;
+            return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 430f;
         }
 
         private async Task SendMoveOrderAsync(string groupId, float x, float y)
@@ -381,6 +381,32 @@ namespace Imperion.Client
             {
                 statusMessage = exception.Message;
                 Debug.LogWarning("IMPERION movement order failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
+        private async Task DeploySelectedGroupToGarrisonAsync(int quantity)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedGroupId) ||
+                string.IsNullOrEmpty(WorldTerritoryOverlay.SelectedTerritoryId))
+                return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.DeployGarrisonAsync(selectedGroupId, WorldTerritoryOverlay.SelectedTerritoryId, quantity);
+                statusMessage = quantity == 1
+                    ? "Un soldat a rejoint la garnison de la province sélectionnée."
+                    : quantity + " soldats ont rejoint la garnison de la province sélectionnée.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION garrison deployment failed: " + exception.Message);
             }
             finally
             {
@@ -447,7 +473,7 @@ namespace Imperion.Client
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 370f), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16f, 16f, 390f, 410f), GUI.skin.box);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
             GUILayout.BeginHorizontal();
@@ -468,6 +494,14 @@ namespace Imperion.Client
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
                     ? "Prête à recevoir un ordre."
                     : "Unité étrangère : commande indisponible.");
+                if (countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant() &&
+                    selectedGroupQuantity > 0 && !string.IsNullOrEmpty(WorldTerritoryOverlay.SelectedTerritoryId))
+                {
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Garnisonner 1")) _ = DeploySelectedGroupToGarrisonAsync(1);
+                    if (GUILayout.Button("Transférer tout")) _ = DeploySelectedGroupToGarrisonAsync(selectedGroupQuantity);
+                    GUILayout.EndHorizontal();
+                }
             }
             if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId) && selectedGroupInBattle)
             {
