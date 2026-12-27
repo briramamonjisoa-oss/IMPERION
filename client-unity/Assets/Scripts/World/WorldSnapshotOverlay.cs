@@ -16,6 +16,8 @@ namespace Imperion.Client
         {
             public UnitGroup[] units;
             public FleetPosition[] fleetPositions;
+            public AirWing[] airWings;
+            public AirOrder[] airOrders;
             public NavalBattle[] navalBattles;
             public Battle[] battles;
             public BattleCityEntry[] battleCityEntries;
@@ -240,6 +242,26 @@ namespace Imperion.Client
             public long updated_at;
         }
 
+        [Serializable] private sealed class AirWing
+        {
+            public string id;
+            public string country_code;
+            public string city_id;
+            public string aircraft_type;
+            public int quantity;
+            public int health;
+            public float fuel;
+        }
+
+        [Serializable] private sealed class AirOrder
+        {
+            public string id;
+            public string wing_id;
+            public string mission;
+            public string status;
+            public long completes_at;
+        }
+
         [Serializable] private sealed class FleetPosition
         {
             public string fleetId;
@@ -303,6 +325,7 @@ namespace Imperion.Client
         private Economy playerEconomy;
         private Population playerPopulation;
         private readonly List<City> playerCities = new List<City>();
+        private readonly List<AirWing> playerAirWings = new List<AirWing>();
         private readonly List<Construction> playerConstructions = new List<Construction>();
         private readonly List<Recruitment> playerRecruitments = new List<Recruitment>();
         private readonly List<UnitGroup> playerVillagers = new List<UnitGroup>();
@@ -484,6 +507,10 @@ namespace Imperion.Client
             playerEconomy = null;
             playerPopulation = null;
             playerCities.Clear();
+            playerAirWings.Clear();
+            if (snapshot.airWings != null)
+                foreach (AirWing wing in snapshot.airWings)
+                    if (wing.country_code == countryCode) playerAirWings.Add(wing);
             playerConstructions.Clear();
             playerRecruitments.Clear();
             playerVillagers.Clear();
@@ -775,6 +802,24 @@ namespace Imperion.Client
             foreach (ConstructionWorker worker in playerConstructionWorkers)
                 if (worker.group_id == groupId) return worker;
             return null;
+        }
+
+        private async Task BuildAirWingAsync(string aircraftType, int quantity)
+        {
+            if (sendingOrder || !countryClaimed || playerCities.Count == 0) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.BuildAirWingAsync(playerCities[0].id, aircraftType, quantity);
+                statusMessage = "Escadrille en formation : " + aircraftType + " ×" + quantity + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION air wing construction failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
         }
 
         private async Task BuildNavalFleetAsync(string shipType, int quantity)
@@ -1535,6 +1580,27 @@ namespace Imperion.Client
                 if (GUILayout.Button("Chars ×1")) _ = RecruitUnitAsync("tank", 1);
                 GUILayout.EndHorizontal();
                 GUILayout.Space(5f);
+                GUILayout.Space(5f);
+                GUILayout.Label("AVIATION — BASE AÉRIENNE");
+                if (playerCities.Count == 0)
+                    GUILayout.Label("Une ville et une base aérienne sont nécessaires.");
+                else
+                {
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Chasseur")) _ = BuildAirWingAsync("fighter", 1);
+                    if (GUILayout.Button("Bombardier")) _ = BuildAirWingAsync("bomber", 1);
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Hélicoptère")) _ = BuildAirWingAsync("helicopter", 1);
+                    if (GUILayout.Button("Chasseur à réaction")) _ = BuildAirWingAsync("jet_fighter", 1);
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Bombardier stratégique")) _ = BuildAirWingAsync("strategic_bomber", 1);
+                    if (GUILayout.Button("Drone")) _ = BuildAirWingAsync("drone", 1);
+                    GUILayout.EndHorizontal();
+                    foreach (AirWing wing in playerAirWings)
+                        GUILayout.Label(wing.aircraft_type + " ×" + wing.quantity + " · carburant " + Mathf.RoundToInt(wing.fuel) + "%");
+                }
                 GUILayout.Label("FLOTTE — CHANTIER NAVAL");
                 if (playerCities.Count == 0)
                     GUILayout.Label("Fondez une ville pour construire une flotte.");
