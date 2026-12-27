@@ -136,3 +136,21 @@ test("military corps creation validates ownership, proximity and idle status and
   assert.match(hud, /CreateFormationAsync/);
   assert.match(hud, /formation_name/);
 });
+
+
+test("military corps movement issues validated land routes to every member group", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /url\.pathname === "\/api\/formation\/order"/);
+  assert.match(server, /military_formation_members m JOIN unit_groups u/);
+  assert.match(server, /landRouter\.buildRoute\(\{x:group\.x,y:group\.y\},\{x,y\}\)/);
+  assert.match(server, /Aucun itinéraire terrestre praticable pour tous les groupes/);
+  assert.match(server, /military\.formation_order/);
+  assert.match(server, /INSERT INTO unit_orders/);
+  assert.match(api, /OrderMilitaryFormationAsync/);
+  assert.match(api, /\/api\/formation\/order/);
+  assert.match(hud, /selectedFormationId/);
+  assert.match(hud, /SendFormationMoveOrderAsync/);
+  assert.match(hud, /OrderMilitaryFormationAsync/);
+});
