@@ -2623,6 +2623,8 @@ const server = http.createServer((req, res) => {
         const spec=NAVAL_SHIPS[input.shipType];
         const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner?.country_code);
         if(!owner||!spec||!city)return json(res,400,{error:"Port ou navire invalide"});
+        const protectorate=db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1").get(owner.country_code,Date.now());
+        if(protectorate)return json(res,403,{error:"Votre pays est sous protectorat : la construction de flottes militaires est suspendue jusqu'à la fin du traité."});
         const shipyard=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='shipyard' AND durability>0").get(owner.country_code,city.territory_id);
         if(!shipyard)return json(res,409,{error:"Un chantier naval opérationnel est requis dans cette ville"});
         if(spec.requiredTech&&!getCompletedTechIds(owner.country_code).includes(spec.requiredTech))
