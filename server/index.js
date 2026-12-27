@@ -2226,8 +2226,35 @@ function getSnapshot() {
   const militaryOperations=db.prepare("SELECT * FROM military_operations ORDER BY created_at DESC").all().map(operation=>{
     const territory=territories.find(item=>item.territory_id===operation.target_territory_id);
     const achieved=territory&&territory.owner_country===operation.country_code;
-    if(achieved&&operation.status==='in_progress')db.prepare("UPDATE military_operations SET status='completed',progress=100,completed_at=? WHERE id=? AND status='in_progress'").run(Date.now(),operation.id);
-    return {...operation,status:achieved?'completed':operation.status,progress:achieved?100:operation.progress};
+    let status=operation.status,progress=Number(operation.progress)||0;
+    if(achieved&&status==='in_progress'){
+      status='completed';progress=100;
+      db.prepare("UPDATE military_operations SET status='completed',progress=100,completed_at=? WHERE id=? AND status='in_progress'").run(Date.now(),operation.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.operation_completed',?,?)").run(JSON.stringify({operationId:operation.id,armyId:operation.army_id,countryCode:operation.country_code,targetTerritoryId:operation.target_territory_id}),Date.now());
+    } else if(status==='in_progress'){
+      const stillAtWar=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1").get(operation.country_code,operation.target_country,operation.target_country,operation.country_code);
+      const groups=db.prepare("SELECT DISTINCT u.id,u.x,u.y FROM military_army_members am JOIN military_division_members dm ON dm.division_id=am.division_id JOIN military_formation_members fm ON fm.formation_id=dm.formation_id JOIN unit_groups u ON u.id=fm.group_id WHERE am.army_id=? AND u.country_code=? AND u.quantity>0").all(operation.army_id,operation.country_code);
+      if(!stillAtWar||territory?.owner_country!==operation.target_country||groups.length<2){
+        status='failed';
+        db.prepare("UPDATE military_operations SET status='failed' WHERE id=? AND status='in_progress'").run(operation.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.operation_failed',?,?)").run(JSON.stringify({operationId:operation.id,armyId:operation.army_id,countryCode:operation.country_code,reason:!stillAtWar?'war_ended':territory?.owner_country!==operation.target_country?'target_changed_hands':'army_unavailable'}),Date.now());
+      } else {
+        const orders=db.prepare("SELECT group_id,status,path_json,path_progress FROM unit_orders WHERE group_id IN (SELECT u.id FROM military_army_members am JOIN military_division_members dm ON dm.division_id=am.division_id JOIN military_formation_members fm ON fm.formation_id=dm.formation_id JOIN unit_groups u ON u.id=fm.group_id WHERE am.army_id=? AND u.country_code=?)").all(operation.army_id,operation.country_code);
+        const byGroup=new Map(orders.map(order=>[order.group_id,order]));
+        const ratios=groups.map(group=>{
+          const order=byGroup.get(group.id);
+          if(!order)return 0;
+          if(order.status==='arrived')return 1;
+          if(order.status!=='moving')return 0;
+          let route=[];try{route=JSON.parse(order.path_json||'[]')}catch{}
+          const total=route.length>1?landRouter.routeCost(route):0;
+          return total>0?Math.max(0,Math.min(1,(Number(order.path_progress)||0)/total)):0;
+        });
+        progress=Math.round(ratios.reduce((sum,value)=>sum+value,0)/ratios.length*100);
+        if(progress!==operation.progress)db.prepare("UPDATE military_operations SET progress=? WHERE id=? AND status='in_progress'").run(progress,operation.id);
+      }
+    }
+    return {...operation,status,progress};
   });
   const warGoals = db.prepare("SELECT * FROM war_goals WHERE status!='cancelled' ORDER BY created_at DESC").all().map(goal => {
     const result = calculateWarGoalProgress(goal, { territories, units });
