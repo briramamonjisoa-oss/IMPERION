@@ -172,25 +172,6 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   });
   assert.equal(authenticatedSnapshot.type, "world:snapshot");
 
-  const expiringSocket = new WebSocket(playerSocketUrl, {
-    headers: { authorization: "Bearer " + account.token }
-  });
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Timed out opening expiring player stream")), 5000);
-    expiringSocket.once("message", () => { clearTimeout(timer); resolve(); });
-    expiringSocket.once("error", error => { clearTimeout(timer); reject(error); });
-  });
-  const testDatabase = new Database(path.join(tempDir, "test.sqlite"));
-  const tokenHash = crypto.createHash("sha256").update(account.token).digest("hex");
-  testDatabase.prepare("UPDATE auth_sessions SET expires_at=? WHERE token_hash=?").run(Date.now() - 1, tokenHash);
-  testDatabase.close();
-  const expiredSocketCode = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Expired player stream remained connected")), 7000);
-    expiringSocket.once("close", code => { clearTimeout(timer); resolve(code); });
-    expiringSocket.once("error", error => { clearTimeout(timer); reject(error); });
-  });
-  assert.equal(expiredSocketCode, 4001);
-
   // The world feed must publish a committed territory claim to connected clients.
   const socket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
   const receive = () => new Promise((resolve, reject) => {
@@ -269,6 +250,25 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     });
   });
   assert.equal(revokedSocketCode, 4001);
+
+  const expiringSocket = new WebSocket(playerSocketUrl, {
+    headers: { authorization: "Bearer " + rivalGuest.token }
+  });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out opening expiring player stream")), 5000);
+    expiringSocket.once("message", () => { clearTimeout(timer); resolve(); });
+    expiringSocket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  const testDatabase = new Database(path.join(tempDir, "test.sqlite"));
+  const tokenHash = crypto.createHash("sha256").update(rivalGuest.token).digest("hex");
+  testDatabase.prepare("UPDATE auth_sessions SET expires_at=? WHERE token_hash=?").run(Date.now() - 1, tokenHash);
+  testDatabase.close();
+  const expiredSocketCode = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Expired player stream remained connected")), 7000);
+    expiringSocket.once("close", code => { clearTimeout(timer); resolve(code); });
+    expiringSocket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  assert.equal(expiredSocketCode, 4001);
   const revokedClaim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(revokedClaim.status, 401);
 });
