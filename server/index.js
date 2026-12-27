@@ -2004,7 +2004,8 @@ const server = http.createServer((req, res) => {
             const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
               .run(reparationsGold,target,reparationsGold);
             if (debit.changes !== 1) return false;
-            db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(reparationsGold,owner.country_code);
+            const credit = db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(reparationsGold,owner.country_code);
+            if (credit.changes !== 1) throw new Error("Le compte économique du pays bénéficiaire est introuvable.");
           }
           db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
             .run(owner.country_code,target,target,owner.country_code);
@@ -2045,8 +2046,9 @@ const server = http.createServer((req, res) => {
                 insufficientReparations = true;
                 return false;
               }
-              db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?")
+              const credit = db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?")
                 .run(proposal.reparations_gold,proposal.from_country);
+              if (credit.changes !== 1) throw new Error("Le compte économique du pays bénéficiaire est introuvable.");
             }
             db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
               .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
