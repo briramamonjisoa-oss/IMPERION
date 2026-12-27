@@ -12,17 +12,17 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Reject pause and player-facing speed controls.
 - [x] Define direct real-time RTS combat.
 - [x] Define historical progression from Antiquity to future technologies.
-- [ ] Select the final engine and client platform.
-- [ ] Select hosting, database, and networking technologies.
+- [x] Select Unity 2022.3 LTS as the PC-first final game client; the browser prototype remains a reference build.
+- [x] Establish the server foundation: Node.js, SQLite persistence, HTTP command API, and authenticated WebSocket snapshots (production hosting/provider and operations remain TODO).
 
 ## Phase 1 — World prototype
 - [x] Create an early browser prototype with a procedural map.
 - [x] Add basic terrain types and visible relief.
 - [x] Add a village, resource counters, and a selectable/movable villager.
-- [ ] Define geographic data for countries, territories, regions, and borders.
-- [ ] Import and validate a real-world map dataset.
-- [ ] Define map scale, coordinate system, and camera behavior.
-- [ ] Prototype terrain-aware pathfinding.
+- [x] Define the real-world country/province geography using the protected, validated repository datasets.
+- [x] Import and validate the protected Natural Earth country, administrative-region, and populated-place datasets.
+- [x] Define the equirectangular longitude/latitude map scale and orthographic strategic camera controls.
+- [x] Prototype server-side A* land routing against the coastline mask with provisional rough-terrain movement costs; verified elevation and river integration remain TODO.
 
 ## Phase 2 — Online foundation
 - [x] Create the authoritative Node.js game server (local prototype; production hosting remains TODO).
