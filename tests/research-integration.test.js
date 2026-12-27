@@ -303,7 +303,9 @@ test("military convoy escorts are assigned, move with the convoy and screen weak
   assert.match(server, /ALTER TABLE military_convoys ADD COLUMN escort_group_id TEXT/);
   assert.match(server, /input\.escortGroupId/);
   assert.match(server, /UPDATE unit_groups SET x=\?,y=\? WHERE id=\?/);
-  assert.match(server, /canEscortRepel\(escort\.unit_type,escort\.quantity,enemy\.unit_type,enemy\.quantity\)/);
+  assert.match(server, /resolveConvoyEscort\(escort,nearbyThreats\)/);
+  assert.match(server, /const nearbyThreats=\[\]/);
+  assert.match(convoy, /function resolveConvoyEscort/);
   assert.match(server, /Ce groupe escorte actuellement un convoi/);
   assert.match(convoy, /function canEscortRepel/);
   assert.match(unityApi, /escortGroupId = escortGroupId/);
