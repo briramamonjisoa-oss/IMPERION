@@ -86,6 +86,11 @@ namespace Imperion.Client
         {
             // Awake order is not guaranteed when components are added at runtime.
             if (api == null) api = GetComponent<ImperionApiClient>();
+            if (api != null)
+            {
+                endpoint = api.BaseUrl + "/api/map/territories";
+                worldEndpoint = api.BaseUrl + "/api/world";
+            }
             StartCoroutine(RefreshTerritories());
         }
 
