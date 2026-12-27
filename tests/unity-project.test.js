@@ -63,3 +63,14 @@ test("Unity multiplayer HUD detects stale snapshots and falls back to HTTP polli
   assert.match(hud, /Synchronisation de secours/);
   assert.match(hud, /Dernière mise à jour/);
 });
+
+
+test("Unity selected army panel displays its active order type and destination", () => {
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(hud, /selectedOrderDetails/);
+  assert.match(hud, /Ordre : /);
+  assert.match(hud, /destination /);
+  assert.match(hud, /order\.target_x\.ToString\("F2"\)/);
+  assert.match(hud, /order\.target_y\.ToString\("F2"\)/);
+  assert.match(hud, /selectedOrderActive && !string\.IsNullOrEmpty\(selectedOrderDetails\)/);
+});
