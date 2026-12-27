@@ -3448,6 +3448,56 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/unit-merge") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const target = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.targetGroupId);
+        const source = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.sourceGroupId);
+        if (!owner || !target || !source || target.id === source.id ||
+            target.country_code !== owner.country_code || source.country_code !== owner.country_code)
+          return json(res,403,{error:"Les deux armées doivent appartenir à votre pays"});
+        if (target.unit_type !== source.unit_type)
+          return json(res,409,{error:"Seules deux armées du même type peuvent être regroupées"});
+        if (target.quantity + source.quantity > 10000)
+          return json(res,400,{error:"Le groupe dépasserait la limite de 10 000 soldats"});
+        const distance=Math.hypot(target.x-source.x,target.y-source.y);
+        if (distance > 1)
+          return json(res,409,{error:"Les deux armées doivent être à moins d'une unité de carte l'une de l'autre"});
+        for (const group of [target,source]) {
+          if (db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?) LIMIT 1").get(group.id,group.id))
+            return json(res,409,{error:"Une armée engagée dans une bataille ne peut pas être regroupée"});
+          if (db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving' LIMIT 1").get(group.id))
+            return json(res,409,{error:"Les deux armées doivent être à l'arrêt"});
+          if (db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering' LIMIT 1").get(group.id))
+            return json(res,409,{error:"Une armée affectée au travail ne peut pas être regroupée"});
+          if (db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit' LIMIT 1").get(group.id))
+            return json(res,409,{error:"Une armée escortant un convoi ne peut pas être regroupée"});
+        }
+        const total=target.quantity+source.quantity;
+        const morale=(target.morale*target.quantity+source.morale*source.quantity)/total;
+        const x=(target.x*target.quantity+source.x*source.quantity)/total;
+        const y=(target.y*target.quantity+source.y*source.quantity)/total;
+        const timestamp=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_groups SET quantity=?,morale=?,x=?,y=? WHERE id=?")
+            .run(total,morale,x,y,target.id);
+          db.prepare("DELETE FROM unit_groups WHERE id=?").run(source.id);
+          db.prepare("DELETE FROM battle_group_orders WHERE group_id=?").run(source.id);
+          db.prepare("DELETE FROM battle_special_orders WHERE group_id=?").run(source.id);
+          db.prepare("DELETE FROM battle_assault_orders WHERE group_id=?").run(source.id);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('unit.groups_merged',?,?)")
+            .run(JSON.stringify({countryCode:owner.country_code,targetGroupId:target.id,removedGroupId:source.id,unitType:target.unit_type,quantity:total,sourceQuantity:source.quantity,targetQuantity:target.quantity}),timestamp);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,groupId:target.id,quantity:total,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/unit-split") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
