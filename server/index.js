@@ -2663,7 +2663,7 @@ const server = http.createServer((req, res) => {
         const input=JSON.parse(body||"{}");
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const spec=getAircraft(input.aircraftType);
-        const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner?.country_code);
+        const city=owner?(input.cityId?db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner.country_code):db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='airbase' AND b.durability>0 WHERE c.country_code=? ORDER BY c.population DESC LIMIT 1").get(owner.country_code)):null;
         if(!owner||!spec||!city)return json(res,400,{error:"Base ou aéronef invalide"});
         const protectorate=db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1").get(owner.country_code,Date.now());
         if(protectorate)return json(res,403,{error:"Votre pays est sous protectorat : les opérations aériennes militaires sont suspendues."});
