@@ -2033,10 +2033,21 @@ const server = http.createServer((req, res) => {
         if(!owner)return json(res,403,{error:"Joueur introuvable"});
         const proposal=db.prepare("SELECT * FROM diplomacy WHERE id=? AND status='pending'").get(input.proposalId);
         if(!proposal||proposal.to_country!==owner.country_code)return json(res,403,{error:"Proposition introuvable ou non destinée à votre pays"});
+        let insufficientReparations = false;
         const resolve=db.transaction(()=>{
           const pending=db.prepare("SELECT id FROM diplomacy WHERE id=? AND status='pending'").get(proposal.id);
           if(!pending)return false;
           if(input.accept===true){
+            if (proposal.relation === "peace" && proposal.reparations_gold > 0) {
+              const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
+                .run(proposal.reparations_gold,proposal.to_country,proposal.reparations_gold);
+              if (debit.changes !== 1) {
+                insufficientReparations = true;
+                return false;
+              }
+              db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?")
+                .run(proposal.reparations_gold,proposal.from_country);
+            }
             db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
               .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
             const resolvedAt = Date.now();
@@ -2047,10 +2058,10 @@ const server = http.createServer((req, res) => {
             db.prepare("UPDATE diplomacy SET status='rejected',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
           }
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
-            .run(input.accept===true?"diplomacy.accepted":"diplomacy.rejected",JSON.stringify({id:proposal.id,from:proposal.from_country,to:proposal.to_country,relation:proposal.relation}),Date.now());
+            .run(input.accept===true?"diplomacy.accepted":"diplomacy.rejected",JSON.stringify({id:proposal.id,from:proposal.from_country,to:proposal.to_country,relation:proposal.relation,reparationsGold:proposal.reparations_gold||0}),Date.now());
           return true;
         });
-        if(!resolve())return json(res,409,{error:"Cette proposition a déjà été traitée"});
+        if(!resolve())return json(res,409,{error:insufficientReparations ? "Votre pays ne possède pas assez d'or pour payer les réparations." : "Cette proposition a déjà été traitée"});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,accepted:input.accept,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
