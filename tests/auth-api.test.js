@@ -320,12 +320,19 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(dbAfterRejectedReparations.prepare("SELECT status FROM diplomacy WHERE id='test-unaffordable-reparations'").get().status, "pending");
   dbAfterRejectedReparations.close();
 
-  // A client cannot impersonate another player by supplying their ID in a request body.
+  // The bearer token determines ownership; a spoofed playerId in the body is ignored.
+  const dbForSpoofCheck = new Database(path.join(tempDir, "test.sqlite"));
+  dbForSpoofCheck.prepare("UPDATE country_economy SET food=10000,wood=10000,stone=10000,gold=10000,iron=10000,coal=10000,oil=10000 WHERE country_code='US'").run();
+  dbForSpoofCheck.close();
   const spoofedConstruction = await post("/api/construction", {
     playerId: guestId,
     buildingType: "farm"
   }, rivalGuest.token);
-  assert.equal(spoofedConstruction.status, 400);
+  assert.equal(spoofedConstruction.status, 201);
+  const spoofedConstructionResult = await spoofedConstruction.json();
+  const dbAfterSpoofCheck = new Database(path.join(tempDir, "test.sqlite"));
+  assert.equal(dbAfterSpoofCheck.prepare("SELECT country_code FROM construction WHERE id=?").get(spoofedConstructionResult.constructionId).country_code, "US");
+  dbAfterSpoofCheck.close();
 
   // WebSocket accepts heartbeat messages but never executes client-supplied game commands.
   const heartbeatSocket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
