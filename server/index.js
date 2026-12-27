@@ -970,11 +970,11 @@ function advanceAI(timestamp) {
       advancedMilitaryCandidates.push("tank");
     if (personality === "industrial" && aiCompletedTechIds.includes("industrial_chemistry") && canAffordUnit("musket"))
       advancedMilitaryCandidates.push("musket");
-    const preferredUnit=advancedMilitaryCandidates[0] ||
+    const preferredUnit=advancedMilitaryCandidates[0] || (
       atWar&&enemyFortified&&aiCompletedTechIds.includes("iron_working")&&canAffordUnit("siege")&&(armyCounts.siege||0)<2?"siege":
       atWar&&personality==="military"&&economy.gold>=100?"cavalry":
       personality==="industrial"&&economy.wood>=100?"archer":
-      personality==="balanced"&&economy.wood>=80?"archer":"infantry";
+      personality==="balanced"&&economy.wood>=80?"archer":"infantry");
     const unitSpec=UNITS[preferredUnit];
     const unitTarget=["siege","trebuchet"].includes(preferredUnit)?2:atWar?24:12;
     const preferredCount=armyCounts[preferredUnit]||0;
