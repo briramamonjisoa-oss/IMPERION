@@ -115,3 +115,24 @@ test("army regrouping is server-authoritative and exposed for nearby compatible 
   assert.match(hud, /Regrouper /);
   assert.match(hud, /MergeSelectedArmiesAsync/);
 });
+
+
+test("military corps creation validates ownership, proximity and idle status and is visible only to its owner", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_formations/);
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_formation_members/);
+  assert.match(server, /url\.pathname === "\/api\/formation\/create"/);
+  assert.match(server, /ids\.length<2\|\|ids\.length>12/);
+  assert.match(server, /groups\.some\(group=>Math\.hypot\(group\.x-origin\.x,group\.y-origin\.y\)>2\.5\)/);
+  assert.match(server, /military\.formation_created/);
+  assert.match(server, /AS formation_name/);
+  assert.match(reconnaissance, /formations: \(snapshot\.formations \|\| \[\]\)\.filter\(formation => formation\.country_code === countryCode\)/);
+  assert.match(api, /CreateMilitaryFormationAsync/);
+  assert.match(api, /\/api\/formation\/create/);
+  assert.match(hud, /CRÉER UN CORPS D’ARMÉE/);
+  assert.match(hud, /CreateFormationAsync/);
+  assert.match(hud, /formation_name/);
+});
