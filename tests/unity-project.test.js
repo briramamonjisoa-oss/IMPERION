@@ -154,3 +154,26 @@ test("military corps movement issues validated land routes to every member group
   assert.match(hud, /SendFormationMoveOrderAsync/);
   assert.match(hud, /OrderMilitaryFormationAsync/);
 });
+
+
+test("corps generals are persistent, owner-private, gain battle experience and improve combat leadership", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_generals/);
+  assert.match(server, /url\.pathname === "\/api\/general\/appoint"/);
+  assert.match(server, /military\.general_appointed/);
+  assert.match(server, /experience=experience\+10/);
+  assert.match(server, /level=MIN\(10,1\+CAST\(\(experience\+10\)\/100 AS INTEGER\)\)/);
+  assert.match(server, /command_rating=MIN\(5,1\+CAST\(\(experience\+10\)\/250 AS INTEGER\)\)/);
+  assert.match(server, /attackerGeneralBonus\.attack/);
+  assert.match(server, /defenderGeneralBonus\.defense/);
+  assert.match(reconnaissance, /generals: \(snapshot\.generals \|\| \[\]\)\.filter\(general => general\.country_code === countryCode\)/);
+  assert.match(api, /AppointGeneralAsync/);
+  assert.match(api, /\/api\/general\/appoint/);
+  assert.match(hud, /MilitaryGeneral\[\] generals/);
+  assert.match(hud, /AppointGeneralToSelectedFormationAsync/);
+  assert.match(hud, /Nommer ce général/);
+  assert.match(hud, /GeneralSpecialtyCode/);
+});
