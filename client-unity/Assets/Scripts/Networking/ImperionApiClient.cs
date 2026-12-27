@@ -361,6 +361,11 @@ namespace Imperion.Client
                 JsonUtility.ToJson(new ClaimCountryRequest { countryCode = countryCode }),
                 true);
             ClaimedCountryCode = countryCode == null ? null : countryCode.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(ClaimedCountryCode))
+                PlayerPrefs.DeleteKey("imperion.session.country");
+            else
+                PlayerPrefs.SetString("imperion.session.country", ClaimedCountryCode);
+            PlayerPrefs.Save();
             return response;
         }
 
