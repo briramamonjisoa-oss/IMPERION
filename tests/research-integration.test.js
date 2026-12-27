@@ -206,3 +206,15 @@ test("naval interception validates the attacking fleet using its owner country",
   assert.match(server, /SELECT \* FROM naval_fleets WHERE id=\? AND country_code=\?"/);
   assert.doesNotMatch(server, /country_code=\? undefined/);
 });
+
+
+test("industrial chemistry unlocks field artillery for players and AI armies", () => {
+  const research = fs.readFileSync(path.join(root, "server/research.js"), "utf8");
+  assert.match(research, /id: "industrial_chemistry"[^\n]*unlocks: \["artillery"\]/);
+  assert.match(server, /artillery: \{ label: "Artillerie de campagne"/);
+  assert.match(server, /artillery:14/);
+  assert.match(server, /advancedMilitaryCandidates\.push\("artillery"\)/);
+  assert.match(server, /artillery:\["attack","defend","hold","bombard","retreat"\]/);
+  assert.match(unityHud, /RecruitUnitAsync\("artillery", 1\)/);
+  assert.match(unityHud, /selectedGroupType == "artillery"/);
+});
