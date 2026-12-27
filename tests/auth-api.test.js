@@ -371,6 +371,41 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(pong.type, "pong");
   heartbeatSocket.close();
 
+  // Urban street movement is available only to the authenticated country and its engaged squad.
+  const urbanDb = new Database(path.join(tempDir, "test.sqlite"));
+  urbanDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run("urban-fr-group","FR","infantry",24,0,0,90,Date.now());
+  urbanDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run("urban-us-group","US","infantry",24,1,1,90,Date.now());
+  urbanDb.prepare("INSERT INTO battles(id,attacker_group_id,defender_group_id,attacker_country,defender_country,territory_id,x,y,status,started_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run("urban-test-battle","urban-fr-group","urban-us-group","FR","US",null,0,0,"active",Date.now());
+  urbanDb.prepare("INSERT INTO battle_city_entries(battle_id,attacker_country,method,progress,status,updated_at) VALUES(?,?,?,?,?,?)")
+    .run("urban-test-battle","FR","breach",100,"inside_city",Date.now());
+  urbanDb.prepare("INSERT INTO battle_urban_positions(battle_id,group_id,country_code,current_node,updated_at) VALUES(?,?,?,?,?)")
+    .run("urban-test-battle","urban-fr-group","FR","street-0-2",Date.now());
+  urbanDb.prepare("INSERT INTO battle_urban_positions(battle_id,group_id,country_code,current_node,updated_at) VALUES(?,?,?,?,?)")
+    .run("urban-test-battle","urban-us-group","US","street-4-2",Date.now());
+  urbanDb.close();
+
+  const unauthorizedUrbanMove = await post("/api/battle/urban-move", {
+    battleId: "urban-test-battle",
+    groupId: "urban-fr-group",
+    targetNodeId: "street-2-2"
+  }, rivalGuest.token);
+  assert.equal(unauthorizedUrbanMove.status, 403);
+  const validUrbanMove = await post("/api/battle/urban-move", {
+    battleId: "urban-test-battle",
+    groupId: "urban-fr-group",
+    targetNodeId: "street-2-2"
+  }, account.token);
+  assert.equal(validUrbanMove.status, 200);
+  const urbanAfterMove = new Database(path.join(tempDir, "test.sqlite"));
+  const urbanOrder = urbanAfterMove.prepare("SELECT target_node,path_json FROM battle_urban_positions WHERE battle_id=? AND group_id=?")
+    .get("urban-test-battle","urban-fr-group");
+  assert.equal(urbanOrder.target_node,"street-2-2");
+  assert.deepEqual(JSON.parse(urbanOrder.path_json),["street-0-2","street-1-2","street-2-2"]);
+  urbanAfterMove.close();
+
   // Capitulation keeps the defeated capital, cedes the other provinces and disarms the country.
   const capitulationDb = new Database(path.join(tempDir, "test.sqlite"));
   capitulationDb.prepare("UPDATE diplomacy SET status='ended' WHERE relation IN ('peace','capitulation') AND ((from_country='FR' AND to_country='US') OR (from_country='US' AND to_country='FR'))").run();
