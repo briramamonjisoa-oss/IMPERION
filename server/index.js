@@ -239,7 +239,8 @@ db.exec(`
     dispatched_at INTEGER NOT NULL,
     arrives_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'in_transit',
-    resolved_at INTEGER
+    resolved_at INTEGER,
+    escort_group_id TEXT
   );
   CREATE TABLE IF NOT EXISTS territory_supply (
     territory_id TEXT NOT NULL,
@@ -425,6 +426,8 @@ if (!orderColumns.includes("path_progress")) db.exec("ALTER TABLE unit_orders AD
 
 const unitGroupColumns=db.prepare("PRAGMA table_info(unit_groups)").all().map(column=>column.name);
 if(!unitGroupColumns.includes("morale"))db.exec("ALTER TABLE unit_groups ADD COLUMN morale REAL NOT NULL DEFAULT 100");
+const militaryConvoyColumns=db.prepare("PRAGMA table_info(military_convoys)").all().map(column=>column.name);
+if(!militaryConvoyColumns.includes("escort_group_id"))db.exec("ALTER TABLE military_convoys ADD COLUMN escort_group_id TEXT");
 const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
 if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
 if(!shipmentColumns.includes("escort_quantity"))db.exec("ALTER TABLE shipments ADD COLUMN escort_quantity INTEGER NOT NULL DEFAULT 0");
@@ -1441,12 +1444,22 @@ function advanceWorld() {
   for(const convoy of activeConvoys){
     const progress=convoyProgress(convoy.dispatched_at,convoy.arrives_at,timestamp);
     const enemyGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code<>? AND quantity>0").all(convoy.country_code);
+    const escort=convoy.escort_group_id?db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(convoy.escort_group_id,convoy.country_code):null;
+    if(escort){
+      const x=convoy.start_x+(convoy.end_x-convoy.start_x)*progress;
+      const y=convoy.start_y+(convoy.end_y-convoy.start_y)*progress;
+      db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(x,y,escort.id);
+    }
     let interceptor=null;
     for(const enemy of enemyGroups){
       const atWar=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
         .get(convoy.country_code,enemy.country_code,enemy.country_code,convoy.country_code);
       if(!atWar)continue;
-      if(pointToSegmentDistance({x:enemy.x,y:enemy.y},{x:convoy.start_x,y:convoy.start_y},{x:convoy.end_x,y:convoy.end_y},progress)<=0.8){interceptor=enemy;break;}
+      const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16,artillery:14};
+      const enemyPower=(power[enemy.unit_type]||1)*enemy.quantity;
+      const escortPower=escort?(power[escort.unit_type]||1)*escort.quantity:0;
+      const protectedRadius=escort&&escortPower>=enemyPower?0.25:0.8;
+      if(pointToSegmentDistance({x:enemy.x,y:enemy.y},{x:convoy.start_x,y:convoy.start_y},{x:convoy.end_x,y:convoy.end_y},progress)<=protectedRadius){interceptor=enemy;break;}
     }
     if(interceptor){
       db.prepare("UPDATE military_convoys SET status='intercepted',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
@@ -3183,6 +3196,13 @@ const server = http.createServer((req, res) => {
         const destinationId=String(input.destinationTerritoryId||"");
         const destination=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(destinationId,owner?.country_code);
         const amount=Number(input.amount);
+        const escortGroupId=String(input.escortGroupId||"");
+        const escortGroup=escortGroupId?db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(escortGroupId,owner?.country_code):null;
+        if(escortGroupId&&!escortGroup)return json(res,403,{error:"Groupe d'escorte introuvable ou non autorisé."});
+        if(escortGroupId&&(!origin||!escortGroup||Math.hypot(escortGroup.x-provinceCenter(origin.territory_id).x,escortGroup.y-provinceCenter(origin.territory_id).y)>2.5))
+          return json(res,409,{error:"Le groupe d'escorte doit rejoindre la ville de départ."});
+        if(escortGroupId&&(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(escortGroupId,escortGroupId)||db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(escortGroupId)||db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(escortGroupId)||db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(escortGroupId)))
+          return json(res,409,{error:"Ce groupe est déjà engagé, en déplacement, au travail ou affecté à un autre convoi."});
         if(!owner||!origin||!destination||!Number.isInteger(amount)||amount<10||amount>100000)
           return json(res,400,{error:"Convoi invalide : choisissez une ville de départ, une province alliée et une cargaison de 10 à 100 000 unités."});
         const start=provinceCenter(origin.territory_id),end=provinceCenter(destinationId);
@@ -3196,8 +3216,8 @@ const server = http.createServer((req, res) => {
         const now=Date.now(),id=crypto.randomUUID();
         db.transaction(()=>{
           db.prepare("UPDATE country_economy SET food=food-? WHERE country_code=?").run(amount,owner.country_code);
-          db.prepare("INSERT INTO military_convoys(id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-            .run(id,owner.country_code,origin.id,destinationId,amount,start.x,start.y,end.x,end.y,now,now+duration*1000);
+          db.prepare("INSERT INTO military_convoys(id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,escort_group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+            .run(id,owner.country_code,origin.id,destinationId,amount,start.x,start.y,end.x,end.y,now,now+duration*1000,escortGroupId||null);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.dispatched',?,?)")
             .run(JSON.stringify({convoyId:id,countryCode:owner.country_code,originCityId:origin.id,destinationTerritoryId:destinationId,amount,distanceKm:Math.round(distance),durationSeconds:duration}),now);
         })();
@@ -3353,6 +3373,8 @@ const server = http.createServer((req, res) => {
         const x = Number(input.x), y = Number(input.y);
         if (!owner || !group || group.country_code !== owner.country_code)
           return json(res, 403, { error: "Groupe militaire introuvable ou non autorisé" });
+        if(db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+          return json(res,409,{error:"Ce groupe escorte actuellement un convoi et ne peut pas recevoir d’autre ordre."});
         if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x)>100000 || Math.abs(y)>100000)
           return json(res, 400, { error: "Coordonnées invalides" });
         const route=landRouter.buildRoute({x:group.x,y:group.y},{x,y});
