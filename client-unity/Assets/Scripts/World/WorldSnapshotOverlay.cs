@@ -850,6 +850,24 @@ namespace Imperion.Client
             }
         }
 
+        private async Task ProposeCapitulationAsync()
+        {
+            if (sendingOrder || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.ProposeCapitulationAsync(warTargetCountry.Trim().ToUpperInvariant());
+                statusMessage = "Demande de capitulation envoyée. L'ennemi doit l'accepter.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION capitulation proposal failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
         private async Task ProposePeaceAsync()
         {
             if (sendingOrder || !countryClaimed) return;
@@ -1141,12 +1159,26 @@ namespace Imperion.Client
                         " · propriétaire : " + WorldTerritoryOverlay.SelectedTerritoryOwnerCountry);
                 if (GUILayout.Button("Proposer la paix à " + warTargetCountry) && !sendingOrder)
                     _ = ProposePeaceAsync();
+                if (GUILayout.Button("Proposer la capitulation à " + warTargetCountry) && !sendingOrder)
+                    _ = ProposeCapitulationAsync();
                 foreach (Relation proposal in currentRelations)
                 {
                     if (proposal.status != "pending" || proposal.to_country != countryCode.Trim().ToUpperInvariant() || proposal.relation != "peace")
                         continue;
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Paix proposée par " + proposal.from_country + " · réparations : " + proposal.reparations_gold.ToString("N0") + " or · territoire : " + (string.IsNullOrEmpty(proposal.concession_territory_id) ? "aucun" : proposal.concession_territory_id));
+                    if (GUILayout.Button("Accepter", GUILayout.Width(75f)) && !sendingOrder)
+                        _ = ResolvePeaceProposalAsync(proposal.id, true);
+                    if (GUILayout.Button("Refuser", GUILayout.Width(70f)) && !sendingOrder)
+                        _ = ResolvePeaceProposalAsync(proposal.id, false);
+                    GUILayout.EndHorizontal();
+                }
+                foreach (Relation proposal in currentRelations)
+                {
+                    if (proposal.status != "pending" || proposal.to_country != countryCode.Trim().ToUpperInvariant() || proposal.relation != "capitulation")
+                        continue;
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("CAPITULATION proposée par " + proposal.from_country);
                     if (GUILayout.Button("Accepter", GUILayout.Width(75f)) && !sendingOrder)
                         _ = ResolvePeaceProposalAsync(proposal.id, true);
                     if (GUILayout.Button("Refuser", GUILayout.Width(70f)) && !sendingOrder)
@@ -1162,6 +1194,13 @@ namespace Imperion.Client
                         ? FormatRemainingTime(treaty.expires_at)
                         : "actif";
                     GUILayout.Label("PAIX · " + otherCountry + " · " + remaining + " · réparations : " + treaty.reparations_gold.ToString("N0") + " or · territoire : " + (string.IsNullOrEmpty(treaty.concession_territory_id) ? "aucun" : treaty.concession_territory_id));
+                }
+                foreach (Relation treaty in currentRelations)
+                {
+                    if (treaty.status != "active" || treaty.relation != "capitulation" ||
+                        treaty.from_country != countryCode.Trim().ToUpperInvariant()) continue;
+                    GUILayout.Label("PROTECTORAT · " + treaty.to_country + " · " + FormatRemainingTime(treaty.expires_at) +
+                        " · armée dissoute, recrutement militaire suspendu");
                 }
                 GUILayout.Space(5f);
                 GUILayout.Label("OBJECTIFS DE GUERRE");
