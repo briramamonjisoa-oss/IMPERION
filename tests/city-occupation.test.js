@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising } = require("../server/city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("../server/city-occupation");
 
 test("city capture applies controlled displacement and prosperity damage", () => {
   assert.deepEqual(calculateCityCaptureImpact(1000, 70, false), {
@@ -63,4 +63,17 @@ test("resistance cannot trigger below ninety unrest", () => {
   const result = resolveOccupationUprising({ unrest: 89, garrisonCount: 0 });
   assert.equal(result.triggered, false);
   assert.equal(result.recaptured, false);
+});
+
+test("occupied cities demand autonomy as unrest rises and receive autonomous status at critical pressure", () => {
+  assert.equal(getOccupationAutonomyStatus(59), "integrating");
+  assert.equal(getOccupationAutonomyStatus(60), "autonomy_demand");
+  assert.equal(getOccupationAutonomyStatus(80), "autonomous");
+  assert.equal(getOccupationAutonomyStatus(100), "autonomous");
+});
+
+test("autonomous status slightly relieves unrest while autonomy demands do not", () => {
+  assert.equal(calculateAutonomyUnrestRelief(82, "autonomous"), 80);
+  assert.equal(calculateAutonomyUnrestRelief(82, "autonomy_demand"), 82);
+  assert.equal(calculateAutonomyUnrestRelief(1, "autonomous"), 0);
 });
