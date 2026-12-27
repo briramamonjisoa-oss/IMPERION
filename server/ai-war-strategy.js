@@ -16,7 +16,11 @@ const UNIT_POWER = Object.freeze({
   archer: 4,
   cavalry: 7,
   scout: 2,
-  siege: 9
+  siege: 9,
+  knight: 10,
+  trebuchet: 12,
+  musket: 8,
+  tank: 16
 });
 
 function calculateTerritoryDefenseScore(garrisons = [], buildings = []) {
@@ -42,7 +46,7 @@ function selectAISiegeAssault(unitType, fortifications = []) {
     ) && Number(building.durability ?? 100) > 0
   );
   if (!hasIntactWall) return null;
-  if (unitType === "siege") return "breach";
+  if (unitType === "siege" || unitType === "trebuchet") return "breach";
   if (unitType === "infantry") return "ladder";
   return null;
 }
