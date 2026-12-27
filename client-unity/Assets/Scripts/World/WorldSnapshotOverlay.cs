@@ -58,6 +58,7 @@ namespace Imperion.Client
             public string relation;
             public string status;
             public long expires_at;
+            public int reparations_gold;
         }
 
         [Serializable] private sealed class WarGoal
@@ -208,6 +209,7 @@ namespace Imperion.Client
         private readonly List<WarGoal> currentWarGoals = new List<WarGoal>();
         private readonly List<Relation> currentRelations = new List<Relation>();
         private string warTargetCountry = "DE";
+        private string peaceReparationsInput = "0";
         private string warTargetTerritoryId = "";
         private string selectedGroupType;
         private int selectedGroupQuantity;
@@ -849,12 +851,17 @@ namespace Imperion.Client
         private async Task ProposePeaceAsync()
         {
             if (sendingOrder || !countryClaimed) return;
+            if (!int.TryParse(peaceReparationsInput, out int reparationsGold) || reparationsGold < 0 || reparationsGold > 10000)
+            {
+                statusMessage = "Les réparations doivent être comprises entre 0 et 10 000 pièces d'or.";
+                return;
+            }
             sendingOrder = true;
             try
             {
                 if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
-                await api.ProposePeaceAsync(warTargetCountry.Trim().ToUpperInvariant());
-                statusMessage = "Proposition de paix envoyée. La guerre cesse si elle est acceptée.";
+                await api.ProposePeaceAsync(warTargetCountry.Trim().ToUpperInvariant(), reparationsGold);
+                statusMessage = "Proposition de paix envoyée avec " + reparationsGold.ToString("N0") + " pièces d'or de réparations.";
             }
             catch (Exception exception)
             {
@@ -1114,14 +1121,20 @@ namespace Imperion.Client
                         currentReconnaissance.visibleEnemyFleetCount + " flottes");
                 GUILayout.Space(5f);
                 GUILayout.Label("DIPLOMATIE · FIN DE GUERRE");
-                if (GUILayout.Button("Proposer un traité de paix à " + warTargetCountry) && !sendingOrder)
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Pays cible", GUILayout.Width(85f));
+                warTargetCountry = GUILayout.TextField(warTargetCountry, 2, GUILayout.Width(55f));
+                GUILayout.Label("Réparations (or)", GUILayout.Width(112f));
+                peaceReparationsInput = GUILayout.TextField(peaceReparationsInput, 5, GUILayout.Width(55f));
+                GUILayout.EndHorizontal();
+                if (GUILayout.Button("Proposer la paix à " + warTargetCountry) && !sendingOrder)
                     _ = ProposePeaceAsync();
                 foreach (Relation proposal in currentRelations)
                 {
                     if (proposal.status != "pending" || proposal.to_country != countryCode.Trim().ToUpperInvariant() || proposal.relation != "peace")
                         continue;
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label("Paix proposée par " + proposal.from_country);
+                    GUILayout.Label("Paix proposée par " + proposal.from_country + " · réparations : " + proposal.reparations_gold.ToString("N0") + " or");
                     if (GUILayout.Button("Accepter", GUILayout.Width(75f)) && !sendingOrder)
                         _ = ResolvePeaceProposalAsync(proposal.id, true);
                     if (GUILayout.Button("Refuser", GUILayout.Width(70f)) && !sendingOrder)
@@ -1136,7 +1149,7 @@ namespace Imperion.Client
                     string remaining = treaty.expires_at > 0
                         ? FormatRemainingTime(treaty.expires_at)
                         : "actif";
-                    GUILayout.Label("PAIX · " + otherCountry + " · " + remaining);
+                    GUILayout.Label("PAIX · " + otherCountry + " · " + remaining + " · réparations : " + treaty.reparations_gold.ToString("N0") + " or");
                 }
                 GUILayout.Space(5f);
                 GUILayout.Label("OBJECTIFS DE GUERRE");
