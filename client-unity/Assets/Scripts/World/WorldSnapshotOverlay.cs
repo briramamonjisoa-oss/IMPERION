@@ -1582,9 +1582,9 @@ namespace Imperion.Client
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 if (selectedGroupType == "infantry" && GUILayout.Button("Se protéger")) _ = SendBattleCommandAsync("brace");
-                if (selectedGroupType == "archer" && GUILayout.Button("Salve")) _ = SendBattleCommandAsync("volley");
-                if (selectedGroupType == "cavalry" && GUILayout.Button("Charge")) _ = SendBattleCommandAsync("charge");
-                if (selectedGroupType == "siege" && GUILayout.Button("Bombarder")) _ = SendBattleCommandAsync("bombard");
+                if ((selectedGroupType == "archer" || selectedGroupType == "musket") && GUILayout.Button("Salve")) _ = SendBattleCommandAsync("volley");
+                if ((selectedGroupType == "cavalry" || selectedGroupType == "knight") && GUILayout.Button("Charge")) _ = SendBattleCommandAsync("charge");
+                if ((selectedGroupType == "siege" || selectedGroupType == "trebuchet" || selectedGroupType == "tank") && GUILayout.Button("Bombarder")) _ = SendBattleCommandAsync("bombard");
                 if (GUILayout.Button("Retraite")) _ = SendBattleCommandAsync("retreat");
                 GUILayout.EndHorizontal();
                 if (selectedGroupIsBattleAttacker)
@@ -1592,7 +1592,7 @@ namespace Imperion.Client
                     GUILayout.BeginHorizontal();
                     if (selectedGroupType == "infantry" && GUILayout.Button("Assaut avec échelles"))
                         _ = SendBattleCommandAsync("ladder");
-                    if (selectedGroupType == "siege" && GUILayout.Button("Ouvrir une brèche"))
+                    if ((selectedGroupType == "siege" || selectedGroupType == "trebuchet") && GUILayout.Button("Ouvrir une brèche"))
                         _ = SendBattleCommandAsync("breach");
                     GUILayout.EndHorizontal();
                 }
