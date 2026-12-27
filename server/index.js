@@ -19,7 +19,7 @@ const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-ma
 const { selectAIDefenseBuilding } = require("./ai-defense");
 const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
-const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
+const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1679,6 +1679,21 @@ function advanceWorld() {
             db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(battle.territory_id,battle.defender_country);
             db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.captured',?,?)")
               .run(JSON.stringify({territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,abandonedGarrisons:abandoned}),timestamp);
+            const attackerIsAI=db.prepare("SELECT 1 FROM ai_countries WHERE country_code=?").get(battle.attacker_country);
+            const survivingAttacker=db.prepare("SELECT id,unit_type,quantity FROM unit_groups WHERE id=? AND country_code=?").get(attacker.id,battle.attacker_country);
+            if(attackerIsAI&&survivingAttacker&&survivingAttacker.unit_type!=="villager"){
+              const existingOccupation=db.prepare("SELECT quantity FROM garrisons WHERE territory_id=? AND owner_country=? AND unit_type=?").get(battle.territory_id,battle.attacker_country,survivingAttacker.unit_type);
+              const occupationQuantity=calculateOccupationGarrison(survivingAttacker.quantity,existingOccupation?.quantity||0,8);
+              if(occupationQuantity>0){
+                db.transaction(()=>{
+                  db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(occupationQuantity,survivingAttacker.id);
+                  db.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(territory_id,unit_type) DO UPDATE SET quantity=quantity+excluded.quantity")
+                    .run(crypto.randomUUID(),battle.territory_id,battle.attacker_country,survivingAttacker.unit_type,occupationQuantity,timestamp);
+                  db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.territory_occupation',?,?)")
+                    .run(JSON.stringify({countryCode:battle.attacker_country,territoryId:battle.territory_id,battleId:battle.id,unitType:survivingAttacker.unit_type,quantity:occupationQuantity}),timestamp);
+                })();
+              }
+            }
           }
         }
       }
