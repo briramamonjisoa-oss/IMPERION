@@ -23,6 +23,6 @@ function calculateAirMissionLosses(airPower, targetPower, random=Math.random) {
 function calculateAirStrikeCasualties(airPower, targetQuantity, random=Math.random) {
   const quantity=Math.max(0,Math.floor(Number(targetQuantity)||0));
   if(!quantity)return 0;
-  return Math.min(quantity,Math.max(1,Math.floor(Math.max(0,airPower)*0.12*random())));
+  return Math.min(quantity,Math.max(0,Math.floor(Math.max(0,airPower)*0.12*random())));
 }
 module.exports={AIRCRAFT,getAircraft,distanceKm,calculateAirMissionLosses,calculateAirStrikeCasualties};
