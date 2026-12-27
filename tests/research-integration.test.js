@@ -321,6 +321,7 @@ test("Unity convoy escort picker excludes moving, working, battling and already 
 
 test("assigned convoy escorts cannot be diverted into battles or workforce orders", () => {
   assert.match(server, /ne peut pas participer à une autre bataille/);
+  assert.match(server, /ne peut pas recevoir d’ordre de combat/);
   assert.match(server, /ne peut pas le quitter pour renforcer une bataille/);
   assert.match(server, /ne peut pas recevoir de travail/);
   assert.match(server, /ne peut pas être affectée à un chantier/);
