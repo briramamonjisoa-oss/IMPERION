@@ -26,6 +26,7 @@ namespace Imperion.Client
             public Population[] populations;
             public City[] cities;
             public Reconnaissance reconnaissance;
+            public WarGoal[] warGoals;
             public IntelligenceReport[] intelligenceReports;
         }
 
@@ -46,6 +47,18 @@ namespace Imperion.Client
             public long first_seen_at;
             public long last_seen_at;
             public long expires_at;
+        }
+
+        [Serializable] private sealed class WarGoal
+        {
+            public string id;
+            public string country_code;
+            public string target_country;
+            public string goal_type;
+            public string target_territory_id;
+            public int progress;
+            public string status;
+            public int remaining_enemy_units;
         }
 
         [Serializable] private sealed class Economy
@@ -181,6 +194,9 @@ namespace Imperion.Client
         private NavalBattle[] currentNavalBattles;
         private Reconnaissance currentReconnaissance;
         private readonly List<IntelligenceReport> intelligenceReports = new List<IntelligenceReport>();
+        private readonly List<WarGoal> currentWarGoals = new List<WarGoal>();
+        private string warTargetCountry = "DE";
+        private string warTargetTerritoryId = "";
         private string selectedGroupType;
         private int selectedGroupQuantity;
         private string selectedBattleId;
@@ -284,6 +300,9 @@ namespace Imperion.Client
             intelligenceReports.Clear();
             if (snapshot.intelligenceReports != null)
                 intelligenceReports.AddRange(snapshot.intelligenceReports);
+            currentWarGoals.Clear();
+            if (snapshot.warGoals != null)
+                currentWarGoals.AddRange(snapshot.warGoals);
             UpdateManagementSnapshot(snapshot);
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
@@ -812,6 +831,25 @@ namespace Imperion.Client
             }
         }
 
+        private async Task CreateWarGoalAsync(string goalType)
+        {
+            if (sendingOrder || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string territoryId = goalType == "capture_territory" ? warTargetTerritoryId.Trim() : null;
+                await api.CreateWarGoalAsync(warTargetCountry.Trim().ToUpperInvariant(), goalType, territoryId);
+                statusMessage = "Objectif stratégique transmis. Il nécessite une guerre active contre ce pays.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION war goal failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
         private async Task ClaimCountryAsync()
         {
             if (claimingCountry)
@@ -991,6 +1029,28 @@ namespace Imperion.Client
                     GUILayout.Label("RECONNAISSANCE · Ennemis repérés : " +
                         currentReconnaissance.visibleEnemyUnitCount + " armées · " +
                         currentReconnaissance.visibleEnemyFleetCount + " flottes");
+                GUILayout.Space(5f);
+                GUILayout.Label("OBJECTIFS DE GUERRE");
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Cible", GUILayout.Width(45f));
+                warTargetCountry = GUILayout.TextField(warTargetCountry, 2, GUILayout.Width(55f));
+                GUILayout.Label("Province", GUILayout.Width(65f));
+                warTargetTerritoryId = GUILayout.TextField(warTargetTerritoryId, 48);
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Conquérir province") && !sendingOrder)
+                    _ = CreateWarGoalAsync("capture_territory");
+                if (GUILayout.Button("Éliminer armée") && !sendingOrder)
+                    _ = CreateWarGoalAsync("eliminate_army");
+                GUILayout.EndHorizontal();
+                foreach (WarGoal goal in currentWarGoals)
+                {
+                    string objective = goal.goal_type == "capture_territory"
+                        ? "Conquérir " + goal.target_territory_id
+                        : "Éliminer l'armée";
+                    GUILayout.Label(goal.target_country + " · " + objective + " · " +
+                        goal.progress + "% · " + (goal.status == "achieved" ? "ACCOMPLI" : "EN COURS"));
+                }
                 if (intelligenceReports.Count > 0)
                 {
                     GUILayout.Label("RAPPORTS DE RENSEIGNEMENT · Contacts récents");
