@@ -2056,10 +2056,27 @@ const server = http.createServer((req, res) => {
         const proposal=db.prepare("SELECT * FROM diplomacy WHERE id=? AND status='pending'").get(input.proposalId);
         if(!proposal||proposal.to_country!==owner.country_code)return json(res,403,{error:"Proposition introuvable ou non destinée à votre pays"});
         let insufficientReparations = false;
+        let invalidConcession = false;
         const resolve=db.transaction(()=>{
           const pending=db.prepare("SELECT id FROM diplomacy WHERE id=? AND status='pending'").get(proposal.id);
           if(!pending)return false;
           if(input.accept===true){
+            if (proposal.relation === "peace" && proposal.concession_territory_id) {
+              const transfer = db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
+                .run(proposal.from_country,Date.now(),proposal.concession_territory_id,proposal.to_country);
+              if (transfer.changes !== 1) {
+                invalidConcession = true;
+                return false;
+              }
+              db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-15) WHERE territory_id=? AND country_code=?")
+                .run(proposal.from_country,proposal.concession_territory_id,proposal.to_country);
+              db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-20) WHERE territory_id=? AND country_code=?")
+                .run(proposal.from_country,proposal.concession_territory_id,proposal.to_country);
+              db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?")
+                .run(proposal.concession_territory_id,proposal.to_country);
+              db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.ceded',?,?)")
+                .run(JSON.stringify({territoryId:proposal.concession_territory_id,from:proposal.to_country,to:proposal.from_country,peaceTreatyId:proposal.id}),Date.now());
+            }
             if (proposal.relation === "peace" && proposal.reparations_gold > 0) {
               const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
                 .run(proposal.reparations_gold,proposal.to_country,proposal.reparations_gold);
@@ -2081,10 +2098,10 @@ const server = http.createServer((req, res) => {
             db.prepare("UPDATE diplomacy SET status='rejected',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
           }
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
-            .run(input.accept===true?"diplomacy.accepted":"diplomacy.rejected",JSON.stringify({id:proposal.id,from:proposal.from_country,to:proposal.to_country,relation:proposal.relation,reparationsGold:proposal.reparations_gold||0}),Date.now());
+            .run(input.accept===true?"diplomacy.accepted":"diplomacy.rejected",JSON.stringify({id:proposal.id,from:proposal.from_country,to:proposal.to_country,relation:proposal.relation,reparationsGold:proposal.reparations_gold||0,concessionTerritoryId:proposal.concession_territory_id||null}),Date.now());
           return true;
         });
-        if(!resolve())return json(res,409,{error:insufficientReparations ? "Votre pays ne possède pas assez d'or pour payer les réparations." : "Cette proposition a déjà été traitée"});
+        if(!resolve())return json(res,409,{error:insufficientReparations ? "Votre pays ne possède pas assez d'or pour payer les réparations." : invalidConcession ? "Le territoire proposé n'appartient plus à votre pays." : "Cette proposition a déjà été traitée"});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,200,{ok:true,accepted:input.accept,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
