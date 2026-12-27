@@ -45,6 +45,21 @@ function resolveOccupationUprising({ unrest, garrisonCount }) {
   };
 }
 
-module.exports = { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising };
+
+function getOccupationAutonomyStatus(unrest) {
+  const pressure = Math.max(0, Math.min(100, Math.floor(Number(unrest) || 0)));
+  if (pressure >= 80) return "autonomous";
+  if (pressure >= 60) return "autonomy_demand";
+  return "integrating";
+}
+
+function calculateAutonomyUnrestRelief(unrest, autonomyStatus) {
+  const pressure = Math.max(0, Math.min(100, Math.floor(Number(unrest) || 0)));
+  if (autonomyStatus === "autonomous") return Math.max(0, pressure - 2);
+  return pressure;
+}
+
+module.exports = { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief };
+
 
 
