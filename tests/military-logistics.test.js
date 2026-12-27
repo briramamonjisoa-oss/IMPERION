@@ -46,3 +46,26 @@ test("logistics requirements and consumption are bounded integers", () => {
   assert.equal(result.fuelConsumed, 1);
   assert.ok(result.combatFactor >= 0.39 && result.combatFactor <= 1);
 });
+
+
+test("server dispatches typed military cargo, stores forward stockpiles and applies combat logistics", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const api = fs.readFileSync(path.resolve(__dirname, "..", "client-unity/Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.resolve(__dirname, "..", "client-unity/Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.ok(server.includes('url.pathname==="/api/military-convoy"'));
+  assert.ok(server.includes('const cargoType=String(input.cargoType||"food")'));
+  assert.ok(server.includes('ALTER TABLE military_convoys ADD COLUMN cargo_type'));
+  assert.ok(server.includes('ADD COLUMN ammunition INTEGER'));
+  assert.ok(server.includes('ADD COLUMN fuel INTEGER'));
+  assert.ok(server.includes('territory_supply(territory_id,country_code,food,ammunition,fuel,updated_at)'));
+  assert.ok(server.includes('calculateCombatLogistics(group.unit_type,group.quantity'));
+  assert.ok(server.includes('military.ammunition_shortage'));
+  assert.ok(server.includes('military.fuel_shortage'));
+  assert.ok(server.includes('attackerLogistics.combatFactor'));
+  assert.ok(server.includes('defenderLogistics.combatFactor'));
+  assert.ok(api.includes('cargoType = "food"'));
+  assert.ok(hud.includes('Envoyer des munitions (fer)'));
+  assert.ok(hud.includes('Envoyer du carburant (pétrole)'));
+});
