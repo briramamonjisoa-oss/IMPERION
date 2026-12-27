@@ -573,13 +573,13 @@ namespace Imperion.Client
                 true);
         }
 
-        public Task<string> DispatchMilitaryConvoyAsync(string originCityId, string destinationTerritoryId, int amount)
+        public Task<string> DispatchMilitaryConvoyAsync(string originCityId, string destinationTerritoryId, int amount, string escortGroupId = null)
         {
             EnsureSession();
             return SendAsync(
                 UnityWebRequest.kHttpVerbPOST,
                 "/api/military-convoy",
-                JsonUtility.ToJson(new MilitaryConvoyRequest { originCityId = originCityId, destinationTerritoryId = destinationTerritoryId, amount = amount }),
+                JsonUtility.ToJson(new MilitaryConvoyRequest { originCityId = originCityId, destinationTerritoryId = destinationTerritoryId, amount = amount, escortGroupId = escortGroupId }),
                 true);
         }
 
@@ -670,7 +670,7 @@ namespace Imperion.Client
         [Serializable] private sealed class RecruitmentRequest { public string unitType; public int quantity; }
         [Serializable] private sealed class ResearchRequest { public string techId; }
         [Serializable] private sealed class ConstructionRequest { public string buildingType; public string territoryId; }
-        [Serializable] private sealed class MilitaryConvoyRequest { public string originCityId; public string destinationTerritoryId; public int amount; }
+        [Serializable] private sealed class MilitaryConvoyRequest { public string originCityId; public string destinationTerritoryId; public int amount; public string escortGroupId; }
         [Serializable] private sealed class ConstructionWorkersRequest { public string groupId; public string constructionId; public string action; }
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
         [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
