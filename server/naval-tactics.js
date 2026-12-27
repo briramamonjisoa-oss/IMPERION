@@ -28,4 +28,4 @@ function resolveNavalBattleOutcome(attackerAlive, defenderAlive) {
   return "draw";
 }
 
-module.exports = { NAVAL_SHIPS, getNavalShipPower, NAVAL_STANCES, getNavalStanceFactors, calculateNavalCasualties, resolveNavalBattleOutcome };
+module.exports = { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, NAVAL_STANCES, getNavalStanceFactors, calculateNavalCasualties, resolveNavalBattleOutcome };
