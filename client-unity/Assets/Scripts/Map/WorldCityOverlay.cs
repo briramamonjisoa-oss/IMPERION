@@ -44,6 +44,8 @@ namespace Imperion.Client
         private Transform markerRoot;
         private GUIStyle capitalLabelStyle;
         private GUIStyle cityLabelStyle;
+        private ImperionApiClient api;
+        private Coroutine cityLoadRoutine;
 
         private void Awake()
         {
@@ -55,8 +57,22 @@ namespace Imperion.Client
         private void Start()
         {
             if (api == null) api = GetComponent<ImperionApiClient>();
-            if (api != null) endpoint = api.BaseUrl + "/api/map/cities";
-            StartCoroutine(LoadCities());
+            if (api != null)
+            {
+                endpoint = api.BaseUrl + "/api/map/cities";
+                api.ServerUrlChanged += HandleServerUrlChanged;
+            }
+            cityLoadRoutine = StartCoroutine(LoadCities());
+        }
+
+        private void HandleServerUrlChanged(string serverUrl)
+        {
+            endpoint = serverUrl + "/api/map/cities";
+            if (cityLoadRoutine != null) StopCoroutine(cityLoadRoutine);
+            markers.Clear();
+            for (int i = markerRoot.childCount - 1; i >= 0; i--)
+                Destroy(markerRoot.GetChild(i).gameObject);
+            cityLoadRoutine = StartCoroutine(LoadCities());
         }
 
         private IEnumerator LoadCities()
@@ -144,6 +160,7 @@ namespace Imperion.Client
 
         private void OnDestroy()
         {
+            if (api != null) api.ServerUrlChanged -= HandleServerUrlChanged;
             if (markerRoot != null)
                 Destroy(markerRoot.gameObject);
         }
