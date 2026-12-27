@@ -17,7 +17,7 @@ const { shouldAIGrantCapitulation, capitulationExpiry } = require("./capitulatio
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
-const { NAVAL_SHIPS, getNavalShipPower, calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
+const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
@@ -992,12 +992,25 @@ function advanceAI(timestamp) {
     }
     const navalCity=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='shipyard' AND b.durability>0 WHERE c.country_code=? LIMIT 1").get(ai.country_code);
     if(navalCity){
-      const fleetCount=db.prepare("SELECT COUNT(*) AS n FROM naval_fleets WHERE country_code=? AND ship_type IN ('warship','frigate','destroyer','submarine','carrier')").get(ai.country_code).n;
-      if(fleetCount<2&&economy.wood>=180&&economy.iron>=60&&economy.gold>=50){
-        const id=crypto.randomUUID();
-        db.prepare("INSERT INTO naval_fleets(id,country_code,city_id,ship_type,quantity,health,created_at) VALUES(?,?,?,'warship',1,100,?)").run(id,ai.country_code,navalCity.id,timestampNow);
-        db.prepare("UPDATE country_economy SET wood=wood-180,iron=iron-60,gold=gold-50 WHERE country_code=?").run(ai.country_code);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_fleet_built',?,?)").run(JSON.stringify({countryCode:ai.country_code,cityId:navalCity.id,fleetId:id}),timestampNow);
+      const existingShips=db.prepare("SELECT ship_type,COUNT(*) AS n FROM naval_fleets WHERE country_code=? GROUP BY ship_type").all(ai.country_code);
+      const shipCounts=Object.fromEntries(existingShips.map(row=>[row.ship_type,row.n]));
+      const navalCandidates=["carrier","submarine","destroyer","frigate","warship"].filter(type=>{
+        const spec=NAVAL_SHIPS[type];
+        return (shipCounts[type]||0)<(type==="warship"?2:1) &&
+          (!spec.requiredTech||aiCompletedTechIds.includes(spec.requiredTech)) &&
+          Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost);
+      });
+      const chosenShip=navalCandidates[0];
+      if(chosenShip){
+        const spec=NAVAL_SHIPS[chosenShip],id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("INSERT INTO naval_fleets(id,country_code,city_id,ship_type,quantity,health,created_at) VALUES(?,?,?,?,1,100,?)")
+            .run(id,ai.country_code,navalCity.id,chosenShip,timestampNow);
+          for(const [resource,cost] of Object.entries(spec.cost))
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,ai.country_code);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_fleet_built',?,?)")
+            .run(JSON.stringify({countryCode:ai.country_code,cityId:navalCity.id,fleetId:id,shipType:chosenShip}),timestampNow);
+        })();
       }
     }
         // AI nations use the same persistent research queue as human-controlled countries.
@@ -1102,7 +1115,7 @@ function advanceWorld() {
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
-  const aiWarships=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0").all();
+  const aiWarships=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type IN ('warship','frigate','destroyer','submarine','carrier') AND f.quantity>0 AND f.health>0").all();
   const sailingEnemies=db.prepare("SELECT f.* FROM naval_fleets f JOIN naval_orders o ON o.fleet_id=f.id AND o.status='sailing' WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0").all();
   for(const patrol of aiWarships){
     if(db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(patrol.id))continue;
@@ -1123,7 +1136,7 @@ function advanceWorld() {
       break;
     }
   }
-  const idleAIPatrols=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id)) ORDER BY f.country_code,f.city_id").all();
+  const idleAIPatrols=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type IN ('warship','frigate','destroyer','submarine','carrier') AND f.quantity>0 AND f.health>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id)) ORDER BY f.country_code,f.city_id").all();
   const dispatchedWings=new Set();
   for(const fleet of idleAIPatrols){
     const wingKey=`${fleet.country_code}:${fleet.city_id}`;
@@ -2662,7 +2675,7 @@ const server = http.createServer((req, res) => {
         const route=buildSeaRoute(a,b);
         if(!route)return json(res,409,{error:"Aucune route maritime navigable trouvée entre ces ports"});
         const distance=routeDistance(route);
-        const now=Date.now(),duration=Math.max(60,Math.ceil(distance*(fleet.ship_type==="carrier"?7:fleet.ship_type==="submarine"?6:5)));
+        const now=Date.now(),duration=Math.max(60,Math.ceil(distance*(getNavalShipSpeed(fleet.ship_type))));
         const id=crypto.randomUUID();
         db.prepare("INSERT INTO naval_orders(id,fleet_id,country_code,from_city_id,target_city_id,path_json,started_at,arrives_at) VALUES(?,?,?,?,?,?,?,?)").run(id,fleet.id,owner.country_code,origin.id,target.id,JSON.stringify(route),now,now+duration*1000);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('naval.fleet_departed',?,?)").run(JSON.stringify({fleetId:fleet.id,targetCityId:target.id,duration}),now);
@@ -2676,8 +2689,8 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{try{
       const input=JSON.parse(body||"{}");
       const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
-      const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship'").get(input.attackerFleetId,owner?.country_code);
-      const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND ship_type='warship'").get(input.defenderFleetId);
+      const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? undefined").get(input.attackerFleetId,owner?.country_code);
+      const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND ship_type IN ('warship','frigate','destroyer','submarine','carrier')").get(input.defenderFleetId);
       if(!owner||!attacker||!defender||defender.country_code===owner.country_code)return json(res,400,{error:"Flottes de guerre invalides"});
       const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
       if(relation?.relation!=="war")return json(res,409,{error:"Déclarez la guerre avant une interception"});
@@ -2723,7 +2736,7 @@ const server = http.createServer((req, res) => {
       try{
         const input=JSON.parse(body||"{}");
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
-        const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type='warship'").get(input.attackerFleetId,owner?.country_code);
+        const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type IN ('warship','frigate','destroyer','submarine','carrier')").get(input.attackerFleetId,owner?.country_code);
         const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(input.defenderFleetId);
         if(!owner||!attacker||!defender||defender.country_code===owner.country_code||defender.ship_type!=="warship")return json(res,400,{error:"Cibles navales invalides : seuls les navires de guerre peuvent engager un combat"});
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
@@ -2794,12 +2807,12 @@ const server = http.createServer((req, res) => {
         let escortFleetId=String(input.escortFleetId||"");
         let escort=null;
         if(!escortFleetId&&input.autoEscort===true){
-          const candidates=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code=? AND f.city_id=? AND f.ship_type='warship' AND f.health>0 AND f.quantity>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id)) ORDER BY f.quantity DESC").all(owner.country_code,origin.id);
+          const candidates=db.prepare("SELECT f.* FROM naval_fleets f WHERE f.country_code=? AND f.city_id=? undefined AND f.health>0 AND f.quantity>0 AND NOT EXISTS(SELECT 1 FROM naval_orders o WHERE o.fleet_id=f.id AND o.status='sailing') AND NOT EXISTS(SELECT 1 FROM naval_battles b WHERE b.status='active' AND (b.attacker_fleet_id=f.id OR b.defender_fleet_id=f.id)) ORDER BY f.quantity DESC").all(owner.country_code,origin.id);
           escort=candidates.find(fleet=>{const reserved=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS n FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(fleet.id).n;return fleet.quantity-reserved>0;})||null;
           if(escort)escortFleetId=escort.id;
         }
         if(escortFleetId&&!escort){
-          escort=escort||db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND city_id=? AND ship_type='warship' AND health>0 AND quantity>0").get(escortFleetId,owner.country_code,origin.id);
+          escort=escort||db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND city_id=? AND ship_type IN ('warship','frigate','destroyer','submarine','carrier') AND health>0 AND quantity>0").get(escortFleetId,owner.country_code,origin.id);
           if(!escort||escort.city_id!==origin.id)return json(res,409,{error:"La flotte d'escorte doit être présente dans le port de départ"});
           if(db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(escort.id)||db.prepare("SELECT 1 FROM naval_battles WHERE status='active' AND (attacker_fleet_id=? OR defender_fleet_id=?)").get(escort.id,escort.id))return json(res,409,{error:"La flotte d'escorte est déjà engagée"});
           const reserved=db.prepare("SELECT COALESCE(SUM(escort_quantity),0) AS n FROM shipments WHERE escort_fleet_id=? AND status='in_transit'").get(escort.id).n;
