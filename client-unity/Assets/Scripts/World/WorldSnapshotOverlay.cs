@@ -1293,6 +1293,8 @@ namespace Imperion.Client
         private void DrawServerConnectionControls()
         {
             GUILayout.Label("CONNEXION MULTIJOUEUR");
+            GUILayout.Label(api.IsRealtimeConnected && api.HasRecentWorldSnapshot ? "Synchronisation temps réel · WebSocket actif" : api.HasRecentWorldSnapshot ? "Synchronisation de secours · HTTP actif" : "Synchronisation en attente · aucune mise à jour récente");
+            if (api.HasRecentWorldSnapshot) GUILayout.Label("Dernière mise à jour : " + api.LastSnapshotReceivedUtc.ToLocalTime().ToString("HH:mm:ss"));
             GUILayout.BeginHorizontal();
             serverUrlInput = GUILayout.TextField(serverUrlInput, 180);
             if (GUILayout.Button("Connecter", GUILayout.Width(90f)))
