@@ -1716,6 +1716,18 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "GET" && url.pathname === "/api/auth/session") {
+    const playerId = authenticatedPlayerId(req);
+    if (!playerId) return json(res, 401, { error: "Session expirée ou invalide." });
+    const player = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
+    const account = db.prepare("SELECT email FROM auth_accounts WHERE player_id=?").get(playerId);
+    return json(res, 200, {
+      ok: true,
+      playerId,
+      claimedCountryCode: player ? player.country_code : null,
+      email: account ? account.email : null
+    });
+  }
   if (req.method === "POST" && url.pathname === "/api/auth/logout") {
     if (!revokeRequestSession(req)) return json(res, 401, { error: "Session invalide ou déjà fermée." });
     return json(res, 200, { ok: true });
@@ -2714,16 +2726,27 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(requested).pipe(res);
 });
 
-const wss = new WebSocketServer({ server, path: "/ws" });
+// Both WebSocket endpoints share the HTTP server through explicit upgrade
+// routing. Attaching two WebSocketServer instances directly to one HTTP server
+// lets each instance intercept the other's upgrade requests.
+const wss = new WebSocketServer({ noServer: true });
 // Dedicated authenticated stream for native game clients. The legacy /ws endpoint
 // remains available to the browser prototype during the transition.
 const playerWss = new WebSocketServer({
-  server,
-  path: "/ws/player",
+  noServer: true,
   verifyClient: (info, done) => {
     const playerId = authenticatedPlayerId(info.req);
     done(Boolean(playerId), playerId ? 200 : 401, playerId ? "OK" : "Authentication required");
   }
+});
+server.on("upgrade", (request, socket, head) => {
+  const pathname = new URL(request.url, "http://localhost").pathname;
+  const target = pathname === "/ws" ? wss : pathname === "/ws/player" ? playerWss : null;
+  if (!target) {
+    socket.destroy();
+    return;
+  }
+  target.handleUpgrade(request, socket, head, client => target.emit("connection", client, request));
 });
 
 function broadcast(message) {
