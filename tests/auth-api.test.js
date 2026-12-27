@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
+const WebSocket = require("ws");
 
 let server;
 let tempDir;
@@ -171,7 +172,6 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(authenticatedSnapshot.type, "world:snapshot");
 
   // The world feed must publish a committed territory claim to connected clients.
-  const WebSocket = require("ws");
   const socket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
   const receive = () => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Timed out waiting for world update")), 5000);
