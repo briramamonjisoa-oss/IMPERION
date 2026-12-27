@@ -2249,6 +2249,58 @@ namespace Imperion.Client
                                 break;
                             }
                     }
+                    if (!string.IsNullOrEmpty(selectedArmyId))
+                    {
+                        GUILayout.Space(5f);
+                        GUILayout.Label("ARMÉE : " + (selectedArmyName ?? ""));
+                        foreach (MilitaryArmy army in currentArmies)
+                            if (army != null && army.id == selectedArmyId)
+                            {
+                                GUILayout.Label(army.division_count + " divisions · " + army.formation_count +
+                                    " corps · " + army.group_count + " groupes · " + army.total_soldiers + " soldats");
+                                MilitaryArmyGeneral commander = null;
+                                foreach (MilitaryArmyGeneral general in currentArmyGenerals)
+                                    if (general != null && general.army_id == selectedArmyId) { commander = general; break; }
+                                if (commander != null)
+                                {
+                                    GUILayout.Label("Général en chef : " + commander.name + " · Niveau " + commander.level);
+                                    GUILayout.Label("Spécialité : " + GeneralSpecialtyLabel(commander.specialty) +
+                                        " · Commandement " + commander.command_rating + "/5 · " + commander.experience + " XP");
+                                }
+                                else
+                                {
+                                    GUILayout.Label("Aucun général en chef nommé.");
+                                    armyGeneralNameInput = GUILayout.TextField(armyGeneralNameInput, 40);
+                                    armyGeneralSpecialtyIndex = GUILayout.SelectionGrid(armyGeneralSpecialtyIndex,
+                                        new[] { "Commandement", "Assaut", "Défense", "Logistique" }, 2);
+                                    if (GUILayout.Button("Nommer le général en chef") && !sendingOrder)
+                                        _ = AppointArmyGeneralAsync();
+                                }
+                                break;
+                            }
+                    }
+                    else if (!string.IsNullOrEmpty(selectedDivisionId) && !selectedGroupInBattle && !selectedOrderActive)
+                    {
+                        GUILayout.Space(5f);
+                        GUILayout.Label("FORMER UNE ARMÉE");
+                        armyNameInput = GUILayout.TextField(armyNameInput, 40);
+                        int shownArmyCandidates = 0;
+                        foreach (MilitaryDivision candidate in currentDivisions)
+                        {
+                            if (candidate == null || candidate.id == selectedDivisionId ||
+                                candidate.country_code != selectedGroupCountry || !string.IsNullOrEmpty(candidate.army_id) ||
+                                candidate.formation_count < 2 ||
+                                Mathf.Sqrt(Mathf.Pow(candidate.center_x - selectedGroupX, 2f) +
+                                    Mathf.Pow(candidate.center_y - selectedGroupY, 2f)) > 3f)
+                                continue;
+                            if (GUILayout.Button("Ajouter la division · " + candidate.name + " · " +
+                                candidate.total_soldiers + " soldats") && !sendingOrder)
+                                _ = CreateArmyAsync(candidate.id);
+                            shownArmyCandidates++;
+                            if (shownArmyCandidates >= 4) break;
+                        }
+                        if (shownArmyCandidates == 0) GUILayout.Label("Aucune autre division prête à proximité.");
+                    }
                     else if (!selectedGroupInBattle && !selectedOrderActive)
                     {
                         GUILayout.Space(4f);
