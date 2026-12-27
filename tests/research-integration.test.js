@@ -181,3 +181,13 @@ test("air wings and missions are filtered to their owning country", () => {
   assert.match(reconnaissance, /airWings: \(snapshot\.airWings \|\| \[\]\)\.filter\(wing => wing\.country_code === countryCode\)/);
   assert.match(reconnaissance, /airOrders: \(snapshot\.airOrders \|\| \[\]\)\.filter\(order => order\.country_code === countryCode\)/);
 });
+
+
+test("completed aerial reconnaissance creates temporary intelligence reports", () => {
+  assert.match(server, /order\.mission==="recon"/);
+  assert.match(server, /radiusKm=wing\.aircraft_type==="drone"\?500:350/);
+  assert.match(server, /INSERT INTO intelligence_reports/);
+  assert.match(server, /expiresAt=timestamp\+30\*60\*1000/);
+  assert.match(server, /upsertReport\.run\(order\.country_code,"land_unit"/);
+  assert.match(server, /upsertReport\.run\(order\.country_code,"fleet"/);
+});
