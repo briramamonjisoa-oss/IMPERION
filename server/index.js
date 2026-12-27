@@ -2010,6 +2010,15 @@ const server = http.createServer((req, res) => {
         }
         const settleAIProposal = db.transaction(() => {
           if (concessionTerritoryId) {
+            const currentOwner = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(concessionTerritoryId);
+            if (!currentOwner || currentOwner.owner_country !== target) return false;
+          }
+          if (input.relation === "peace" && reparationsGold > 0) {
+            const payer = db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(target);
+            const receiver = db.prepare("SELECT 1 FROM country_economy WHERE country_code=?").get(owner.country_code);
+            if (!payer || payer.gold < reparationsGold || !receiver) return false;
+          }
+          if (concessionTerritoryId) {
             const transfer = db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
               .run(owner.country_code,createdAt,concessionTerritoryId,target);
             if (transfer.changes !== 1) return false;
@@ -2022,11 +2031,8 @@ const server = http.createServer((req, res) => {
               .run(JSON.stringify({territoryId:concessionTerritoryId,from:target,to:owner.country_code,peaceTreatyId:id}),createdAt);
           }
           if (input.relation === "peace" && reparationsGold > 0) {
-            const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
-              .run(reparationsGold,target,reparationsGold);
-            if (debit.changes !== 1) return false;
-            const credit = db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(reparationsGold,owner.country_code);
-            if (credit.changes !== 1) throw new Error("Le compte économique du pays bénéficiaire est introuvable.");
+            db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=?").run(reparationsGold,target);
+            db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(reparationsGold,owner.country_code);
           }
           db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
             .run(owner.country_code,target,target,owner.country_code);
@@ -2062,6 +2068,21 @@ const server = http.createServer((req, res) => {
           if(!pending)return false;
           if(input.accept===true){
             if (proposal.relation === "peace" && proposal.concession_territory_id) {
+              const currentOwner = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(proposal.concession_territory_id);
+              if (!currentOwner || currentOwner.owner_country !== proposal.to_country) {
+                invalidConcession = true;
+                return false;
+              }
+            }
+            if (proposal.relation === "peace" && proposal.reparations_gold > 0) {
+              const payer = db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(proposal.to_country);
+              const receiver = db.prepare("SELECT 1 FROM country_economy WHERE country_code=?").get(proposal.from_country);
+              if (!payer || payer.gold < proposal.reparations_gold || !receiver) {
+                insufficientReparations = true;
+                return false;
+              }
+            }
+            if (proposal.relation === "peace" && proposal.concession_territory_id) {
               const transfer = db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
                 .run(proposal.from_country,Date.now(),proposal.concession_territory_id,proposal.to_country);
               if (transfer.changes !== 1) {
@@ -2078,15 +2099,10 @@ const server = http.createServer((req, res) => {
                 .run(JSON.stringify({territoryId:proposal.concession_territory_id,from:proposal.to_country,to:proposal.from_country,peaceTreatyId:proposal.id}),Date.now());
             }
             if (proposal.relation === "peace" && proposal.reparations_gold > 0) {
-              const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
-                .run(proposal.reparations_gold,proposal.to_country,proposal.reparations_gold);
-              if (debit.changes !== 1) {
-                insufficientReparations = true;
-                return false;
-              }
-              const credit = db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?")
+              db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=?")
+                .run(proposal.reparations_gold,proposal.to_country);
+              db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?")
                 .run(proposal.reparations_gold,proposal.from_country);
-              if (credit.changes !== 1) throw new Error("Le compte économique du pays bénéficiaire est introuvable.");
             }
             db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
               .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
