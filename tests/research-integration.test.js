@@ -343,3 +343,15 @@ test("world snapshots identify founding capitals and Unity labels them distinctl
   assert.match(unityTerritoryHud, /public int is_capital/);
   assert.match(unityTerritoryHud, /CAPITALE : /);
 });
+
+test("prolonged city occupation tracks unrest, rewards garrisons and weakens growth until stabilized", () => {
+  const occupation = fs.readFileSync(path.join(root, "server/city-occupation.js"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS city_occupations/);
+  assert.match(server, /city\.occupation_unrest/);
+  assert.match(server, /calculateOccupationTick\(/);
+  assert.match(server, /calculateOccupationProductionFactor\(occupation\.unrest\)/);
+  assert.match(server, /calculateCapitalDefenseFactor\(/);
+  assert.match(unityTerritoryHud, /occupation_unrest/);
+  assert.match(unityTerritoryHud, /Occupation · troubles/);
+  assert.match(occupation, /function calculateOccupationTick/);
+});
