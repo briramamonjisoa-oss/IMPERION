@@ -269,3 +269,25 @@ test("armies persist two to four nearby divisions, support collective orders and
   assert.match(hud, /AppointArmyGeneralAsync/);
   assert.match(hud, /FORMER UNE ARMÉE/);
 });
+
+
+test("army capture operations persist, require an active war, route every army group and complete on territory capture", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_operations/);
+  assert.match(server, /url\.pathname === "\/api\/army\/operation\/start"/);
+  assert.match(server, /relation='war'/);
+  assert.match(server, /provinceCenter\(territoryId\)/);
+  assert.match(server, /landRouter\.buildRoute\(\{x:group\.x,y:group\.y\},\{x:target\.x,y:target\.y\}\)/);
+  assert.match(server, /military\.operation_started/);
+  assert.match(server, /status='completed',progress=100,completed_at/);
+  assert.match(server, /militaryOperations/);
+  assert.match(reconnaissance, /militaryOperations: \(snapshot\.militaryOperations \|\| \[\]\)\.filter\(operation => operation\.country_code === countryCode\)/);
+  assert.match(api, /StartArmyOperationAsync/);
+  assert.match(api, /\/api\/army\/operation\/start/);
+  assert.match(hud, /StartArmyOperationAsync/);
+  assert.match(hud, /PLANIFIER UNE OPÉRATION DE CONQUÊTE/);
+  assert.match(hud, /WorldTerritoryOverlay\.SelectedTerritoryId/);
+});
