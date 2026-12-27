@@ -1747,7 +1747,8 @@ const server = http.createServer((req, res) => {
         const actual = crypto.scryptSync(password.slice(0, 200), salt, 64);
         if (!account || !crypto.timingSafeEqual(actual, expected)) return json(res, 401, { error: "E-mail ou mot de passe incorrect." });
         const session = issueSession(account.player_id);
-        return json(res, 200, { ok: true, email: account.email, playerId: account.player_id, ...session });
+        const player = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(account.player_id);
+        return json(res, 200, { ok: true, email: account.email, playerId: account.player_id, claimedCountryCode: player ? player.country_code : null, ...session });
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
     });
     return;
