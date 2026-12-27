@@ -339,7 +339,7 @@ test("capturing a city records its occupation impact and capturing the capital l
 });
 
 test("world snapshots identify founding capitals and Unity labels them distinctly", () => {
-  assert.match(server, /AS is_capital FROM cities ORDER BY population DESC/);
+  assert.match(server, /AS is_capital,COALESCE\(occupation\.unrest,0\) AS occupation_unrest FROM cities/);
   assert.match(unityTerritoryHud, /public int is_capital/);
   assert.match(unityTerritoryHud, /CAPITALE : /);
 });
