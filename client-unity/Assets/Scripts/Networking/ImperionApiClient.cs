@@ -160,6 +160,12 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbGET, "/api/countries", null, false);
         }
 
+        public Task<string> CancelWarGoalAsync(string goalId)
+        {
+            EnsureSession();
+            return SendAsync("DELETE", "/api/war-goals/" + Uri.EscapeDataString(goalId), null, true);
+        }
+
         public Task<string> CreateWarGoalAsync(string targetCountry, string goalType, string targetTerritoryId)
         {
             EnsureSession();
