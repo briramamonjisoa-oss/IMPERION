@@ -193,8 +193,31 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal("economies" in publicWorld, false);
   assert.equal("intelligenceReports" in publicWorld, false);
 
+  const visibilityDb = new Database(path.join(tempDir, "test.sqlite"));
+  visibilityDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run("ws-visible-fr-group","FR","infantry",20,2,2,90,Date.now());
+  visibilityDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run("ws-hidden-us-group","US","infantry",20,120,45,90,Date.now());
+  visibilityDb.close();
+
+  const personalizedUpdatePromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out waiting for personalized player world update")), 5000);
+    authenticatedPlayerSocket.once("message", data => {
+      clearTimeout(timer);
+      resolve(JSON.parse(data.toString()));
+    });
+    authenticatedPlayerSocket.once("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
+  const personalizedUpdate = await personalizedUpdatePromise;
+  assert.equal(personalizedUpdate.type, "world:update");
+  assert.ok(personalizedUpdate.snapshot.units.some(unit => unit.id === "ws-visible-fr-group"));
+  assert.equal(personalizedUpdate.snapshot.units.some(unit => unit.id === "ws-hidden-us-group"), false);
+  assert.ok(personalizedUpdate.snapshot.units.every(unit => unit.country_code === "FR" || unit.id === "ws-visible-fr-group"));
 
   const peaceWithoutWar = await post("/api/diplomacy", {
     targetCountry: "US",
