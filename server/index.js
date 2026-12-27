@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat");
-const { filterWorldSnapshotForPlayer } = require("./reconnaissance");
+const { filterWorldSnapshotForPlayer, createPublicWorldSnapshot } = require("./reconnaissance");
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -1700,7 +1700,7 @@ const server = http.createServer((req, res) => {
       : null;
     return json(res, 200, country
       ? filterWorldSnapshotForPlayer(snapshot, country.country_code)
-      : snapshot);
+      : createPublicWorldSnapshot(snapshot));
   }
   if (req.method === "POST" && url.pathname === "/api/auth/register") {
     let body = "";
@@ -2777,7 +2777,11 @@ server.on("upgrade", (request, socket, head) => {
 function broadcast(message) {
   const data = JSON.stringify(message);
   for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) client.send(data);
+    if (client.readyState !== WebSocket.OPEN) continue;
+    const publicMessage = message.snapshot
+      ? { ...message, snapshot: createPublicWorldSnapshot(message.snapshot) }
+      : message;
+    client.send(JSON.stringify(publicMessage));
   }
   for (const client of playerWss.clients) {
     if (client.readyState !== WebSocket.OPEN) continue;
@@ -2814,7 +2818,9 @@ function handleWorldSocket(socket, request) {
     : null;
   socket.send(JSON.stringify({
     type: "world:snapshot",
-    snapshot: country ? filterWorldSnapshotForPlayer(snapshot, country.country_code) : snapshot
+    snapshot: country
+      ? filterWorldSnapshotForPlayer(snapshot, country.country_code)
+      : createPublicWorldSnapshot(snapshot)
   }));
   socket.on("message", raw => {
     try {
