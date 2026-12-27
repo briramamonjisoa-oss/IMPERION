@@ -241,7 +241,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.ok(completedResearchSnapshot.research.some(item =>
     item.country_code === "FR" && item.tech_id === "agricultural_rotation" && item.completed
   ));
-  assert.equal(completedResearchSnapshot.technologyTree.length, 15);
+  assert.equal(completedResearchSnapshot.technologyTree.length, 18);
 
   const nextResearch = await post("/api/research", { techId: "masonry" }, account.token);
   assert.equal(nextResearch.status, 201);
