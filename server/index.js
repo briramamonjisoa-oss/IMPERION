@@ -1729,7 +1729,14 @@ const server = http.createServer((req, res) => {
     });
   }
   if (req.method === "POST" && url.pathname === "/api/auth/logout") {
-    if (!revokeRequestSession(req)) return json(res, 401, { error: "Session invalide ou déjà fermée." });
+    const playerId = authenticatedPlayerId(req);
+    if (!playerId || !revokeRequestSession(req))
+      return json(res, 401, { error: "Session invalide ou déjà fermée." });
+
+    for (const client of playerWss.clients) {
+      if (client.playerId === playerId && client.readyState === WebSocket.OPEN)
+        client.close(4001, "Session revoked");
+    }
     return json(res, 200, { ok: true });
   }
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
@@ -2759,7 +2766,8 @@ function broadcast(message) {
   }
 }
 
-function handleWorldSocket(socket) {
+function handleWorldSocket(socket, request) {
+  socket.playerId = request ? authenticatedPlayerId(request) : null;
   socket.send(JSON.stringify({ type: "world:snapshot", snapshot: advanceWorld() }));
   socket.on("message", raw => {
     try {
