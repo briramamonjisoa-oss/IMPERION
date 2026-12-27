@@ -142,6 +142,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Test reconnects and long offline periods.
 - [ ] Test AI behavior and server performance at increasing scale.
 - [x] Add automated API integration tests for authenticated urban movement, route validation, battle-command ownership, and unit-specific tactical abilities; add capitulation and protectorate restriction coverage.\n- [ ] Run a true multi-client Unity Editor session to validate live combat synchronization, reconnection, and end-to-end anti-cheat behavior.
+- [x] Add Unity multiplayer connection diagnostics, last authoritative snapshot timestamps, and automatic HTTP polling fallback when the authenticated WebSocket disconnects or stops delivering fresh snapshots.
 - [ ] Prepare deployment, backups, monitoring, and release packaging.
 
 ## Development rule
