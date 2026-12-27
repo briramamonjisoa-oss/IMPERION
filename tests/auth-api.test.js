@@ -293,8 +293,12 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const dbForReparations = new Database(path.join(tempDir, "test.sqlite"));
   dbForReparations.prepare("UPDATE country_economy SET gold=100 WHERE country_code='FR'").run();
   dbForReparations.prepare("UPDATE country_economy SET gold=500 WHERE country_code='US'").run();
-  dbForReparations.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold) VALUES(?,?,?,?,?,?,?)")
-    .run("test-peace-reparations","FR","US","peace","pending",Date.now(),125);
+  dbForReparations.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+    .run("test-concession-us","US",Date.now());
+  dbForReparations.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+    .run("test-concession-garrison","test-concession-us","US","infantry",20,Date.now());
+  dbForReparations.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold,concession_territory_id) VALUES(?,?,?,?,?,?,?,?)")
+    .run("test-peace-reparations","FR","US","peace","pending",Date.now(),125,"test-concession-us");
   dbForReparations.close();
 
   const acceptReparations = await post("/api/diplomacy/resolve", {
@@ -306,6 +310,8 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(dbAfterReparations.prepare("SELECT gold FROM country_economy WHERE country_code='US'").get().gold, 375);
   assert.equal(dbAfterReparations.prepare("SELECT gold FROM country_economy WHERE country_code='FR'").get().gold, 225);
   assert.equal(dbAfterReparations.prepare("SELECT reparations_gold FROM diplomacy WHERE id='test-peace-reparations'").get().reparations_gold, 125);
+  assert.equal(dbAfterReparations.prepare("SELECT owner_country FROM territory_control WHERE territory_id='test-concession-us'").get().owner_country, "FR");
+  assert.equal(dbAfterReparations.prepare("SELECT COUNT(*) AS n FROM garrisons WHERE id='test-concession-garrison'").get().n, 0);
   dbAfterReparations.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold) VALUES(?,?,?,?,?,?,?)")
     .run("test-unaffordable-reparations","FR","US","peace","pending",Date.now(),9999);
   dbAfterReparations.close();
