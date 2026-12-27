@@ -264,3 +264,18 @@ test("military supply depots are buildable and improve army food efficiency", ()
   assert.match(server, /Math\.min\(0\.3,depotCount\*0\.1\)/);
   assert.match(territoryHud, /BuildStructureAsync\("supply_depot"\)/);
 });
+
+test("military convoys are authenticated, deliver forward food stocks and can be intercepted in wartime", () => {
+  const convoy = fs.readFileSync(path.join(root, "server/military-convoy.js"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_convoys/);
+  assert.match(server, /CREATE TABLE IF NOT EXISTS territory_supply/);
+  assert.match(server, /url\.pathname==="\/api\/military-convoy"/);
+  assert.match(server, /military_convoy\.dispatched/);
+  assert.match(server, /military_convoy\.intercepted/);
+  assert.match(server, /military_convoy\.delivered/);
+  assert.match(server, /INSERT INTO territory_supply/);
+  assert.match(server, /forwardFoodUsed/);
+  assert.match(convoy, /function pointToSegmentDistance/);
+  assert.match(unityApi, /DispatchMilitaryConvoyAsync/);
+  assert.match(unityTerritoryHud, /Envoyer le convoi vers cette province/);
+});
