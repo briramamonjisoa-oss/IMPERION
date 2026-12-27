@@ -1785,6 +1785,9 @@ function advanceWorld() {
       const awardDivisionGeneralExperience=db.prepare("UPDATE military_division_generals SET experience=experience+5,level=MIN(10,1+CAST((experience+5)/100 AS INTEGER)),command_rating=MIN(5,1+CAST((experience+5)/250 AS INTEGER)) WHERE division_id=(SELECT dm.division_id FROM military_division_members dm JOIN military_formation_members fm ON fm.formation_id=dm.formation_id WHERE fm.group_id=?)");
       awardDivisionGeneralExperience.run(attacker.id);
       if(defender)awardDivisionGeneralExperience.run(defender.id);
+      const awardArmyGeneralExperience=db.prepare("UPDATE military_army_generals SET experience=experience+3,level=MIN(10,1+CAST((experience+3)/100 AS INTEGER)),command_rating=MIN(5,1+CAST((experience+3)/250 AS INTEGER)) WHERE army_id=(SELECT am.army_id FROM military_army_members am JOIN military_division_members dm ON dm.division_id=am.division_id JOIN military_formation_members fm ON fm.formation_id=dm.formation_id WHERE fm.group_id=?)");
+      awardArmyGeneralExperience.run(attacker.id);
+      if(defender)awardArmyGeneralExperience.run(defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
       const siegeMultiplier=["siege","trebuchet"].includes(attacker.unit_type)?(attackerSpecial==="bombard"?3.2:2.2):attackerSpecial==="bombard"?2.4:.35;
       const structureDamage=[];
@@ -3579,6 +3582,22 @@ const server = http.createServer((req, res) => {
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,armyId:id,divisionCount:ids.length,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/army/general/appoint") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy();});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}"),owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      const army=db.prepare("SELECT * FROM military_armies WHERE id=?").get(input.armyId),name=String(input.name||"").trim().replace(/\s+/g," ").slice(0,40),specialty=String(input.specialty||"command");
+      if(!owner||!army||army.country_code!==owner.country_code)return json(res,403,{error:"Armée introuvable ou non autorisée"});
+      if(name.length<3)return json(res,400,{error:"Le nom du général doit contenir au moins trois caractères"});
+      if(!["command","assault","defense","logistics"].includes(specialty))return json(res,400,{error:"Spécialisation invalide"});
+      if(db.prepare("SELECT 1 FROM military_army_generals WHERE army_id=?").get(army.id))return json(res,409,{error:"Cette armée possède déjà un général en chef"});
+      const id=crypto.randomUUID(),now=Date.now();
+      db.prepare("INSERT INTO military_army_generals(id,army_id,country_code,name,specialty,level,experience,command_rating,created_at) VALUES(?,?,?,?,?,1,0,1,?)").run(id,army.id,owner.country_code,name,specialty,now);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.army_general_appointed',?,?)").run(JSON.stringify({generalId:id,armyId:army.id,countryCode:owner.country_code,name,specialty}),now);
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,generalId:id,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}});return;
   }
   if (req.method === "POST" && url.pathname === "/api/division/general/appoint") {
     let body = "";
