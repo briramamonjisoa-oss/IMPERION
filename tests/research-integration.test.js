@@ -74,9 +74,12 @@ test("era-specific production buildings require their matching technologies and 
     ["data_center", "computing", "gold"],
     ["advanced_materials_plant", "advanced_materials", "iron"]
   ];
+  const buildingLines = server.split("\\n");
   for (const [type, technology, resource] of buildings) {
-    assert.match(server, new RegExp(`${type}: \\{[^}]*requiredTech: "${technology}"`));
-    assert.match(server, new RegExp(`${type}: \\{[^}]*production: \\{[^}]*${resource}:`));
+    const line = buildingLines.find(entry => entry.includes(type + ": {"));
+    assert.ok(line, "Missing server building spec: " + type);
+    assert.ok(line.includes('requiredTech: "' + technology + '"'), type + " must require " + technology);
+    assert.ok(line.includes("production: {") && line.includes(resource + ":"), type + " must produce " + resource);
   }
   assert.match(server, /eraProductionPriority/);
   assert.match(server, /existingProductionBuildings/);
