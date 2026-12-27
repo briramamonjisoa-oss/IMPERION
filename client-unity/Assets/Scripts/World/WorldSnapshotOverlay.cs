@@ -21,6 +21,7 @@ namespace Imperion.Client
             public MilitaryDivisionGeneral[] divisionGenerals;
             public MilitaryArmy[] armies;
             public MilitaryArmyGeneral[] armyGenerals;
+            public MilitaryOperation[] militaryOperations;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -253,6 +254,18 @@ namespace Imperion.Client
             public int command_rating;
         }
 
+        [Serializable] private sealed class MilitaryOperation
+        {
+            public string id;
+            public string army_id;
+            public string country_code;
+            public string target_country;
+            public string target_territory_id;
+            public string operation_type;
+            public string status;
+            public int progress;
+        }
+
         [Serializable] private sealed class MilitaryDivisionGeneral
         {
             public string id;
@@ -427,6 +440,7 @@ namespace Imperion.Client
         private MilitaryDivisionGeneral[] currentDivisionGenerals = Array.Empty<MilitaryDivisionGeneral>();
         private MilitaryArmy[] currentArmies = Array.Empty<MilitaryArmy>();
         private MilitaryArmyGeneral[] currentArmyGenerals = Array.Empty<MilitaryArmyGeneral>();
+        private MilitaryOperation[] currentMilitaryOperations = Array.Empty<MilitaryOperation>();
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
@@ -572,6 +586,7 @@ namespace Imperion.Client
             currentDivisionGenerals = snapshot.divisionGenerals ?? Array.Empty<MilitaryDivisionGeneral>();
             currentArmies = snapshot.armies ?? Array.Empty<MilitaryArmy>();
             currentArmyGenerals = snapshot.armyGenerals ?? Array.Empty<MilitaryArmyGeneral>();
+            currentMilitaryOperations = snapshot.militaryOperations ?? Array.Empty<MilitaryOperation>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -953,6 +968,23 @@ namespace Imperion.Client
         private bool IsPointerOverCommandPanel()
         {
             return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 510f;
+        }
+
+        private async Task StartArmyOperationAsync(string armyId, string targetTerritoryId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(armyId) || string.IsNullOrEmpty(targetTerritoryId) ||
+                !countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant()) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.StartArmyOperationAsync(armyId, targetTerritoryId);
+                statusMessage = response.Contains("ok")
+                    ? "Opération lancée : l'armée avance vers " + targetTerritoryId + "."
+                    : "Opération refusée : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de lancement de l'opération : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task SendArmyMoveOrderAsync(string armyId, float x, float y)
@@ -2258,6 +2290,25 @@ namespace Imperion.Client
                             {
                                 GUILayout.Label(army.division_count + " divisions · " + army.formation_count +
                                     " corps · " + army.group_count + " groupes · " + army.total_soldiers + " soldats");
+                                MilitaryOperation activeOperation = null;
+                                foreach (MilitaryOperation operation in currentMilitaryOperations)
+                                    if (operation != null && operation.army_id == selectedArmyId && operation.status == "in_progress")
+                                    { activeOperation = operation; break; }
+                                if (activeOperation != null)
+                                    GUILayout.Label("Opération en cours : " + activeOperation.target_territory_id +
+                                        " · progression " + activeOperation.progress + "%");
+                                else
+                                {
+                                    GUILayout.Label("PLANIFIER UNE OPÉRATION DE CONQUÊTE");
+                                    string operationTarget = WorldTerritoryOverlay.SelectedTerritoryId;
+                                    GUILayout.Label(string.IsNullOrEmpty(operationTarget)
+                                        ? "Sélectionnez une province ennemie sur la carte."
+                                        : "Province cible : " + operationTarget);
+                                    GUI.enabled = !sendingOrder && !string.IsNullOrEmpty(operationTarget);
+                                    if (GUILayout.Button("Lancer l'opération avec cette armée"))
+                                        _ = StartArmyOperationAsync(selectedArmyId, operationTarget);
+                                    GUI.enabled = true;
+                                }
                                 MilitaryArmyGeneral commander = null;
                                 foreach (MilitaryArmyGeneral general in currentArmyGenerals)
                                     if (general != null && general.army_id == selectedArmyId) { commander = general; break; }
