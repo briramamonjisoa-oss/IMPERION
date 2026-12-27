@@ -21,7 +21,7 @@ const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualt
 const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
-const { getConvoyResource, calculateCombatLogistics } = require("./military-logistics");
+const { getConvoyResource, calculateCombatLogistics, calculateCargoDelivery } = require("./military-logistics");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
 const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
@@ -1578,13 +1578,25 @@ function advanceWorld() {
     }
     if(timestamp>=convoy.arrives_at){
       const cargo=getConvoyResource(convoy.cargo_type||"food");
-      if(cargo){
-        db.prepare("INSERT INTO territory_supply(territory_id,country_code,food,ammunition,fuel,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(territory_id,country_code) DO UPDATE SET "+cargo.stock+"="+cargo.stock+"+excluded."+cargo.stock+",updated_at=excluded.updated_at")
-          .run(convoy.destination_territory_id,convoy.country_code,cargo.stock==="food"?convoy.amount:0,cargo.stock==="ammunition"?convoy.amount:0,cargo.stock==="fuel"?convoy.amount:0,timestamp);
+      const destinationOwner=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(convoy.destination_territory_id);
+      if(!destinationOwner||destinationOwner.owner_country!==convoy.country_code){
+        db.prepare("UPDATE military_convoys SET status='intercepted',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.destination_lost',?,?)")
+          .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,amount:convoy.amount,cargoType:convoy.cargo_type||"food"}),timestamp);
+        continue;
       }
-      db.prepare("UPDATE military_convoys SET status='delivered',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.delivered',?,?)")
-        .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,amount:convoy.amount,cargoType:convoy.cargo_type||"food"}),timestamp);
+      if(cargo){
+        const current=db.prepare("SELECT "+cargo.stock+" AS stock FROM territory_supply WHERE territory_id=? AND country_code=?").get(convoy.destination_territory_id,convoy.country_code);
+        const depots=db.prepare("SELECT COUNT(*) AS count FROM buildings WHERE territory_id=? AND country_code=? AND building_type='supply_depot' AND durability>0").get(convoy.destination_territory_id,convoy.country_code)?.count||0;
+        const delivery=calculateCargoDelivery(current?.stock||0,convoy.amount,depots);
+        db.prepare("INSERT INTO territory_supply(territory_id,country_code,food,ammunition,fuel,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(territory_id,country_code) DO UPDATE SET "+cargo.stock+"=excluded."+cargo.stock+",updated_at=excluded.updated_at")
+          .run(convoy.destination_territory_id,convoy.country_code,cargo.stock==="food"?delivery.finalStock:current?.stock||0,cargo.stock==="ammunition"?delivery.finalStock:0,cargo.stock==="fuel"?delivery.finalStock:0,timestamp);
+        db.prepare("UPDATE military_convoys SET status='delivered',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.delivered',?,?)")
+          .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,amount:convoy.amount,deliveredAmount:delivery.delivered,overflow:delivery.overflow,storageCapacity:delivery.capacity,cargoType:convoy.cargo_type||"food"}),timestamp);
+        if(delivery.overflow>0)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.overflow',?,?)")
+          .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,cargoType:convoy.cargo_type||"food",overflow:delivery.overflow,storageCapacity:delivery.capacity}),timestamp);
+      }
     }
   }
   const dueShipments=db.prepare("SELECT * FROM shipments WHERE status='in_transit' AND arrives_at<=?").all(timestamp);
