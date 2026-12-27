@@ -7,7 +7,8 @@ const {
   getTech,
   isTechUnlocked,
   calculateProductionMultiplier,
-  getCurrentEra
+  getCurrentEra,
+  selectAffordableResearch
 } = require("../server/research");
 
 test("technology tree covers every planned historical era", () => {
@@ -54,4 +55,15 @@ test("advanced military and infrastructure unlocks are attached to research", ()
   assert.ok(getTech("masonry").unlocks.includes("stone_wall"));
   assert.ok(getTech("feudal_organization").unlocks.includes("fortress"));
   assert.ok(getTech("steam_power").unlocks.includes("oil_well"));
+});
+
+
+test("AI research selection chooses only the first affordable unlocked technology", () => {
+  assert.equal(selectAffordableResearch([], { food: 99, wood: 180 }), null);
+  const first = selectAffordableResearch([], { food: 250, wood: 180 });
+  assert.equal(first.id, "agricultural_rotation");
+  const next = selectAffordableResearch(["agricultural_rotation"], { wood: 100, stone: 120, food: 200 });
+  assert.equal(next.id, "masonry");
+  const noAffordable = selectAffordableResearch(["agricultural_rotation"], { wood: 20, stone: 20, food: 10 });
+  assert.equal(noAffordable, null);
 });
