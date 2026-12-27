@@ -20,9 +20,16 @@ function pointToSegmentDistance(point, start, end, progress = 1) {
   return Math.hypot(px - projection * dx, py - projection * dy);
 }
 
+function canEscortRepel(escortType, escortQuantity, enemyType, enemyQuantity) {
+  const power = { villager: 1, infantry: 5, archer: 4, cavalry: 7, scout: 2, siege: 9, knight: 10, trebuchet: 12, musket: 8, tank: 16, artillery: 14 };
+  const escort = Math.max(0, Number(escortQuantity) || 0) * (power[escortType] || 1);
+  const enemy = Math.max(0, Number(enemyQuantity) || 0) * (power[enemyType] || 1);
+  return escort > 0 && escort >= enemy;
+}
+
 function convoyProgress(dispatchedAt, arrivesAt, now) {
   const duration = Math.max(1, Number(arrivesAt) - Number(dispatchedAt));
   return Math.max(0, Math.min(1, (Number(now) - Number(dispatchedAt)) / duration));
 }
 
-module.exports = { distanceKm, pointToSegmentDistance, convoyProgress };
+module.exports = { distanceKm, pointToSegmentDistance, convoyProgress, canEscortRepel };
