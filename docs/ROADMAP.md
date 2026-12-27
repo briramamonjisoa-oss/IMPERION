@@ -148,6 +148,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add persistent named generals to corps, four selectable specialties, owner-only roster visibility, battle-derived experience, level/command-rating progression, and bounded assault/defense combat bonuses with Unity appointment controls.
 - [x] Add persistent divisions grouping 2–6 nearby corps, with same-country ownership, readiness and mission validation, owner-only snapshot visibility, division statistics, and Unity division creation controls.
 - [x] Add persistent division generals with four specialties, owner-only roster visibility, battle experience and promotion, and leadership combat bonuses inherited by subordinate corps.
+- [x] Add persistent armies grouping 2–4 nearby divisions, army commanders with experience progression, owner-only army rosters, inherited leadership combat bonuses, and coordinated server-validated movement orders exposed in Unity.
 - [ ] Run a true multi-client Unity Editor session to validate live combat synchronization, reconnection, and end-to-end anti-cheat behavior.
 - [x] Add Unity multiplayer connection diagnostics, last authoritative snapshot timestamps, and automatic HTTP polling fallback when the authenticated WebSocket disconnects or stops delivering fresh snapshots.
 - [ ] Prepare deployment, backups, monitoring, and release packaging.
