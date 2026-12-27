@@ -864,7 +864,7 @@ function advanceAI(timestamp) {
           group.x=spawn.x;group.y=spawn.y;
         }
         if(!enemyGroups.length)continue;
-        const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16};
+        const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16,artillery:14};
         const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
         const target=enemyGroups.filter(enemy=>{
           const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
@@ -919,13 +919,18 @@ function advanceAI(timestamp) {
             .all(item.territory_id,target.enemy.country_code);
           const defenses=db.prepare("SELECT building_type,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0")
             .all(item.territory_id,target.enemy.country_code);
+          const city=db.prepare("SELECT population,prosperity FROM cities WHERE territory_id=? AND country_code=? ORDER BY population DESC LIMIT 1").get(item.territory_id,target.enemy.country_code);
+          const infrastructure=db.prepare("SELECT building_type,level,durability FROM buildings WHERE territory_id=? AND country_code=? AND durability>0").all(item.territory_id,target.enemy.country_code);
+          const strategicValue=(city?6+Math.min(4,Number(city.population||0)/5000)+Math.min(2,Number(city.prosperity||0)/50):0)
+            +infrastructure.reduce((value,building)=>value+(["factory","steelworks","power_plant","university","airbase","shipyard","oil_well","data_center"].includes(building.building_type)?Math.min(2,Number(building.level||1))*Math.min(1,Number(building.durability||0)/100):0),0);
           return {id:item.territory_id,center:provinceCenter(item.territory_id),isCapital:item.territory_id===enemyCapital?.territory_id,
-            defenseScore:calculateTerritoryDefenseScore(garrison,defenses)};
+            strategicValue,defenseScore:calculateTerritoryDefenseScore(garrison,defenses)};
         }).filter(item=>item.center).sort((a,b)=>{
           const score=item=>scoreAIAttackTarget({
             distance:Math.hypot(item.center.x-target.enemy.x,item.center.y-target.enemy.y),
             defenseScore:item.defenseScore,
-            isCapital:item.isCapital
+            isCapital:item.isCapital,
+            strategicValue:item.strategicValue
           });
           return score(a)-score(b);
         })[0];
