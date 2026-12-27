@@ -62,3 +62,14 @@ test("a strong escort can screen a convoy from multiple weaker enemy units", () 
   assert.equal(result.enemyPower, 60);
   assert.equal(result.protected, true);
 });
+
+
+test("server uses aggregate convoy escort power and only intercepts when nearby enemies overwhelm it", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  assert.ok(server.includes("resolveConvoyEscort(escort,nearbyThreats)"));
+  assert.ok(server.includes("const nearbyThreats=[]"));
+  assert.ok(server.includes("unitCombatPower(b.unit_type,b.quantity)-unitCombatPower(a.unit_type,a.quantity)"));
+  assert.ok(!server.includes("protectedRadius=escort&&canEscortRepel"));
+});
