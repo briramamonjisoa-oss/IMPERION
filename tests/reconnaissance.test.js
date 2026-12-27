@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { distanceKm, filterWorldSnapshotForPlayer } = require("../server/reconnaissance");
+const { distanceKm, filterWorldSnapshotForPlayer, createPublicWorldSnapshot } = require("../server/reconnaissance");
 
 test("scouts reveal distant enemy armies that remain hidden from infantry", () => {
   const snapshot = {
