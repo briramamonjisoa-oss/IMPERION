@@ -171,11 +171,11 @@ Camera:
   m_LensShift: {x: 0, y: 0}
   m_FocalLength: 50
   m_NormalizedViewPortRect: {x: 0, y: 0, width: 1, height: 1}
-  near clip plane: 0.3
-  far clip plane: 1000
-  field of view: 60
-  orthographic: 1
-  orthographic size: 10.4
+  m_NearClipPlane: 0.3
+  m_FarClipPlane: 1000
+  m_FieldOfView: 60
+  m_Orthographic: 1
+  m_OrthographicSize: 10.4
   m_Depth: -1
   m_CullingMask:
     serializedVersion: 2
