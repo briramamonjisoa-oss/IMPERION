@@ -1503,6 +1503,14 @@ namespace Imperion.Client
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Machine de siège ×1")) _ = RecruitUnitAsync("siege", 1);
+                if (GUILayout.Button("Chevaliers ×3")) _ = RecruitUnitAsync("knight", 3);
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Trébuchets ×1")) _ = RecruitUnitAsync("trebuchet", 1);
+                if (GUILayout.Button("Mousquetaires ×3")) _ = RecruitUnitAsync("musket", 3);
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Chars ×1")) _ = RecruitUnitAsync("tank", 1);
                 GUILayout.EndHorizontal();
             }
             if (!string.IsNullOrEmpty(selectedBattleId))
