@@ -166,3 +166,16 @@ test("Unity exposes airbase construction and aircraft production", () => {
   assert.match(unityHud, /BuildAirWingAsync\("fighter"/);
   assert.match(unityHud, /BuildAirWingAsync\("strategic_bomber"/);
 });
+
+
+test("AI air doctrine produces wings and dispatches range-limited strikes", () => {
+  assert.match(server, /ai\.airbase_started/);
+  assert.match(server, /ai\.air_wing_built/);
+  assert.match(server, /ai\.air_mission_started/);
+  assert.match(server, /distanceKm\(center,\{x:enemy\.x,y:enemy\.y\}\)/);
+});
+
+test("air wings and missions are filtered to their owning country", () => {
+  assert.match(reconnaissance, /airWings: \(snapshot\.airWings \|\| \[\]\)\.filter\(wing => wing\.country_code === countryCode\)/);
+  assert.match(reconnaissance, /airOrders: \(snapshot\.airOrders \|\| \[\]\)\.filter\(order => order\.country_code === countryCode\)/);
+});
