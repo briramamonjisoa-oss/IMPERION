@@ -207,7 +207,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   }, account.token);
   assert.equal(warDeclaration.status, 201);
   const warGoalResponse = await post("/api/war-goals", {
-    targetCountry: "US",
+    targetCountry: enemyCountry,
     goalType: "capture_territory",
     targetTerritoryId: enemyProvince.territory_id
   }, account.token);
