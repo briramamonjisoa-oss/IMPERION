@@ -811,7 +811,7 @@ namespace Imperion.Client
             try
             {
                 if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
-                await api.BuildAirWingAsync(playerCities[0].id, aircraftType, quantity);
+                await api.BuildAirWingAsync("", aircraftType, quantity);
                 statusMessage = "Escadrille en formation : " + aircraftType + " ×" + quantity + ".";
             }
             catch (Exception exception)
@@ -1583,7 +1583,7 @@ namespace Imperion.Client
                 GUILayout.Space(5f);
                 GUILayout.Label("AVIATION — BASE AÉRIENNE");
                 if (playerCities.Count == 0)
-                    GUILayout.Label("Une ville et une base aérienne sont nécessaires.");
+                    GUILayout.Label("Construisez une base aérienne dans une province contrôlée.");
                 else
                 {
                     GUILayout.BeginHorizontal();
