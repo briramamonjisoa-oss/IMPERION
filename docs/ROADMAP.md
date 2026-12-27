@@ -177,6 +177,7 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Resolve captured-city occupation with population displacement, prosperity damage, explicit city-capture events, and a national happiness penalty when the defender's founding capital falls.
 - [x] Identify each country's founding capital in world snapshots and mark it clearly in the Unity province information panel.
 - [x] Track prolonged city occupation unrest, let local garrisons stabilize occupied populations, reduce city growth under unrest, display unrest in Unity, and grant defending capitals a 15% combat bonus.
+- [x] Add resistance uprisings at critical occupation unrest, apply garrison casualties, suppress revolts with sufficient troops, and allow undefended occupied provinces to be reconquered by their former owner with city and building ownership restored.
 - [x] Add authenticated food convoys from owned cities to controlled provinces, persistent forward food stocks, automatic stock consumption by army supply, wartime interception by enemy field groups, and Unity province dispatch controls.
 - [x] Allow a nearby owned land unit group to escort a military food convoy, move with its route, prevent weaker enemy groups from intercepting it, and keep the escort unavailable for other orders until the convoy resolves.
 - [x] Render active military convoys as moving map markers in the Unity client using authoritative dispatch and arrival timestamps.
