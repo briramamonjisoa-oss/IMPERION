@@ -20,6 +20,7 @@ const { selectAIDefenseBuilding } = require("./ai-defense");
 const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
+const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -411,6 +412,7 @@ if(!buildingColumns.includes("territory_id"))db.exec("ALTER TABLE buildings ADD 
 if(!buildingColumns.includes("durability"))db.exec("ALTER TABLE buildings ADD COLUMN durability INTEGER NOT NULL DEFAULT 100");
 const battleColumns = db.prepare("PRAGMA table_info(battles)").all().map(column => column.name);
 if (!battleColumns.includes("territory_id")) db.exec("ALTER TABLE battles ADD COLUMN territory_id TEXT");
+db.exec("CREATE TABLE IF NOT EXISTS military_supply (country_code TEXT PRIMARY KEY,last_tick_at INTEGER NOT NULL,supplied INTEGER NOT NULL DEFAULT 1)");
 const navalOrderColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
 if(!navalOrderColumns.includes("from_city_id"))db.exec("ALTER TABLE naval_orders ADD COLUMN from_city_id TEXT NOT NULL DEFAULT ''");
 const navalPathColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
