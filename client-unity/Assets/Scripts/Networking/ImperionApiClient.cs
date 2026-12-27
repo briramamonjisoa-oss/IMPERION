@@ -160,6 +160,13 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbGET, "/api/countries", null, false);
         }
 
+        public Task<string> ProposeCapitulationAsync(string targetCountry)
+        {
+            EnsureSession();
+            return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/diplomacy",
+                JsonUtility.ToJson(new DiplomacyRequest { targetCountry = targetCountry, relation = "capitulation" }), true);
+        }
+
         public Task<string> ProposePeaceAsync(string targetCountry, int reparationsGold, string concessionTerritoryId)
         {
             EnsureSession();
