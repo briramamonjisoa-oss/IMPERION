@@ -50,7 +50,8 @@ test("Unity exposes the research command and progression panel", () => {
 test("AI countries share the persistent economy and autonomously start research", () => {
   assert.match(server, /SELECT country_code FROM players UNION SELECT country_code FROM ai_countries/);
   assert.match(server, /selectAIResearch\(completedTechIds, currentEconomy \|\| \{\}, ai\.personality, aiAtWar\)/);
-  assert.match(server, /research\.ai_started/);\n  assert.match(server, /aiAtWar = Boolean\(db\.prepare/);
+  assert.match(server, /research\.ai_started/);
+  assert.match(server, /aiAtWar = Boolean\(db\.prepare/);
   assert.match(server, /aiCompletedTechIds\.includes\("iron_working"\)/);
 });
 
