@@ -264,6 +264,18 @@ db.exec(`
     attacker_losses INTEGER NOT NULL DEFAULT 0,
     defender_losses INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS air_wings (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, city_id TEXT NOT NULL,
+    aircraft_type TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+    health INTEGER NOT NULL DEFAULT 100, fuel REAL NOT NULL DEFAULT 100, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS air_orders (
+    id TEXT PRIMARY KEY, wing_id TEXT NOT NULL, country_code TEXT NOT NULL,
+    mission TEXT NOT NULL CHECK(mission IN ('patrol','strike','intercept','recon')),
+    target_type TEXT, target_id TEXT, target_x REAL, target_y REAL,
+    started_at INTEGER NOT NULL, completes_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active'
+  );
   CREATE TABLE IF NOT EXISTS naval_battle_orders (
     fleet_id TEXT PRIMARY KEY,
     battle_id TEXT NOT NULL,
@@ -555,7 +567,8 @@ const BUILDINGS = {
   steelworks: { label: "Aciérie", cost: { wood: 180, stone: 140, iron: 120, coal: 100 }, duration: 480, production: { iron: 10 }, requiresTerritory: true, requiredTech: "industrial_chemistry" },
   power_plant: { label: "Centrale électrique", cost: { wood: 160, stone: 180, iron: 160, oil: 40 }, duration: 540, production: { gold: 6 }, requiresTerritory: true, requiredTech: "electrification" },
   data_center: { label: "Centre informatique", cost: { wood: 140, stone: 100, iron: 180, oil: 80, gold: 80 }, duration: 600, production: { gold: 8 }, requiresTerritory: true, requiredTech: "computing" },
-  advanced_materials_plant: { label: "Usine de matériaux avancés", cost: { wood: 200, stone: 180, iron: 220, oil: 120, gold: 120 }, duration: 720, production: { iron: 12 }, requiresTerritory: true, requiredTech: "advanced_materials" }
+  advanced_materials_plant: { label: "Usine de matériaux avancés", cost: { wood: 200, stone: 180, iron: 220, oil: 120, gold: 120 }, duration: 720, production: { iron: 12 }, requiresTerritory: true, requiredTech: "advanced_materials" },
+  airbase: { label: "Base aérienne", cost: { wood: 180, stone: 140, iron: 160, oil: 60, gold: 100 }, duration: 540, production: {}, requiresTerritory: true, requiredTech: "flight" }
 };
 function urbanBuildingGarrisonProfile(type){
   const profiles={
