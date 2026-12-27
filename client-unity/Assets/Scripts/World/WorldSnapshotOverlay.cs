@@ -301,6 +301,7 @@ namespace Imperion.Client
         private NavalBattle[] currentNavalBattles;
         private Reconnaissance currentReconnaissance;
         private readonly List<IntelligenceReport> intelligenceReports = new List<IntelligenceReport>();
+        private readonly List<Battle> currentActiveBattles = new List<Battle>();
         private readonly List<WarGoal> currentWarGoals = new List<WarGoal>();
         private readonly List<Relation> currentRelations = new List<Relation>();
         private string warTargetCountry = "DE";
@@ -426,6 +427,10 @@ namespace Imperion.Client
             currentBattleUrbanDistricts = snapshot.battleUrbanDistricts;
             currentReconnaissance = snapshot.reconnaissance;
             intelligenceReports.Clear();
+            currentActiveBattles.Clear();
+            if (snapshot.battles != null)
+                foreach (Battle battle in snapshot.battles)
+                    if (battle != null && battle.status == "active" && (battle.attacker_country == countryCode || battle.defender_country == countryCode)) currentActiveBattles.Add(battle);
             if (snapshot.intelligenceReports != null)
                 intelligenceReports.AddRange(snapshot.intelligenceReports);
             currentWarGoals.Clear();
@@ -1620,6 +1625,12 @@ namespace Imperion.Client
                     foreach (AirWing wing in playerAirWings)
                     {
                         GUILayout.Label(wing.aircraft_type + " ×" + wing.quantity + " · carburant " + Mathf.RoundToInt(wing.fuel) + "%");
+                        foreach (Battle battle in currentActiveBattles)
+                        {
+                            string label = "Appui aérien · bataille " + battle.id.Substring(0, Math.Min(8, battle.id.Length));
+                            if (GUILayout.Button(label) && !sendingOrder)
+                                _ = LaunchAirMissionAsync(wing.id, "battle", battle.id);
+                        }
                         int shownTargets = 0;
                         foreach (IntelligenceReport report in intelligenceReports)
                         {
