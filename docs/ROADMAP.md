@@ -216,3 +216,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Give urban defensive structures distinct garrison roles and capacities: watchtowers prioritize archers (12), palisades infantry (12), stone walls infantry (20), curtain walls infantry (24), gatehouses infantry (16), fortresses mixed infantry/archers/cavalry/scouts (50), and bastions infantry/archers (24). Server validation enforces unit compatibility and capacity; stationed troops receive structure-specific defensive power, while archers in towers/bastions/fortresses add tower damage. These are first-pass gameplay balance values.
 
 - [x] Add persistent armies grouping 2–4 nearby divisions, with country ownership, readiness and mission validation, owner-only army snapshots, collective land movement orders, army commanders, battle experience and Unity command controls.
+
+- [x] Add persistent army capture operations with active-war and enemy-territory validation, official province-center targeting, land-route checks for every subordinate group, collective order dispatch, owner-only operation visibility, automatic completion on capture, and Unity planning controls.
