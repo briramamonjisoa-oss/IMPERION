@@ -22,7 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
-const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationProductionFactor, calculateCapitalDefenseFactor } = require("./city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1969,7 +1969,7 @@ function advanceWorld() {
     const housing=db.prepare("SELECT COALESCE(SUM(CASE building_type WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity FROM construction WHERE country_code=? AND completed=1").get(city.country_code).capacity;
     const fed=(economy?.food||0)>Math.ceil((population?.population||0)/1000)*3*hours;
     const occupation=db.prepare("SELECT unrest FROM city_occupations WHERE city_id=? AND occupier_country=?").get(city.id,city.country_code);
-    const occupationFactor=occupation?calculateOccupationProductionFactor(occupation.unrest):1;
+    const occupationFactor=occupation?calculateOccupationGrowthFactor(occupation.unrest):1;
     const rate=fed?Math.max(1,Math.floor(city.population*(0.003+(city.prosperity/10000))*occupationFactor)):0;
     const growth=Math.min(rate*hours,Math.max(0,5000+housing-city.population));
     const nextPopulation=city.population+growth;
