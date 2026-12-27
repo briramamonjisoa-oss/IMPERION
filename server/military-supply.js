@@ -2,19 +2,16 @@
 
 const FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE = 1;
 
-function calculateMilitarySupply(totalSoldiers, foodAvailable, elapsedMinutes = 1) {
+function calculateMilitarySupply(totalSoldiers, foodAvailable, elapsedMinutes = 1, foodRemainder = 0) {
   const soldiers = Math.max(0, Math.floor(Number(totalSoldiers) || 0));
   const food = Math.max(0, Math.floor(Number(foodAvailable) || 0));
   const minutes = Math.max(0, Number(elapsedMinutes) || 0);
-  const requiredFood = Math.ceil(soldiers / 100 * FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE * minutes);
+  const remainder = Math.max(0, Math.min(0.999999, Number(foodRemainder) || 0));
+  const accruedFood = soldiers / 100 * FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE * minutes + remainder;
+  const requiredFood = Math.floor(accruedFood + 1e-9);
   const consumedFood = Math.min(food, requiredFood);
   const coverage = requiredFood === 0 ? 1 : consumedFood / requiredFood;
-  return {
-    requiredFood,
-    consumedFood,
-    coverage,
-    supplied: coverage >= 1
-  };
+  return { requiredFood, consumedFood, coverage, supplied: coverage >= 1, foodRemainder: accruedFood - requiredFood };
 }
 
 function calculateSupplyMorale(morale, coverage) {
@@ -24,8 +21,4 @@ function calculateSupplyMorale(morale, coverage) {
   return Math.max(0, current - Math.max(1, Math.ceil((1 - ratio) * 3)));
 }
 
-module.exports = {
-  FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE,
-  calculateMilitarySupply,
-  calculateSupplyMorale
-};
+module.exports = { FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE, calculateMilitarySupply, calculateSupplyMorale };
