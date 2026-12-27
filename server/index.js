@@ -11,6 +11,7 @@ const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat");
 const { filterWorldSnapshotForPlayer, createPublicWorldSnapshot } = require("./reconnaissance");
 const { collectIntelligenceReports } = require("./intelligence-reports");
+const { calculateWarGoalProgress } = require("./war-goals");
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -86,6 +87,18 @@ db.exec(`
     last_seen_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     PRIMARY KEY(country_code,target_type,target_id)
+  );
+  CREATE TABLE IF NOT EXISTS war_goals (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    goal_type TEXT NOT NULL CHECK(goal_type IN ('capture_territory','eliminate_army')),
+    target_territory_id TEXT,
+    baseline_quantity INTEGER NOT NULL DEFAULT 0,
+    progress INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','achieved','cancelled')),
+    created_at INTEGER NOT NULL,
+    achieved_at INTEGER
   );
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1603,7 +1616,19 @@ function getSnapshot() {
   const battleUrbanBuildingOrders=db.prepare("SELECT battle_id,building_id,group_id,country_code,action,updated_at FROM battle_urban_building_orders").all();
   const battleUrbanBuildingGarrisons=db.prepare("SELECT battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at FROM battle_urban_building_garrisons").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
-  const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
+
+  const warGoals = db.prepare("SELECT * FROM war_goals WHERE status!='cancelled' ORDER BY created_at DESC").all().map(goal => {
+    const result = calculateWarGoalProgress(goal, { territories, units });
+    if (goal.status === "active" && result.status === "achieved") {
+      const achievedAt = Date.now();
+      db.prepare("UPDATE war_goals SET progress=100,status='achieved',achieved_at=? WHERE id=? AND status='active'").run(achievedAt, goal.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('war_goal.achieved',?,?)")
+        .run(JSON.stringify({goalId:goal.id,countryCode:goal.country_code,targetCountry:goal.target_country,goalType:goal.goal_type}), achievedAt);
+    } else if (goal.status === "active" && result.progress !== goal.progress) {
+      db.prepare("UPDATE war_goals SET progress=? WHERE id=? AND status='active'").run(result.progress, goal.id);
+    }
+    return { ...goal, progress: result.progress, status: result.status === "achieved" ? "achieved" : goal.status, remaining_enemy_units: result.remaining_enemy_units };
+  });  const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
@@ -1617,7 +1642,7 @@ function getSnapshot() {
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, intelligenceReports, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -1840,6 +1865,52 @@ const server = http.createServer((req, res) => {
         }
         return json(res, 201, { ok: true, ...issueSession(playerId) });
       } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/war-goals") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const playerId = authenticatedPlayerId(req);
+        const owner = playerId ? db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId) : null;
+        const targetCountry = String(input.targetCountry || "");
+        const goalType = String(input.goalType || "");
+        if (!owner || !countries.some(country => country.code === targetCountry) || targetCountry === owner.country_code)
+          return json(res,403,{error:"Pays cible ou session invalide."});
+        const atWar = db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
+          .get(owner.country_code,targetCountry,targetCountry,owner.country_code);
+        if (!atWar) return json(res,409,{error:"Un objectif ne peut être fixé qu'après le début d'une guerre active."});
+        if (!["capture_territory","eliminate_army"].includes(goalType))
+          return json(res,400,{error:"Type d'objectif invalide."});
+        let targetTerritoryId = null;
+        let baselineQuantity = 0;
+        if (goalType === "capture_territory") {
+          targetTerritoryId = String(input.targetTerritoryId || "");
+          const territory = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(targetTerritoryId);
+          if (!territory || territory.owner_country !== targetCountry)
+            return json(res,400,{error:"Le territoire choisi doit actuellement appartenir au pays ennemi."});
+        } else {
+          baselineQuantity = db.prepare("SELECT COALESCE(SUM(quantity),0) AS total FROM unit_groups WHERE country_code=?").get(targetCountry).total;
+          if (baselineQuantity <= 0)
+            return json(res,409,{error:"Le pays cible ne possède plus d'armée de campagne à éliminer."});
+        }
+        const activeCount = db.prepare("SELECT COUNT(*) AS total FROM war_goals WHERE country_code=? AND target_country=? AND status='active'").get(owner.country_code,targetCountry).total;
+        if (activeCount >= 3) return json(res,409,{error:"Trois objectifs de guerre actifs maximum par adversaire."});
+        const id=crypto.randomUUID(), now=Date.now();
+        db.prepare("INSERT INTO war_goals(id,country_code,target_country,goal_type,target_territory_id,baseline_quantity,created_at) VALUES(?,?,?,?,?,?,?)")
+          .run(id,owner.country_code,targetCountry,goalType,targetTerritoryId,baselineQuantity,now);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('war_goal.created',?,?)")
+          .run(JSON.stringify({goalId:id,countryCode:owner.country_code,targetCountry,goalType,targetTerritoryId}),now);
+        const snapshot=advanceWorld();
+        broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,goalId:id,snapshot});
+      } catch(error) {
+        return json(res,400,{error:error.message || "Objectif invalide."});
+      }
     });
     return;
   }
