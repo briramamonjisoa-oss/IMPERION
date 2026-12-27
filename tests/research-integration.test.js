@@ -226,3 +226,12 @@ test("AI campaign target selection values cities and strategic infrastructure", 
   assert.match(server, /strategicValue:item\.strategicValue/);
   assert.match(server, /artillery:14/);
 });
+
+
+test("AI automatically stations a limited occupation force after conquering a province", () => {
+  assert.match(server, /calculateOccupationGarrison\(survivingAttacker\.quantity/);
+  assert.match(server, /attackerIsAI/);
+  assert.match(server, /ai\.territory_occupation/);
+  assert.match(server, /unit_groups SET quantity=quantity-\?/);
+  assert.match(server, /ON CONFLICT\(territory_id,unit_type\) DO UPDATE SET quantity=quantity\+excluded\.quantity/);
+});
