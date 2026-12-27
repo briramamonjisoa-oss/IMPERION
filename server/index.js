@@ -331,7 +331,8 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'active',
     created_at INTEGER NOT NULL,
     expires_at INTEGER,
-    reparations_gold INTEGER NOT NULL DEFAULT 0
+    reparations_gold INTEGER NOT NULL DEFAULT 0,
+    concession_territory_id TEXT
   );
   CREATE TABLE IF NOT EXISTS trades (
     id TEXT PRIMARY KEY,
@@ -368,6 +369,7 @@ if (!diplomacyColumns.includes("resolved_at")) {
   db.exec("ALTER TABLE diplomacy ADD COLUMN resolved_at INTEGER");
 }
 if (!diplomacyColumns.includes("reparations_gold")) db.exec("ALTER TABLE diplomacy ADD COLUMN reparations_gold INTEGER NOT NULL DEFAULT 0");
+if (!diplomacyColumns.includes("concession_territory_id")) db.exec("ALTER TABLE diplomacy ADD COLUMN concession_territory_id TEXT");
 
 const orderColumns = db.prepare("PRAGMA table_info(unit_orders)").all().map(column => column.name);
 if (!orderColumns.includes("last_update_at")) {
