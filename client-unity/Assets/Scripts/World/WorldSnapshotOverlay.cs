@@ -27,6 +27,7 @@ namespace Imperion.Client
             public City[] cities;
             public Reconnaissance reconnaissance;
             public WarGoal[] warGoals;
+            public Relation[] relations;
             public IntelligenceReport[] intelligenceReports;
         }
 
@@ -46,6 +47,16 @@ namespace Imperion.Client
             public float y;
             public long first_seen_at;
             public long last_seen_at;
+            public long expires_at;
+        }
+
+        [Serializable] private sealed class Relation
+        {
+            public string id;
+            public string from_country;
+            public string to_country;
+            public string relation;
+            public string status;
             public long expires_at;
         }
 
@@ -195,6 +206,7 @@ namespace Imperion.Client
         private Reconnaissance currentReconnaissance;
         private readonly List<IntelligenceReport> intelligenceReports = new List<IntelligenceReport>();
         private readonly List<WarGoal> currentWarGoals = new List<WarGoal>();
+        private readonly List<Relation> currentRelations = new List<Relation>();
         private string warTargetCountry = "DE";
         private string warTargetTerritoryId = "";
         private string selectedGroupType;
@@ -303,6 +315,9 @@ namespace Imperion.Client
             currentWarGoals.Clear();
             if (snapshot.warGoals != null)
                 currentWarGoals.AddRange(snapshot.warGoals);
+            currentRelations.Clear();
+            if (snapshot.relations != null)
+                currentRelations.AddRange(snapshot.relations);
             UpdateManagementSnapshot(snapshot);
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
@@ -831,6 +846,44 @@ namespace Imperion.Client
             }
         }
 
+        private async Task ProposePeaceAsync()
+        {
+            if (sendingOrder || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.ProposePeaceAsync(warTargetCountry.Trim().ToUpperInvariant());
+                statusMessage = "Proposition de paix envoyée. La guerre cesse si elle est acceptée.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION peace proposal failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
+        private async Task ResolvePeaceProposalAsync(string proposalId, bool accept)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(proposalId)) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.ResolveDiplomacyAsync(proposalId, accept);
+                statusMessage = accept
+                    ? "Traité de paix accepté. Le cessez-le-feu est maintenant actif."
+                    : "Proposition de paix refusée.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION peace resolution failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
         private async Task CancelWarGoalAsync(string goalId)
         {
             if (sendingOrder || string.IsNullOrEmpty(goalId)) return;
@@ -1049,6 +1102,32 @@ namespace Imperion.Client
                     GUILayout.Label("RECONNAISSANCE · Ennemis repérés : " +
                         currentReconnaissance.visibleEnemyUnitCount + " armées · " +
                         currentReconnaissance.visibleEnemyFleetCount + " flottes");
+                GUILayout.Space(5f);
+                GUILayout.Label("DIPLOMATIE · FIN DE GUERRE");
+                if (GUILayout.Button("Proposer un traité de paix à " + warTargetCountry) && !sendingOrder)
+                    _ = ProposePeaceAsync();
+                foreach (Relation proposal in currentRelations)
+                {
+                    if (proposal.status != "pending" || proposal.to_country != countryCode.Trim().ToUpperInvariant() || proposal.relation != "peace")
+                        continue;
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Paix proposée par " + proposal.from_country);
+                    if (GUILayout.Button("Accepter", GUILayout.Width(75f)) && !sendingOrder)
+                        _ = ResolvePeaceProposalAsync(proposal.id, true);
+                    if (GUILayout.Button("Refuser", GUILayout.Width(70f)) && !sendingOrder)
+                        _ = ResolvePeaceProposalAsync(proposal.id, false);
+                    GUILayout.EndHorizontal();
+                }
+                foreach (Relation treaty in currentRelations)
+                {
+                    if (treaty.status != "active" || treaty.relation != "peace") continue;
+                    string otherCountry = treaty.from_country == countryCode.Trim().ToUpperInvariant()
+                        ? treaty.to_country : treaty.from_country;
+                    string remaining = treaty.expires_at > 0
+                        ? FormatReportAge(treaty.expires_at - (24L * 60L * 60L * 1000L)) + " (expire dans 24 h)"
+                        : "actif";
+                    GUILayout.Label("PAIX · " + otherCountry + " · " + remaining);
+                }
                 GUILayout.Space(5f);
                 GUILayout.Label("OBJECTIFS DE GUERRE");
                 GUILayout.BeginHorizontal();
