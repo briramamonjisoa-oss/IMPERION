@@ -21,7 +21,7 @@ const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualt
 const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
-const { pointToSegmentDistance, convoyProgress } = require("./military-convoy");
+const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1455,10 +1455,7 @@ function advanceWorld() {
       const atWar=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
         .get(convoy.country_code,enemy.country_code,enemy.country_code,convoy.country_code);
       if(!atWar)continue;
-      const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16,artillery:14};
-      const enemyPower=(power[enemy.unit_type]||1)*enemy.quantity;
-      const escortPower=escort?(power[escort.unit_type]||1)*escort.quantity:0;
-      const protectedRadius=escort&&escortPower>=enemyPower?0.25:0.8;
+      const protectedRadius=escort&&canEscortRepel(escort.unit_type,escort.quantity,enemy.unit_type,enemy.quantity)?0.25:0.8;
       if(pointToSegmentDistance({x:enemy.x,y:enemy.y},{x:convoy.start_x,y:convoy.start_y},{x:convoy.end_x,y:convoy.end_y},progress)<=protectedRadius){interceptor=enemy;break;}
     }
     if(interceptor){
@@ -2048,7 +2045,7 @@ function getSnapshot() {
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
-  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
+  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at,escort_group_id FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
   const territorySupply=db.prepare("SELECT territory_id,country_code,food,updated_at FROM territory_supply ORDER BY territory_id").all();
   const airWings=db.prepare("SELECT * FROM air_wings ORDER BY created_at DESC").all();
   const airOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' ORDER BY started_at").all();
