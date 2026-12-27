@@ -1004,6 +1004,58 @@ function advanceAI(timestamp) {
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.recruitment',?,?)")
         .run(JSON.stringify({countryCode:ai.country_code,unitType:preferredUnit,quantity:count,atWar,personality}),timestampNow);
     }
+    const aiTechIds=getCompletedTechIds(ai.country_code);
+    const airbaseCity=db.prepare("SELECT c.* FROM cities c JOIN territory_control t ON t.territory_id=c.territory_id AND t.owner_country=c.country_code WHERE c.country_code=? ORDER BY c.population DESC LIMIT 1").get(ai.country_code);
+    if(aiTechIds.includes("flight")&&airbaseCity){
+      const hasAirbase=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='airbase' AND durability>0").get(ai.country_code,airbaseCity.territory_id);
+      const airbaseUnderConstruction=db.prepare("SELECT 1 FROM construction WHERE country_code=? AND territory_id=? AND building_type='airbase' AND completed=0").get(ai.country_code,airbaseCity.territory_id);
+      const airbaseSpec=BUILDINGS.airbase;
+      if(!hasAirbase&&!airbaseUnderConstruction&&Object.entries(airbaseSpec.cost).every(([resource,cost])=>economy[resource]>=cost)){
+        const id=crypto.randomUUID();
+        db.transaction(()=>{
+          for(const [resource,cost] of Object.entries(airbaseSpec.cost))
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,ai.country_code);
+          db.prepare("INSERT INTO construction(id,country_code,building_type,territory_id,started_at,completes_at) VALUES(?,?,?,?,?,?)")
+            .run(id,ai.country_code,"airbase",airbaseCity.territory_id,timestampNow,timestampNow+airbaseSpec.duration*1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.airbase_started',?,?)")
+            .run(JSON.stringify({countryCode:ai.country_code,cityId:airbaseCity.id,territoryId:airbaseCity.territory_id}),timestampNow);
+        })();
+      }
+      if(hasAirbase){
+        const airCounts=Object.fromEntries(db.prepare("SELECT aircraft_type,COUNT(*) AS n FROM air_wings WHERE country_code=? GROUP BY aircraft_type").all(ai.country_code).map(row=>[row.aircraft_type,row.n]));
+        const airCandidates=["strategic_bomber","jet_fighter","drone","bomber","fighter","helicopter"].filter(type=>{
+          const spec=AIRCRAFT[type];
+          return (airCounts[type]||0)<1&&aiTechIds.includes(spec.requiredTech)&&Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost);
+        });
+        const aircraftType=airCandidates[0];
+        if(aircraftType){
+          const spec=AIRCRAFT[aircraftType],id=crypto.randomUUID();
+          db.transaction(()=>{
+            for(const [resource,cost] of Object.entries(spec.cost))
+              db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost,ai.country_code);
+            db.prepare("INSERT INTO air_wings(id,country_code,city_id,aircraft_type,quantity,health,fuel,created_at) VALUES(?,?,?,?,1,100,100,?)")
+              .run(id,ai.country_code,airbaseCity.id,aircraftType,timestampNow);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.air_wing_built',?,?)")
+              .run(JSON.stringify({countryCode:ai.country_code,cityId:airbaseCity.id,wingId:id,aircraftType}),timestampNow);
+          })();
+        }
+      }
+    }
+    const enemyAirTargets=db.prepare("SELECT u.* FROM unit_groups u JOIN diplomacy d ON d.status='active' AND d.relation='war' AND ((d.from_country=? AND d.to_country=u.country_code) OR (d.to_country=? AND d.from_country=u.country_code)) WHERE u.quantity>0").all(ai.country_code,ai.country_code);
+    const idleAirWings=db.prepare("SELECT w.* FROM air_wings w WHERE w.country_code=? AND w.quantity>0 AND w.fuel>=20 AND NOT EXISTS(SELECT 1 FROM air_orders o WHERE o.wing_id=w.id AND o.status='active')").all(ai.country_code);
+    for(const wing of idleAirWings){
+      const spec=getAircraft(wing.aircraft_type),city=db.prepare("SELECT * FROM cities WHERE id=?").get(wing.city_id),center=city&&provinceCenter(city.territory_id);
+      if(!spec||!center)continue;
+      const target=enemyAirTargets.map(enemy=>({enemy,distance:distanceKm(center,{x:enemy.x,y:enemy.y})}))
+        .filter(item=>item.distance<=spec.rangeKm).sort((a,b)=>a.distance-b.distance)[0];
+      if(!target)continue;
+      const orderId=crypto.randomUUID(),duration=Math.max(30000,Math.round(target.distance/spec.speed*3600000));
+      db.prepare("INSERT INTO air_orders(id,wing_id,country_code,mission,target_type,target_id,target_x,target_y,started_at,completes_at,status) VALUES(?,?,?,'strike','unit',?,?,?,?,?,?,'active')")
+        .run(orderId,wing.id,ai.country_code,target.enemy.id,target.enemy.x,target.enemy.y,timestampNow,timestampNow+duration);
+      db.prepare("UPDATE air_wings SET fuel=MAX(0,fuel-20) WHERE id=?").run(wing.id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.air_mission_started',?,?)")
+        .run(JSON.stringify({countryCode:ai.country_code,wingId:wing.id,targetGroupId:target.enemy.id}),timestampNow);
+    }
     const navalCity=db.prepare("SELECT c.* FROM cities c JOIN buildings b ON b.country_code=c.country_code AND b.territory_id=c.territory_id AND b.building_type='shipyard' AND b.durability>0 WHERE c.country_code=? LIMIT 1").get(ai.country_code);
     if(navalCity){
       const existingShips=db.prepare("SELECT ship_type,COUNT(*) AS n FROM naval_fleets WHERE country_code=? GROUP BY ship_type").all(ai.country_code);
