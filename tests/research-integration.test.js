@@ -45,3 +45,11 @@ test("Unity exposes the research command and progression panel", () => {
   assert.match(unityHud, /DrawResearchControls\(\)/);
   assert.match(unityHud, /availableTechnologies/);
 });
+
+
+test("AI countries share the persistent economy and autonomously start research", () => {
+  assert.match(server, /SELECT country_code FROM players UNION SELECT country_code FROM ai_countries/);
+  assert.match(server, /selectAffordableResearch\(completedTechIds, currentEconomy/);
+  assert.match(server, /research\.ai_started/);
+  assert.match(server, /aiCompletedTechIds\.includes\("iron_working"\)/);
+});
