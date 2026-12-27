@@ -22,6 +22,7 @@ namespace Imperion.Client
             public MilitaryArmy[] armies;
             public MilitaryArmyGeneral[] armyGenerals;
             public MilitaryOperation[] militaryOperations;
+            public FrontAssignment[] frontAssignments;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -266,6 +267,17 @@ namespace Imperion.Client
             public int progress;
         }
 
+        [Serializable] private sealed class FrontAssignment
+        {
+            public string id;
+            public string army_id;
+            public string country_code;
+            public string enemy_country;
+            public string territory_id;
+            public string assignment_type;
+            public string posture;
+        }
+
         [Serializable] private sealed class MilitaryDivisionGeneral
         {
             public string id;
@@ -441,6 +453,7 @@ namespace Imperion.Client
         private MilitaryArmy[] currentArmies = Array.Empty<MilitaryArmy>();
         private MilitaryArmyGeneral[] currentArmyGenerals = Array.Empty<MilitaryArmyGeneral>();
         private MilitaryOperation[] currentMilitaryOperations = Array.Empty<MilitaryOperation>();
+        private FrontAssignment[] currentFrontAssignments = Array.Empty<FrontAssignment>();
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
@@ -587,6 +600,7 @@ namespace Imperion.Client
             currentArmies = snapshot.armies ?? Array.Empty<MilitaryArmy>();
             currentArmyGenerals = snapshot.armyGenerals ?? Array.Empty<MilitaryArmyGeneral>();
             currentMilitaryOperations = snapshot.militaryOperations ?? Array.Empty<MilitaryOperation>();
+            currentFrontAssignments = snapshot.frontAssignments ?? Array.Empty<FrontAssignment>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -968,6 +982,25 @@ namespace Imperion.Client
         private bool IsPointerOverCommandPanel()
         {
             return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 510f;
+        }
+
+        private async Task AssignArmyFrontAsync(string armyId, string enemyCountry, string assignmentType, string territoryId, string posture)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(armyId) || string.IsNullOrEmpty(enemyCountry) ||
+                !countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant()) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.AssignArmyToFrontAsync(armyId, enemyCountry, assignmentType, territoryId, posture);
+                statusMessage = response.Contains("ok")
+                    ? assignmentType == "reserve"
+                        ? "Armée placée en réserve stratégique contre " + enemyCountry + "."
+                        : "Secteur de front affecté à l'armée contre " + enemyCountry + "."
+                    : "Affectation du front refusée : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur d'affectation du front : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task StartArmyOperationAsync(string armyId, string targetTerritoryId)
@@ -2307,6 +2340,37 @@ namespace Imperion.Client
                                     GUI.enabled = !sendingOrder && !string.IsNullOrEmpty(operationTarget);
                                     if (GUILayout.Button("Lancer l'opération avec cette armée"))
                                         _ = StartArmyOperationAsync(selectedArmyId, operationTarget);
+                                    GUI.enabled = true;
+                                }
+                                FrontAssignment currentFront = null;
+                                foreach (FrontAssignment assignment in currentFrontAssignments)
+                                    if (assignment != null && assignment.army_id == selectedArmyId) { currentFront = assignment; break; }
+                                if (currentFront != null)
+                                    GUILayout.Label("Front : " + currentFront.enemy_country + " · " +
+                                        (currentFront.assignment_type == "reserve" ? "Réserve stratégique" : "Secteur " + currentFront.territory_id) +
+                                        " · Posture " + currentFront.posture);
+                                GUILayout.Label("ÉTAT-MAJOR · AFFECTATION DES FRONTS");
+                                string frontTerritory = WorldTerritoryOverlay.SelectedTerritoryId;
+                                foreach (Relation relation in currentRelations)
+                                {
+                                    if (relation == null || relation.status != "active" || relation.relation != "war") continue;
+                                    string enemy = relation.from_country == countryCode.Trim().ToUpperInvariant()
+                                        ? relation.to_country
+                                        : relation.to_country == countryCode.Trim().ToUpperInvariant() ? relation.from_country : "";
+                                    if (string.IsNullOrEmpty(enemy)) continue;
+                                    GUILayout.Label("Front contre " + enemy);
+                                    GUI.enabled = !sendingOrder && !string.IsNullOrEmpty(frontTerritory);
+                                    if (GUILayout.Button("Tenir " + frontTerritory + " · Défense"))
+                                        _ = AssignArmyFrontAsync(selectedArmyId, enemy, "frontline", frontTerritory, "defensive");
+                                    GUI.enabled = !sendingOrder && !string.IsNullOrEmpty(frontTerritory);
+                                    if (GUILayout.Button("Tenir le secteur · Équilibré"))
+                                        _ = AssignArmyFrontAsync(selectedArmyId, enemy, "frontline", frontTerritory, "balanced");
+                                    GUI.enabled = !sendingOrder && !string.IsNullOrEmpty(frontTerritory);
+                                    if (GUILayout.Button("Tenir le secteur · Offensive"))
+                                        _ = AssignArmyFrontAsync(selectedArmyId, enemy, "frontline", frontTerritory, "offensive");
+                                    GUI.enabled = !sendingOrder;
+                                    if (GUILayout.Button("Placer en réserve stratégique"))
+                                        _ = AssignArmyFrontAsync(selectedArmyId, enemy, "reserve", "", "defensive");
                                     GUI.enabled = true;
                                 }
                                 MilitaryArmyGeneral commander = null;
