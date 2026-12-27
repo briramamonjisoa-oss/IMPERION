@@ -406,6 +406,25 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.deepEqual(JSON.parse(urbanOrder.path_json),["street-0-2","street-1-2","street-2-2"]);
   urbanAfterMove.close();
 
+  const unauthorizedBattleCommand = await post("/api/battle-command", {
+    battleId: "urban-test-battle",
+    groupId: "urban-fr-group",
+    action: "attack"
+  }, rivalGuest.token);
+  assert.equal(unauthorizedBattleCommand.status, 403);
+  const invalidUnitAbility = await post("/api/battle-command", {
+    battleId: "urban-test-battle",
+    groupId: "urban-fr-group",
+    action: "bombard"
+  }, account.token);
+  assert.equal(invalidUnitAbility.status, 400);
+  const validBattleCommand = await post("/api/battle-command", {
+    battleId: "urban-test-battle",
+    groupId: "urban-fr-group",
+    action: "defend"
+  }, account.token);
+  assert.equal(validBattleCommand.status, 200);
+
   // Capitulation keeps the defeated capital, cedes the other provinces and disarms the country.
   const capitulationDb = new Database(path.join(tempDir, "test.sqlite"));
   capitulationDb.prepare("UPDATE diplomacy SET status='ended' WHERE relation IN ('peace','capitulation') AND ((from_country='FR' AND to_country='US') OR (from_country='US' AND to_country='FR'))").run();
