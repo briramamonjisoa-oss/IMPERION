@@ -95,7 +95,7 @@ namespace Imperion.Client
 
         [Serializable] private sealed class MilitarySupply { public string country_code; public bool supplied; public long last_tick_at; }
         [Serializable] private sealed class TerritorySupply { public string territory_id; public string country_code; public int food; public int ammunition; public int fuel; public long updated_at; }
-        [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public float start_x; public float start_y; public float end_x; public float end_y; public long dispatched_at; public long arrives_at; public string status; public int amount; }
+        [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public string origin_city_id; public string destination_territory_id; public string cargo_type; public float start_x; public float start_y; public float end_x; public float end_y; public long dispatched_at; public long arrives_at; public string status; public int amount; }
 
         [Serializable] private sealed class Economy
         {
