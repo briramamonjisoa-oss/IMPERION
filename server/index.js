@@ -547,7 +547,15 @@ const BUILDINGS = {
   curtain_wall: { label: "Rempart de ville", cost: { wood: 90, stone: 220, gold: 25 }, duration: 240, production: {}, defense: 55, requiresTerritory: true, requiredTech: "masonry" },
   bastion: { label: "Bastion", cost: { wood: 120, stone: 240, gold: 55, iron: 25 }, duration: 300, production: {}, defense: 65, towerDamage: 4, requiresTerritory: true, requiredTech: "feudal_organization" },
   port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
-  shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
+  shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true },
+  workshop: { label: "Atelier mécanique", cost: { wood: 120, stone: 90, iron: 35, gold: 20 }, duration: 240, production: { iron: 3 }, requiresTerritory: true, requiredTech: "mechanical_engineering" },
+  printing_house: { label: "Imprimerie", cost: { wood: 140, stone: 70, gold: 45 }, duration: 270, production: { gold: 3 }, requiresTerritory: true, requiredTech: "printing_press" },
+  university: { label: "Université", cost: { wood: 180, stone: 140, gold: 100 }, duration: 360, production: { gold: 4 }, requiresTerritory: true, requiredTech: "scientific_method" },
+  factory: { label: "Usine à vapeur", cost: { wood: 160, stone: 120, iron: 100, coal: 60 }, duration: 420, production: { iron: 7, coal: 2 }, requiresTerritory: true, requiredTech: "steam_power" },
+  steelworks: { label: "Aciérie", cost: { wood: 180, stone: 140, iron: 120, coal: 100 }, duration: 480, production: { iron: 10 }, requiresTerritory: true, requiredTech: "industrial_chemistry" },
+  power_plant: { label: "Centrale électrique", cost: { wood: 160, stone: 180, iron: 160, oil: 40 }, duration: 540, production: { gold: 6 }, requiresTerritory: true, requiredTech: "electrification" },
+  data_center: { label: "Centre informatique", cost: { wood: 140, stone: 100, iron: 180, oil: 80, gold: 80 }, duration: 600, production: { gold: 8 }, requiresTerritory: true, requiredTech: "computing" },
+  advanced_materials_plant: { label: "Usine de matériaux avancés", cost: { wood: 200, stone: 180, iron: 220, oil: 120, gold: 120 }, duration: 720, production: { iron: 12 }, requiresTerritory: true, requiredTech: "advanced_materials" }
 };
 function urbanBuildingGarrisonProfile(type){
   const profiles={
@@ -665,6 +673,26 @@ function advanceAI(timestamp) {
           BUILDINGS
         );
         if(defenseType){buildingType=defenseType;buildTerritory=aiCity.territory_id;}
+      }
+      if (aiCity) {
+        const existingProductionBuildings = new Set(db.prepare(
+          "SELECT building_type FROM construction WHERE country_code=? AND completed=1"
+        ).all(ai.country_code).map(row => row.building_type));
+        const eraProductionPriority = ai.personality === "industrial"
+          ? ["workshop", "printing_house", "university", "factory", "steelworks", "power_plant", "data_center", "advanced_materials_plant"]
+          : ai.personality === "military"
+            ? ["workshop", "factory", "steelworks", "university", "printing_house", "power_plant", "data_center", "advanced_materials_plant"]
+            : ["workshop", "printing_house", "university", "factory", "steelworks", "power_plant", "data_center", "advanced_materials_plant"];
+        for (const candidateType of eraProductionPriority) {
+          const candidateSpec = BUILDINGS[candidateType];
+          if (existingProductionBuildings.has(candidateType) ||
+              !aiCompletedTechIds.includes(candidateSpec.requiredTech) ||
+              !Object.entries(candidateSpec.cost).every(([resource, cost]) => economy[resource] >= cost))
+            continue;
+          buildingType = candidateType;
+          buildTerritory = aiCity.territory_id;
+          break;
+        }
       }
       if(buildingType){
         const spec=BUILDINGS[buildingType];
