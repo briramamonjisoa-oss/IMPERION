@@ -22,7 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { getConvoyResource, calculateCombatLogistics, calculateCargoDelivery } = require("./military-logistics");
-const { pointToSegmentDistance, convoyProgress, resolveConvoyEscort } = require("./military-convoy");
+const { pointToSegmentDistance, convoyProgress, resolveConvoyEscort, unitCombatPower } = require("./military-convoy");
 const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
@@ -1572,7 +1572,7 @@ function advanceWorld() {
     }
     const escortResult=resolveConvoyEscort(escort,nearbyThreats);
     const interceptor=escortResult.protected?null:nearbyThreats
-      .sort((a,b)=>b.quantity-a.quantity)[0]||null;
+      .sort((a,b)=>unitCombatPower(b.unit_type,b.quantity)-unitCombatPower(a.unit_type,a.quantity))[0]||null;
     if(interceptor){
       db.prepare("UPDATE military_convoys SET status='intercepted',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.intercepted',?,?)")
