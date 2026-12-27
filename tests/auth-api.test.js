@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
 const WebSocket = require("ws");
+const Database = require("better-sqlite3");
 
 let server;
 let tempDir;
@@ -170,6 +171,25 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     });
   });
   assert.equal(authenticatedSnapshot.type, "world:snapshot");
+
+  const expiringSocket = new WebSocket(playerSocketUrl, {
+    headers: { authorization: "Bearer " + account.token }
+  });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out opening expiring player stream")), 5000);
+    expiringSocket.once("message", () => { clearTimeout(timer); resolve(); });
+    expiringSocket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  const testDatabase = new Database(path.join(tempDir, "test.sqlite"));
+  const tokenHash = crypto.createHash("sha256").update(account.token).digest("hex");
+  testDatabase.prepare("UPDATE auth_sessions SET expires_at=? WHERE token_hash=?").run(Date.now() - 1, tokenHash);
+  testDatabase.close();
+  const expiredSocketCode = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Expired player stream remained connected")), 7000);
+    expiringSocket.once("close", code => { clearTimeout(timer); resolve(code); });
+    expiringSocket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  assert.equal(expiredSocketCode, 4001);
 
   // The world feed must publish a committed territory claim to connected clients.
   const socket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
