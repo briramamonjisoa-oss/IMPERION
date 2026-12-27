@@ -54,6 +54,40 @@ function selectAffordableResearch(completedTechIds = [], economy = {}) {
   return null;
 }
 
+function selectAIResearch(completedTechIds = [], economy = {}, personality = "balanced", atWar = false) {
+  const candidates = TECH_TREE.filter(tech =>
+    isTechUnlocked(tech.id, completedTechIds) &&
+    !(completedTechIds || []).includes(tech.id) &&
+    Object.entries(tech.cost).every(([resource, cost]) => Number(economy[resource] || 0) >= cost)
+  );
+  if (!candidates.length) return null;
+
+  const priorities = {
+    military: {
+      iron_working: 100, masonry: 90, feudal_organization: 85,
+      mechanical_engineering: 80, steam_power: 65, industrial_chemistry: 55
+    },
+    industrial: {
+      masonry: 100, iron_working: 95, feudal_organization: 90,
+      mechanical_engineering: 100, printing_press: 85, scientific_method: 80,
+      steam_power: 100, industrial_chemistry: 90, electrification: 85,
+      motorization: 80, computing: 75, advanced_materials: 70,
+      artificial_intelligence: 70, fusion_energy: 65
+    }
+  };
+  const profile = priorities[personality] || {};
+  const score = tech => {
+    let value = Number(profile[tech.id] || 0);
+    if (atWar && ["iron_working", "mechanical_engineering", "steam_power"].includes(tech.id))
+      value += personality === "military" ? 45 : 15;
+    return value;
+  };
+  return candidates.reduce((best, tech) => {
+    if (!best || score(tech) > score(best)) return tech;
+    return best;
+  }, null);
+}
+
 function getCurrentEra(completedTechIds = []) {
   const completed = new Set(completedTechIds);
   let era = "Antiquité";
@@ -62,4 +96,4 @@ function getCurrentEra(completedTechIds = []) {
   return era;
 }
 
-module.exports = { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch };
+module.exports = { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch };
