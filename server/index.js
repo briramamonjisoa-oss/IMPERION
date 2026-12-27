@@ -1749,16 +1749,22 @@ function advanceWorld() {
     const defenderFrontBonus=defender?getFrontBonus(defender.id,battle.defender_country):{attack:1,defense:1,casualty:1};
     const consumeCombatLogistics=(group,countryCode)=>{
       if(!group||!battle.territory_id)return {combatFactor:1,supplied:true,ammunitionConsumed:0,fuelConsumed:0,ammunitionCoverage:1,fuelCoverage:1};
-      const stock=db.prepare("SELECT ammunition,fuel FROM territory_supply WHERE territory_id=? AND country_code=?").get(battle.territory_id,countryCode);
+      const nearbyStocks=db.prepare("SELECT territory_id,ammunition,fuel FROM territory_supply WHERE country_code=? AND (ammunition>0 OR fuel>0)").all(countryCode)
+        .map(stock=>({ ...stock, center:provinceCenter(stock.territory_id) }))
+        .filter(stock=>stock.center)
+        .map(stock=>({ ...stock, distance:distanceKm({x:battle.x,y:battle.y},{x:stock.center.x,y:stock.center.y}) }))
+        .filter(stock=>stock.distance<=300)
+        .sort((left,right)=>left.distance-right.distance);
+      const stock=nearbyStocks[0]||null;
       const logistics=calculateCombatLogistics(group.unit_type,group.quantity,stock?.ammunition||0,stock?.fuel||0);
       if(stock&&(logistics.ammunitionConsumed>0||logistics.fuelConsumed>0)){
         db.prepare("UPDATE territory_supply SET ammunition=MAX(0,ammunition-?),fuel=MAX(0,fuel-?),updated_at=? WHERE territory_id=? AND country_code=?")
-          .run(logistics.ammunitionConsumed,logistics.fuelConsumed,timestamp,battle.territory_id,countryCode);
+          .run(logistics.ammunitionConsumed,logistics.fuelConsumed,timestamp,stock.territory_id,countryCode);
       }
       if(!logistics.supplied){
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(
           logistics.ammunitionCoverage<1?"military.ammunition_shortage":"military.fuel_shortage",
-          JSON.stringify({battleId:battle.id,groupId:group.id,countryCode,territoryId:battle.territory_id,ammunitionCoverage:logistics.ammunitionCoverage,fuelCoverage:logistics.fuelCoverage}),timestamp);
+          JSON.stringify({battleId:battle.id,groupId:group.id,countryCode,territoryId:stock?.territory_id||null,ammunitionCoverage:logistics.ammunitionCoverage,fuelCoverage:logistics.fuelCoverage}),timestamp);
       }
       return logistics;
     };
