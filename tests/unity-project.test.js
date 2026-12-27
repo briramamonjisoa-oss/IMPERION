@@ -291,3 +291,17 @@ test("army capture operations persist, require an active war, route every army g
   assert.match(hud, /PLANIFIER UNE OPÉRATION DE CONQUÊTE/);
   assert.match(hud, /WorldTerritoryOverlay\.SelectedTerritoryId/);
 });
+
+
+test("army operations report live subordinate march progress and fail when war, target or army is no longer valid", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  assert.match(server, /military\.operation_completed/);
+  assert.match(server, /military\.operation_failed/);
+  assert.match(server, /reason:!stillAtWar\?'war_ended'/);
+  assert.match(server, /reason:territory\?\.owner_country!==operation\.target_country\?'target_changed_hands'/);
+  assert.match(server, /reason:'army_unavailable'/);
+  assert.match(server, /landRouter\.routeCost\(route\)/);
+  assert.match(server, /Number\(order\.path_progress\)\|\|0\)\/total/);
+  assert.match(server, /UPDATE military_operations SET progress=\?/);
+  assert.match(server, /status==='arrived'\)return 1/);
+});
