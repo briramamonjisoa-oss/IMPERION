@@ -7,7 +7,8 @@ const {
   scoreAIAttackTarget,
   shouldCommitToEnemy,
   selectAISiegeAssault,
-  selectAIBattleReinforcement
+  selectAIBattleReinforcement,
+  calculateOccupationGarrison
 } = require("../server/ai-war-strategy");
 
 test("territory defense score includes all fortification types", () => {
@@ -104,4 +105,13 @@ test("artillery contributes to strategic army and garrison strength", () => {
   assert.equal(calculateTerritoryDefenseScore([
     { unit_type: "artillery", quantity: 2 }
   ]), 28);
+});
+
+
+test("AI occupation garrison secures a captured province without stripping the field army", () => {
+  assert.equal(calculateOccupationGarrison(20, 0, 8), 4);
+  assert.equal(calculateOccupationGarrison(20, 6, 8), 2);
+  assert.equal(calculateOccupationGarrison(4, 0, 8), 0);
+  assert.equal(calculateOccupationGarrison(100, 0, 8), 8);
+  assert.equal(calculateOccupationGarrison(100, 8, 8), 0);
 });
