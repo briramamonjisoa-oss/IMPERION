@@ -1953,6 +1953,9 @@ const server = http.createServer((req, res) => {
         const allowed=["alliance","non_aggression","war","peace"];
         if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
           return json(res,400,{error:"Demande diplomatique invalide"});
+        const reparationsGold = input.relation === "peace" ? Number(input.reparationsGold ?? 0) : 0;
+        if (!Number.isInteger(reparationsGold) || reparationsGold < 0 || reparationsGold > 10000)
+          return json(res,400,{error:"Les réparations doivent être un montant entier entre 0 et 10 000 pièces d'or."});
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
         const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
         const id=crypto.randomUUID(),createdAt=Date.now();
@@ -1967,8 +1970,8 @@ const server = http.createServer((req, res) => {
           if(!activeWar) return json(res,409,{error:"Une proposition de paix exige une guerre active."});
         }
         if(targetPlayer){
-          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'pending',?)")
-            .run(id,owner.country_code,target,input.relation,createdAt);
+          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold) VALUES(?,?,?,?, 'pending',?,?)")
+            .run(id,owner.country_code,target,input.relation,createdAt,reparationsGold);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.proposed',?,?)")
             .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation}),createdAt);
           const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
@@ -1982,12 +1985,13 @@ const server = http.createServer((req, res) => {
           .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
         const requesterStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(owner.country_code).total;
         const defenderStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(target).total;
+        const defenderGold = db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(target)?.gold ?? 0;
         const accepted=input.relation==="war"||(
           input.relation==="non_aggression"&&!atWarWithSender&&personality!=="military"
         )||(
           input.relation==="alliance"&&!atWarWithSender&&(personality!=="military"||sharedEnemy)
         )||(
-          input.relation==="peace"&&atWarWithSender&&shouldAIGrantPeace({personality,requesterStrength,defenderStrength})
+          input.relation==="peace"&&atWarWithSender&&reparationsGold<=defenderGold&&shouldAIGrantPeace({personality,requesterStrength,defenderStrength})
         );
         if(!accepted){
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_rejected',?,?)")
@@ -1995,13 +1999,24 @@ const server = http.createServer((req, res) => {
           const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
           return json(res,409,{error:"Le gouvernement de "+target+" a refusé cette proposition diplomatique.",rejected:true,snapshot});
         }
-        db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
-          .run(owner.country_code,target,target,owner.country_code);
-        const treatyExpiry = input.relation === "peace" ? peaceTreatyExpiry(createdAt) : null;
-        db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at) VALUES(?,?,?,?, 'active',?,?)")
-          .run(id,owner.country_code,target,input.relation,createdAt,treatyExpiry);
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_accepted',?,?)")
-          .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation,personality}),createdAt);
+        const settleAIProposal = db.transaction(() => {
+          if (input.relation === "peace" && reparationsGold > 0) {
+            const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
+              .run(reparationsGold,target,reparationsGold);
+            if (debit.changes !== 1) return false;
+            db.prepare("UPDATE country_economy SET gold=gold+? WHERE country_code=?").run(reparationsGold,owner.country_code);
+          }
+          db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
+            .run(owner.country_code,target,target,owner.country_code);
+          const treatyExpiry = input.relation === "peace" ? peaceTreatyExpiry(createdAt) : null;
+          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at,reparations_gold) VALUES(?,?,?,?, 'active',?,?,?)")
+            .run(id,owner.country_code,target,input.relation,createdAt,treatyExpiry,reparationsGold);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_accepted',?,?)")
+            .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation,personality,reparationsGold}),createdAt);
+          return true;
+        });
+        if (!settleAIProposal())
+          return json(res,409,{error:"Le pays ciblé ne dispose plus de l'or demandé pour les réparations."});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,relation:input.relation,acceptedByAI:true,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
