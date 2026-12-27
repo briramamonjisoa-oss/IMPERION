@@ -38,6 +38,9 @@ namespace Imperion.Client
             public MilitaryConvoy[] militaryConvoys;
             public TerritorySupply[] territorySupply;
             public UnitGroup[] units;
+            public UnitOrder[] orders;
+            public WorkerOrder[] workerOrders;
+            public BattleGroup[] battleGroups;
         }
         [Serializable] private sealed class City { public string id; public string country_code; public string territory_id; public string name; public int population; public int level; public int prosperity; public string era; }
         [Serializable] private sealed class Garrison { public string territory_id; public string owner_country; public string unit_type; public int quantity; }
@@ -47,6 +50,9 @@ namespace Imperion.Client
         [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public string destination_territory_id; public int amount; public string status; public long arrives_at; public string escort_group_id; }
         [Serializable] private sealed class TerritorySupply { public string territory_id; public string country_code; public int food; }
         [Serializable] private sealed class UnitGroup { public string id; public string country_code; public string unit_type; public int quantity; public float x; public float y; }
+        [Serializable] private sealed class UnitOrder { public string group_id; public string status; }
+        [Serializable] private sealed class WorkerOrder { public string group_id; public string status; }
+        [Serializable] private sealed class BattleGroup { public string attacker_group_id; public string defender_group_id; public string status; }
 
         [Header("Data")]
         [SerializeField] private string endpoint = "http://127.0.0.1:8787/api/map/territories";
@@ -297,8 +303,20 @@ namespace Imperion.Client
                     if (stock != null && stock.country_code == (api != null ? api.ClaimedCountryCode : null) && stock.territory_id == feature.id && stock.food > 0) lines.Add("Réserve avancée : " + stock.food.ToString("N0") + " nourriture");
                 availableEscortGroups.Clear();
                 if (snapshot.units != null) foreach (UnitGroup group in snapshot.units)
-                    if (group != null && group.country_code == (api != null ? api.ClaimedCountryCode : null) && group.quantity > 0) availableEscortGroups.Add(group);
-                if (selectedEscortGroupIndex >= availableEscortGroups.Count) selectedEscortGroupIndex = 0;
+                {
+                    if (group == null || group.country_code != (api != null ? api.ClaimedCountryCode : null) || group.quantity <= 0) continue;
+                    bool busy = false;
+                    if (snapshot.orders != null) foreach (UnitOrder order in snapshot.orders)
+                        if (order != null && order.group_id == group.id && order.status == "moving") { busy = true; break; }
+                    if (!busy && snapshot.workerOrders != null) foreach (WorkerOrder order in snapshot.workerOrders)
+                        if (order != null && order.group_id == group.id) { busy = true; break; }
+                    if (!busy && snapshot.battles != null) foreach (BattleGroup battle in snapshot.battles)
+                        if (battle != null && battle.status == "active" && (battle.attacker_group_id == group.id || battle.defender_group_id == group.id)) { busy = true; break; }
+                    if (!busy && snapshot.militaryConvoys != null) foreach (MilitaryConvoy convoy in snapshot.militaryConvoys)
+                        if (convoy != null && convoy.status == "in_transit" && convoy.escort_group_id == group.id) { busy = true; break; }
+                    if (!busy) availableEscortGroups.Add(group);
+                }
+                if (selectedEscortGroupIndex >= availableEscortGroups.Count + 1) selectedEscortGroupIndex = 0;
                 int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0, defenseScore = 0, towerDamage = 0;
                 if (snapshot.cities != null) foreach (City city in snapshot.cities)
                     if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add("Ville : " + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level + " · prospérité " + city.prosperity + "% · " + city.era); }
