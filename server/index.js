@@ -580,6 +580,7 @@ const BUILDINGS = {
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
   town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000, requiresTerritory: true },
   supply_depot: { label: "Dépôt de ravitaillement", cost: { wood: 100, stone: 80, iron: 35, gold: 25 }, duration: 180, production: {}, requiresTerritory: true },
+  forward_base: { label: "Base militaire avancée", cost: { wood: 160, stone: 140, iron: 70, gold: 45 }, duration: 300, production: {}, defense: 30, towerDamage: 1, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true, requiredTech: "masonry" },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true, requiredTech: "masonry" },
