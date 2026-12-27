@@ -120,3 +120,20 @@ test("Unity exposes later-era military recruitment and combat orders", () => {
   assert.match(unityHud, /selectedGroupType == "musket"/);
   assert.match(unityHud, /selectedGroupType == "tank"/);
 });
+
+test("naval fleet construction is server-authoritative and technology-gated", () => {
+  assert.match(server, /url\.pathname===\"\/api\/naval\/build\"/);
+  assert.match(server, /Un chantier naval opérationnel est requis/);
+  assert.match(server, /NAVAL_SHIPS\[input\.shipType\]/);
+  assert.match(server, /spec\.requiredTech&&!getCompletedTechIds\(owner\.country_code\)\.includes\(spec\.requiredTech\)/);
+  assert.match(server, /Limite de 12 flottes atteinte/);
+});
+
+test("Unity exposes naval fleet construction through the authenticated API", () => {
+  assert.match(unityApi, /BuildNavalFleetAsync\(string cityId, string shipType, int quantity\)/);
+  assert.match(unityApi, /\/api\/naval\/build/);
+  assert.match(unityHud, /BuildNavalFleetAsync\("frigate"/);
+  assert.match(unityHud, /BuildNavalFleetAsync\("destroyer"/);
+  assert.match(unityHud, /BuildNavalFleetAsync\("submarine"/);
+  assert.match(unityHud, /BuildNavalFleetAsync\("carrier"/);
+});
