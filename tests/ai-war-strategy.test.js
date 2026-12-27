@@ -87,3 +87,21 @@ test("AI strategic strength includes units from later military eras", () => {
     { unit_type: "tank", quantity: 1 }
   ]), 36);
 });
+
+
+test("AI campaign scoring prioritizes strategic infrastructure without ignoring distance and defense", () => {
+  const ordinary = scoreAIAttackTarget({ distance: 8, defenseScore: 20 });
+  const strategic = scoreAIAttackTarget({ distance: 10, defenseScore: 20, strategicValue: 6 });
+  const fortified = scoreAIAttackTarget({ distance: 8, defenseScore: 80, strategicValue: 0 });
+  assert.equal(ordinary, 10.4);
+  assert.equal(strategic, 6.4);
+  assert.ok(fortified > ordinary);
+});
+
+test("artillery contributes to strategic army and garrison strength", () => {
+  const { UNIT_POWER } = require("../server/ai-war-strategy");
+  assert.equal(UNIT_POWER.artillery, 14);
+  assert.equal(calculateTerritoryDefenseScore([
+    { unit_type: "artillery", quantity: 2 }
+  ]), 28);
+});
