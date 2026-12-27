@@ -1001,6 +1001,7 @@ namespace Imperion.Client
                         string kind = report.target_type == "fleet" ? "Flotte" : "Armée";
                         GUILayout.Label(kind + " · " + report.observed_country + " · " +
                             report.unit_type + " ×" + report.quantity +
+                            " · position " + report.x.ToString("F2") + ", " + report.y.ToString("F2") +
                             " · dernière détection " + FormatReportAge(report.last_seen_at));
                     }
                 }
