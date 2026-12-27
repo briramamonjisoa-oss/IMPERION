@@ -25,6 +25,7 @@ namespace Imperion.Client
             public UrbanDistrict[] battleUrbanDistricts;
             public UnitOrder[] orders;
             public Economy[] economies;
+            public MilitarySupply[] militarySupply;
             public Construction[] construction;
             public Recruitment[] recruitment;
             public Research[] research;
@@ -81,6 +82,8 @@ namespace Imperion.Client
             public string status;
             public int remaining_enemy_units;
         }
+
+        [Serializable] private sealed class MilitarySupply { public string country_code; public bool supplied; public long last_tick_at; }
 
         [Serializable] private sealed class Economy
         {
@@ -325,6 +328,7 @@ namespace Imperion.Client
         private string countryCode = "FR";
         private string statusMessage = "Choisissez un pays pour commencer.";
         private Economy playerEconomy;
+        private MilitarySupply playerMilitarySupply;
         private Population playerPopulation;
         private readonly List<City> playerCities = new List<City>();
         private readonly List<AirWing> playerAirWings = new List<AirWing>();
@@ -527,6 +531,14 @@ namespace Imperion.Client
                     if (economy != null && economy.country_code == activeCountry)
                     {
                         playerEconomy = economy;
+                        break;
+                    }
+            playerMilitarySupply = null;
+            if (snapshot.militarySupply != null)
+                foreach (MilitarySupply supply in snapshot.militarySupply)
+                    if (supply != null && supply.country_code == activeCountry)
+                    {
+                        playerMilitarySupply = supply;
                         break;
                     }
             if (snapshot.populations != null)
@@ -1410,6 +1422,8 @@ namespace Imperion.Client
                     GUILayout.Label("ÉCONOMIE · " + countryCode.Trim().ToUpperInvariant());
                     GUILayout.Label("Nourriture " + playerEconomy.food.ToString("N0") + "  ·  Bois " + playerEconomy.wood.ToString("N0"));
                     GUILayout.Label("Pierre " + playerEconomy.stone.ToString("N0") + "  ·  Fer " + playerEconomy.iron.ToString("N0") + "  ·  Or " + playerEconomy.gold.ToString("N0"));
+                    if (playerMilitarySupply != null)
+                        GUILayout.Label(playerMilitarySupply.supplied ? "Ravitaillement militaire : assuré" : "ALERTE · Ravitaillement militaire insuffisant");
                 }
                 if (playerPopulation != null)
                 {
