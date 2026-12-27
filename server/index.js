@@ -2631,6 +2631,8 @@ const server = http.createServer((req, res) => {
         const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
         const building=battle?db.prepare("SELECT * FROM buildings WHERE id=? AND territory_id=?").get(input.buildingId,battle.territory_id):null;
         const action=String(input.action||"");
+        if(group&&db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+          return json(res,409,{error:"Cette unité escorte un convoi et ne peut pas participer à une autre bataille."});
         if(!owner||!battle||entry?.status!=="inside_city"||!group||group.country_code!==owner.country_code||![battle.attacker_group_id,battle.defender_group_id].includes(group.id)||!building||!["attack","defend"].includes(action))
           return json(res,403,{error:"Ordre urbain non autorisé ou cible indisponible"});
         if((action==="attack"&&building.country_code===owner.country_code)||(action==="defend"&&building.country_code!==owner.country_code))
@@ -2787,6 +2789,8 @@ const server = http.createServer((req, res) => {
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.battleId);
         const support=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if(support&&db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(support.id))
+          return json(res,409,{error:"Cette unité escorte un convoi et ne peut pas le quitter pour renforcer une bataille."});
         if(!owner||!battle||!support||support.country_code!==owner.country_code)
           return json(res,403,{error:"Bataille ou groupe de renfort non autorisé"});
         const isAttacker=battle.attacker_country===owner.country_code;
@@ -3399,6 +3403,8 @@ const server = http.createServer((req, res) => {
         const input = JSON.parse(body || "{}");
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if(group&&db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+          return json(res,409,{error:"Cette unité escorte un convoi et ne peut pas recevoir de travail."});
         if (!owner || !group || group.country_code !== owner.country_code || group.unit_type !== "villager")
           return json(res, 403, { error: "Seul un groupe de villageois de votre pays peut recevoir un ordre de travail." });
         if (input.action === "stop") {
@@ -3560,6 +3566,8 @@ const server = http.createServer((req, res) => {
         const input = JSON.parse(body || "{}");
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        if(group&&db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+          return json(res,409,{error:"Cette unité escorte un convoi et ne peut pas être affectée à un chantier."});
         if (!owner || !group || group.country_code !== owner.country_code || group.unit_type !== "villager")
           return json(res, 403, { error: "Seul un groupe de villageois de votre pays peut travailler sur un chantier." });
         if (input.action === "stop") {
