@@ -10,6 +10,7 @@ const server = fs.readFileSync(path.join(root, "server/index.js"), "utf8");
 const reconnaissance = fs.readFileSync(path.join(root, "server/reconnaissance.js"), "utf8");
 const unityApi = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
 const unityHud = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+const unityTerritoryHud = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/Map/WorldTerritoryOverlay.cs"), "utf8");
 
 test("research is persisted and completed by the authoritative world simulation", () => {
   assert.match(server, /CREATE TABLE IF NOT EXISTS country_research/);
@@ -87,5 +88,5 @@ test("era-specific production buildings require their matching technologies and 
 
 test("Unity province management exposes the eight technology-gated industry buildings", () => {
   for (const type of ["workshop", "printing_house", "university", "factory", "steelworks", "power_plant", "data_center", "advanced_materials_plant"])
-    assert.match(unityHud, new RegExp('BuildStructureAsync\\("' + type + '"\\)'));
+    assert.match(unityTerritoryHud, new RegExp('BuildStructureAsync\\("' + type + '"\\)'));
 });
