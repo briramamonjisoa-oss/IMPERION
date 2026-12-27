@@ -92,6 +92,7 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     research: (snapshot.research || []).filter(row => row.country_code === countryCode),
     workerOrders: (snapshot.workerOrders || []).filter(row => row.country_code === countryCode),
     units: visibleUnits,
+    formations: (snapshot.formations || []).filter(formation => formation.country_code === countryCode),
     orders: (snapshot.orders || []).filter(order => ownUnitIds.has(order.group_id)),
     battles: visibleBattles,
     battleSpecialOrders: (snapshot.battleSpecialOrders || []).filter(row => battleIds.has(row.battle_id)),
