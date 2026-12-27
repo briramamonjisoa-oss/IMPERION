@@ -432,6 +432,12 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     quantity: 1
   }, account.token);
   assert.equal(blockedProtectorateRecruitment.status, 403);
+  const blockedProtectorateWarship = await post("/api/naval/build", {
+    cityId: "cap-fr-capital-city",
+    shipType: "warship",
+    quantity: 1
+  }, account.token);
+  assert.equal(blockedProtectorateWarship.status, 403);
   const blockedProtectorateWar = await post("/api/diplomacy", {
     targetCountry: "DE",
     relation: "war"
