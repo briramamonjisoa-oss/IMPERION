@@ -543,9 +543,9 @@ const BUILDINGS = {
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true, requiredTech: "masonry" },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true, requiredTech: "masonry" },
   fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true, requiredTech: "feudal_organization" },
-  gatehouse: { label: "Porte fortifiée", cost: { wood: 100, stone: 180, gold: 35 }, duration: 210, production: {}, defense: 45, towerDamage: 2, requiresTerritory: true },
-  curtain_wall: { label: "Rempart de ville", cost: { wood: 90, stone: 220, gold: 25 }, duration: 240, production: {}, defense: 55, requiresTerritory: true },
-  bastion: { label: "Bastion", cost: { wood: 120, stone: 240, gold: 55, iron: 25 }, duration: 300, production: {}, defense: 65, towerDamage: 4, requiresTerritory: true },
+  gatehouse: { label: "Porte fortifiée", cost: { wood: 100, stone: 180, gold: 35 }, duration: 210, production: {}, defense: 45, towerDamage: 2, requiresTerritory: true, requiredTech: "masonry" },
+  curtain_wall: { label: "Rempart de ville", cost: { wood: 90, stone: 220, gold: 25 }, duration: 240, production: {}, defense: 55, requiresTerritory: true, requiredTech: "masonry" },
+  bastion: { label: "Bastion", cost: { wood: 120, stone: 240, gold: 55, iron: 25 }, duration: 300, production: {}, defense: 65, towerDamage: 4, requiresTerritory: true, requiredTech: "feudal_organization" },
   port: { label: "Port commercial", cost: { wood: 120, stone: 80, gold: 25 }, duration: 240, production: {}, requiresTerritory: true },
   shipyard: { label: "Chantier naval", cost: { wood: 180, stone: 120, gold: 60 }, duration: 360, production: {}, requiresTerritory: true }
 };
@@ -1256,8 +1256,9 @@ function advanceWorld() {
         if(!existingCity){
           const province=provinces.find(item=>item.id===project.territory_id);
           const cityName=province?province.name+"-Ville":"Nouvelle cité";
-          db.prepare("INSERT INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,50,'Antiquité',?,?)")
-            .run(crypto.randomUUID(),project.country_code,project.territory_id,cityName,timestamp,timestamp);
+          const era=getCurrentEra(getCompletedTechIds(project.country_code));
+          db.prepare("INSERT INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,50,?,?,?)")
+            .run(crypto.randomUUID(),project.country_code,project.territory_id,cityName,era,timestamp,timestamp);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.founded',?,?)")
             .run(JSON.stringify({countryCode:project.country_code,territoryId:project.territory_id,name:cityName}),timestamp);
         }
