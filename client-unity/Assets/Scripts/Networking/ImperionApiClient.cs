@@ -367,6 +367,24 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> CreateMilitaryArmyAsync(string name, string[] divisionIds)
+        {
+            EnsureSession();
+            return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/army/create", JsonUtility.ToJson(new ArmyCreateRequest { name = name, divisionIds = divisionIds }), true);
+        }
+
+        public Task<string> OrderMilitaryArmyAsync(string armyId, float x, float y)
+        {
+            EnsureSession();
+            return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/army/order", JsonUtility.ToJson(new ArmyOrderRequest { armyId = armyId, x = x, y = y }), true);
+        }
+
+        public Task<string> AppointArmyGeneralAsync(string armyId, string name, string specialty)
+        {
+            EnsureSession();
+            return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/army/general/appoint", JsonUtility.ToJson(new ArmyGeneralAppointmentRequest { armyId = armyId, name = name, specialty = specialty }), true);
+        }
+
         public Task<string> AppointDivisionGeneralAsync(string divisionId, string name, string specialty)
         {
             EnsureSession();
@@ -749,6 +767,9 @@ namespace Imperion.Client
         [Serializable] private sealed class MilitaryConvoyRequest { public string originCityId; public string destinationTerritoryId; public int amount; public string escortGroupId; }
         [Serializable] private sealed class ConstructionWorkersRequest { public string groupId; public string constructionId; public string action; }
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
+        [Serializable] private sealed class ArmyCreateRequest { public string name; public string[] divisionIds; }
+        [Serializable] private sealed class ArmyOrderRequest { public string armyId; public float x; public float y; }
+        [Serializable] private sealed class ArmyGeneralAppointmentRequest { public string armyId; public string name; public string specialty; }
         [Serializable] private sealed class DivisionGeneralAppointmentRequest { public string divisionId; public string name; public string specialty; }
         [Serializable] private sealed class DivisionCreateRequest { public string name; public string[] formationIds; }
         [Serializable] private sealed class GeneralAppointmentRequest { public string formationId; public string name; public string specialty; }
