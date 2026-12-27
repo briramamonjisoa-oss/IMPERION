@@ -13,6 +13,7 @@ const { filterWorldSnapshotForPlayer, createPublicWorldSnapshot } = require("./r
 const { collectIntelligenceReports } = require("./intelligence-reports");
 const { calculateWarGoalProgress } = require("./war-goals");
 const { shouldAIGrantPeace, peaceTreatyExpiry } = require("./peace-treaties");
+const { shouldAIGrantCapitulation, capitulationExpiry } = require("./capitulation");
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -948,6 +949,65 @@ function advanceAI(timestamp) {
         db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
   }
 }
+function applyCapitulation(fromCountry, toCountry, now, proposalId) {
+  const capital = db.prepare("SELECT territory_id FROM cities WHERE country_code=? ORDER BY founded_at LIMIT 1").get(fromCountry);
+  const capitalTerritoryId = capital?.territory_id || null;
+  const territories = db.prepare("SELECT territory_id FROM territory_control WHERE owner_country=?").all(fromCountry);
+  const cededTerritories = territories.filter(item => item.territory_id !== capitalTerritoryId);
+  for (const territory of cededTerritories) {
+    const changed = db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
+      .run(toCountry, now, territory.territory_id, fromCountry);
+    if (changed.changes !== 1) throw new Error("La capitulation a échoué : contrôle territorial modifié pendant le règlement.");
+    db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-25) WHERE territory_id=? AND country_code=?")
+      .run(toCountry, territory.territory_id, fromCountry);
+    db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-30) WHERE territory_id=? AND country_code=?")
+      .run(toCountry, territory.territory_id, fromCountry);
+  }
+
+  db.prepare("UPDATE battles SET status='resolved',resolved_at=? WHERE status='active' AND (attacker_country=? OR defender_country=?)")
+    .run(now, fromCountry, fromCountry);
+  db.prepare("UPDATE naval_battles SET status='resolved',resolved_at=? WHERE status='active' AND (attacker_country=? OR defender_country=?)")
+    .run(now, fromCountry, fromCountry);
+  for (const table of ["battle_group_orders","battle_special_orders","battle_assault_orders","battle_urban_positions","battle_urban_building_orders","battle_urban_building_garrisons"]) {
+    db.prepare("DELETE FROM " + table + " WHERE country_code=?").run(fromCountry);
+  }
+  db.prepare("DELETE FROM construction_workers WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM worker_orders WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM unit_orders WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM recruitment WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM construction WHERE country_code=? AND completed=0").run(fromCountry);
+  db.prepare("DELETE FROM garrisons WHERE owner_country=?").run(fromCountry);
+  db.prepare("DELETE FROM unit_groups WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM naval_orders WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM naval_battle_orders WHERE country_code=?").run(fromCountry);
+  db.prepare("DELETE FROM naval_fleets WHERE country_code=?").run(fromCountry);
+  db.prepare("UPDATE war_goals SET status='cancelled' WHERE status='active' AND (country_code=? OR target_country=?)")
+    .run(fromCountry, fromCountry);
+  db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
+    .run(fromCountry, toCountry, toCountry, fromCountry);
+
+  const expiry = capitulationExpiry(now);
+  const existing = db.prepare("SELECT id FROM diplomacy WHERE id=? AND status='pending'").get(proposalId);
+  if (existing) {
+    db.prepare("UPDATE diplomacy SET status='active',resolved_at=?,expires_at=? WHERE id=? AND status='pending'")
+      .run(now, expiry, proposalId);
+  } else {
+    db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,resolved_at,expires_at) VALUES(?,?,?,'capitulation','active',?,?,?)")
+      .run(proposalId, fromCountry, toCountry, now, now, expiry);
+  }
+  db.prepare("INSERT INTO events(type,payload,created_at) VALUES('country.capitulated',?,?)")
+    .run(JSON.stringify({
+      proposalId,
+      defeatedCountry: fromCountry,
+      victorCountry: toCountry,
+      retainedCapitalTerritoryId: capitalTerritoryId,
+      cededTerritoryCount: cededTerritories.length,
+      disarmed: true,
+      protectorateExpiresAt: expiry
+    }), now);
+  return { retainedCapitalTerritoryId: capitalTerritoryId, cededTerritoryCount: cededTerritories.length, protectorateExpiresAt: expiry };
+}
+
 function advanceWorld() {
   db.prepare("UPDATE diplomacy SET status='ended' WHERE relation='peace' AND status='active' AND expires_at IS NOT NULL AND expires_at<=?")
     .run(Date.now());
