@@ -622,6 +622,7 @@ function advanceAI(timestamp) {
     ensureEconomy(ai.country_code,timestamp);ensurePopulation(ai.country_code,timestamp);
     const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
     const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(ai.country_code);
+    const aiCompletedTechIds = getCompletedTechIds(ai.country_code);
     const activeBuild=db.prepare("SELECT COUNT(*) AS n FROM construction WHERE country_code=? AND completed=0").get(ai.country_code).n;
     const activeRecruit=db.prepare("SELECT COUNT(*) AS n FROM recruitment WHERE country_code=? AND completed=0").get(ai.country_code).n;
     const units=db.prepare("SELECT unit_type,quantity FROM unit_groups WHERE country_code=?").all(ai.country_code);
@@ -667,7 +668,7 @@ function advanceAI(timestamp) {
       }
       if(buildingType){
         const spec=BUILDINGS[buildingType];
-        if(Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
+        if((!spec.requiredTech || aiCompletedTechIds.includes(spec.requiredTech)) && Object.entries(spec.cost).every(([resource,cost])=>economy[resource]>=cost)){
           const id=crypto.randomUUID();
           db.prepare("INSERT INTO construction(id,country_code,building_type,territory_id,started_at,completes_at) VALUES(?,?,?,?,?,?)")
             .run(id,ai.country_code,buildingType,buildTerritory,timestampNow,timestampNow+spec.duration*1000);
@@ -927,7 +928,7 @@ function advanceAI(timestamp) {
     const personality=ai.personality||"balanced";
     const enemyFortified=atWar&&db.prepare("SELECT 1 FROM buildings b JOIN diplomacy d ON d.status='active' AND d.relation='war' AND ((d.from_country=? AND d.to_country=b.country_code) OR (d.to_country=? AND d.from_country=b.country_code)) WHERE b.durability>0 AND b.building_type IN ('palisade','stone_wall','curtain_wall','gatehouse','bastion','fortress') LIMIT 1")
       .get(ai.country_code,ai.country_code);
-    const canProduceSiege=economy.food>=100&&economy.wood>=100&&economy.iron>=80&&economy.gold>=50;
+    const canProduceSiege=aiCompletedTechIds.includes("iron_working")&&economy.food>=100&&economy.wood>=100&&economy.iron>=80&&economy.gold>=50;
     const preferredUnit=atWar&&enemyFortified&&canProduceSiege&&(armyCounts.siege||0)<2?"siege":
       atWar&&personality==="military"&&economy.gold>=100?"cavalry":
       personality==="industrial"&&economy.wood>=100?"archer":
