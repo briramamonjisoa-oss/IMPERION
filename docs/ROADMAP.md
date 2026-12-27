@@ -220,3 +220,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add persistent army capture operations with active-war and enemy-territory validation, official province-center targeting, land-route checks for every subordinate group, collective order dispatch, owner-only operation visibility, automatic completion on capture, and Unity planning controls.
 
 - [x] Track live army operation march progress from subordinate group route costs; automatically complete on territory capture and fail operations if the war ends, the target changes hands, or the army becomes unavailable, with corresponding world events.
+
+- [x] Add persistent national front sectors with one army per sector, active-war and province ownership checks, proximity validation, defensive/balanced/offensive postures, strategic reserve assignments, country-private snapshots, battlefield posture bonuses, and Unity general-staff controls.
