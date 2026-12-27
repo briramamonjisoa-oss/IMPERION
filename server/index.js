@@ -22,7 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
-const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising } = require("./city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -199,7 +199,7 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS city_occupations (
     city_id TEXT PRIMARY KEY, occupier_country TEXT NOT NULL, former_country TEXT NOT NULL,
-    unrest INTEGER NOT NULL DEFAULT 0, is_capital INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, last_tick_at INTEGER NOT NULL
+    unrest INTEGER NOT NULL DEFAULT 0, is_capital INTEGER NOT NULL DEFAULT 0, autonomy_status TEXT NOT NULL DEFAULT 'integrating', started_at INTEGER NOT NULL, last_tick_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS roads (
     id TEXT PRIMARY KEY,
@@ -434,6 +434,7 @@ if(!unitGroupColumns.includes("morale"))db.exec("ALTER TABLE unit_groups ADD COL
 const militaryConvoyColumns=db.prepare("PRAGMA table_info(military_convoys)").all().map(column=>column.name);
 if(!militaryConvoyColumns.includes("escort_group_id"))db.exec("ALTER TABLE military_convoys ADD COLUMN escort_group_id TEXT");
 const occupationColumns=db.prepare("PRAGMA table_info(city_occupations)").all().map(column=>column.name);
+if(!occupationColumns.includes("autonomy_status"))db.exec("ALTER TABLE city_occupations ADD COLUMN autonomy_status TEXT NOT NULL DEFAULT 'integrating'");
 if(!occupationColumns.includes("is_capital"))db.exec("ALTER TABLE city_occupations ADD COLUMN is_capital INTEGER NOT NULL DEFAULT 0");
 const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
 if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
@@ -1950,8 +1951,14 @@ function advanceWorld() {
     const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(occupation.city_id,occupation.occupier_country);
     if(!city){db.prepare("DELETE FROM city_occupations WHERE city_id=?").run(occupation.city_id);continue;}
     const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(city.territory_id,occupation.occupier_country).n;
-    const unrest=calculateOccupationTick({unrest:occupation.unrest,prosperity:city.prosperity,garrisonCount:garrison,isCapital:occupation.is_capital===1});
-    db.prepare("UPDATE city_occupations SET unrest=?,last_tick_at=? WHERE city_id=?").run(unrest,occupation.last_tick_at+hours*3_600_000,city.id);
+    const rawUnrest=calculateOccupationTick({unrest:occupation.unrest,prosperity:city.prosperity,garrisonCount:garrison,isCapital:occupation.is_capital===1});
+    const autonomyStatus=getOccupationAutonomyStatus(rawUnrest);
+    const unrest=calculateAutonomyUnrestRelief(rawUnrest,autonomyStatus);
+    db.prepare("UPDATE city_occupations SET unrest=?,autonomy_status=?,last_tick_at=? WHERE city_id=?").run(unrest,autonomyStatus,occupation.last_tick_at+hours*3_600_000,city.id);
+    if(autonomyStatus!==occupation.autonomy_status){
+      const eventType=autonomyStatus==="autonomy_demand"?"city.autonomy_demand":autonomyStatus==="autonomous"?"city.autonomy_granted":"city.autonomy_reintegrated";
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(eventType,JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,occupierCountry:occupation.occupier_country,formerCountry:occupation.former_country,autonomyStatus,unrest}),timestamp);
+    }
     if(unrest>=75&&occupation.unrest<75)
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.occupation_unrest',?,?)").run(JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,occupierCountry:occupation.occupier_country,formerCountry:occupation.former_country,unrest}),timestamp);
     if(unrest>=90){
@@ -2117,7 +2124,7 @@ function getSnapshot() {
   });
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
-  const cities=db.prepare("SELECT cities.*,CASE WHEN cities.id=(SELECT c2.id FROM cities c2 WHERE c2.country_code=cities.country_code ORDER BY c2.founded_at ASC,c2.id ASC LIMIT 1) THEN 1 ELSE 0 END AS is_capital,COALESCE(occupation.unrest,0) AS occupation_unrest FROM cities LEFT JOIN city_occupations occupation ON occupation.city_id=cities.id AND occupation.occupier_country=cities.country_code ORDER BY population DESC").all();
+  const cities=db.prepare("SELECT cities.*,CASE WHEN cities.id=(SELECT c2.id FROM cities c2 WHERE c2.country_code=cities.country_code ORDER BY c2.founded_at ASC,c2.id ASC LIMIT 1) THEN 1 ELSE 0 END AS is_capital,COALESCE(occupation.unrest,0) AS occupation_unrest,COALESCE(occupation.autonomy_status,'integrating') AS autonomy_status FROM cities LEFT JOIN city_occupations occupation ON occupation.city_id=cities.id AND occupation.occupier_country=cities.country_code ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at,escort_group_id FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
