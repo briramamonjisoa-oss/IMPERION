@@ -275,6 +275,21 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> BuildNavalFleetAsync(string cityId, string shipType, int quantity)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/naval/build",
+                JsonUtility.ToJson(new NavalFleetBuildRequest
+                {
+                    cityId = cityId,
+                    shipType = shipType,
+                    quantity = quantity
+                }),
+                true);
+        }
+
         public Task<string> InterceptNavalFleetAsync(string attackerFleetId, string defenderFleetId)
         {
             EnsureSession();
@@ -608,6 +623,7 @@ namespace Imperion.Client
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
         [Serializable] private sealed class UrbanMoveRequest { public string battleId; public string groupId; public string targetNodeId; }
         [Serializable] private sealed class BattleReinforceRequest { public string battleId; public string groupId; }
+        [Serializable] private sealed class NavalFleetBuildRequest { public string cityId; public string shipType; public int quantity; }
         [Serializable] private sealed class NavalInterceptRequest { public string attackerFleetId; public string defenderFleetId; }
         [Serializable] private sealed class NavalBattleCommandRequest { public string battleId; public string fleetId; public string stance; }
         [Serializable] private sealed class WarGoalRequest { public string targetCountry; public string goalType; public string targetTerritoryId; }
