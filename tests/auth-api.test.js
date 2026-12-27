@@ -203,7 +203,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     targetCountry: "DE",
     relation: "war"
   }, account.token);
-  assert.equal(warDeclaration.status, 200);
+  assert.equal(warDeclaration.status, 201);
   const warGoalResponse = await post("/api/war-goals", {
     targetCountry: "DE",
     goalType: "capture_territory",
