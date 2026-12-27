@@ -229,7 +229,7 @@ namespace Imperion.Client
                 catch (OperationCanceledException) { break; }
                 catch (Exception exception)
                 {
-                    Debug.LogWarning("IMPERION WebSocket indisponible, polling de secours actif: " + exception.Message);
+                    DispatchWarning("IMPERION WebSocket indisponible, polling de secours actif: " + exception.Message);
                 }
                 finally
                 {
@@ -254,6 +254,13 @@ namespace Imperion.Client
             }
 
             unityContext.Post(_ => WorldSnapshotReceived?.Invoke(message), null);
+        }
+
+        private void DispatchWarning(string message)
+        {
+            if (unityContext == null)
+                return;
+            unityContext.Post(_ => Debug.LogWarning(message), null);
         }
 
         private IEnumerator PollWorldFallbackRoutine()
