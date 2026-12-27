@@ -366,6 +366,29 @@ db.exec(`
     command_rating INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS military_armies (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS military_army_members (
+    army_id TEXT NOT NULL REFERENCES military_armies(id) ON DELETE CASCADE,
+    division_id TEXT NOT NULL UNIQUE REFERENCES military_divisions(id) ON DELETE CASCADE,
+    assigned_at INTEGER NOT NULL,
+    PRIMARY KEY(army_id,division_id)
+  );
+  CREATE TABLE IF NOT EXISTS military_army_generals (
+    id TEXT PRIMARY KEY,
+    army_id TEXT NOT NULL UNIQUE REFERENCES military_armies(id) ON DELETE CASCADE,
+    country_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    specialty TEXT NOT NULL CHECK(specialty IN ('command','assault','defense','logistics')),
+    level INTEGER NOT NULL DEFAULT 1,
+    experience INTEGER NOT NULL DEFAULT 0,
+    command_rating INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS recruitment (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL, started_at INTEGER NOT NULL,
@@ -2161,7 +2184,9 @@ function getSnapshot() {
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
   const units=db.prepare("SELECT unit_groups.*,military_formation_members.formation_id,military_formations.name AS formation_name,military_formations.formation_type,military_division_members.division_id,military_divisions.name AS division_name FROM unit_groups LEFT JOIN military_formation_members ON military_formation_members.group_id=unit_groups.id LEFT JOIN military_formations ON military_formations.id=military_formation_members.formation_id LEFT JOIN military_division_members ON military_division_members.formation_id=military_formations.id LEFT JOIN military_divisions ON military_divisions.id=military_division_members.division_id ORDER BY unit_groups.created_at").all();
   const formations=db.prepare("SELECT f.*,COUNT(DISTINCT m.group_id) AS member_count,COALESCE(SUM(u.quantity),0) AS total_soldiers,AVG(u.x) AS center_x,AVG(u.y) AS center_y,dm.division_id,d.name AS division_name FROM military_formations f LEFT JOIN military_formation_members m ON m.formation_id=f.id LEFT JOIN unit_groups u ON u.id=m.group_id LEFT JOIN military_division_members dm ON dm.formation_id=f.id LEFT JOIN military_divisions d ON d.id=dm.division_id GROUP BY f.id ORDER BY f.created_at").all();
-  const divisions=db.prepare("SELECT d.*,COUNT(m.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers FROM military_divisions d LEFT JOIN military_division_members m ON m.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=m.formation_id GROUP BY d.id ORDER BY d.created_at").all();
+  const divisions=db.prepare("SELECT d.*,COUNT(m.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers,AVG(f.center_x) AS center_x,AVG(f.center_y) AS center_y,am.army_id,a.name AS army_name FROM military_divisions d LEFT JOIN military_division_members m ON m.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers,AVG(ug.x) AS center_x,AVG(ug.y) AS center_y FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=m.formation_id LEFT JOIN military_army_members am ON am.division_id=d.id LEFT JOIN military_armies a ON a.id=am.army_id GROUP BY d.id ORDER BY d.created_at").all();
+  const armies=db.prepare("SELECT a.*,COUNT(am.division_id) AS division_count,COALESCE(SUM(d.formation_count),0) AS formation_count,COALESCE(SUM(d.group_count),0) AS group_count,COALESCE(SUM(d.total_soldiers),0) AS total_soldiers,AVG(d.center_x) AS center_x,AVG(d.center_y) AS center_y FROM military_armies a LEFT JOIN military_army_members am ON am.army_id=a.id LEFT JOIN (SELECT d.id,COUNT(dm.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers,AVG(f.center_x) AS center_x,AVG(f.center_y) AS center_y FROM military_divisions d LEFT JOIN military_division_members dm ON dm.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers,AVG(ug.x) AS center_x,AVG(ug.y) AS center_y FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=dm.formation_id GROUP BY d.id) d ON d.id=am.division_id GROUP BY a.id ORDER BY a.created_at").all();
+  const armyGenerals=db.prepare("SELECT * FROM military_army_generals ORDER BY created_at").all();
   const divisionGenerals=db.prepare("SELECT * FROM military_division_generals ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const research=db.prepare("SELECT * FROM country_research ORDER BY started_at").all();
@@ -2210,7 +2235,7 @@ function getSnapshot() {
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
   const generals=db.prepare("SELECT * FROM military_generals ORDER BY created_at").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, militarySupply, populations, units, formations, generals, divisions, divisionGenerals, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, militaryConvoys, territorySupply, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, militarySupply, populations, units, formations, generals, divisions, divisionGenerals, armies, armyGenerals, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, militaryConvoys, territorySupply, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3520,6 +3545,41 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/army/create") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy();});
+    req.on("end",()=>{
+      try {
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const ids=Array.isArray(input.divisionIds)?[...new Set(input.divisionIds.map(id=>String(id)))]:[];
+        const name=String(input.name||"").trim().replace(/\s+/g," ").slice(0,40);
+        if(!owner)return json(res,401,{error:"Connexion requise"});
+        if(name.length<3)return json(res,400,{error:"Le nom de l'armée doit contenir au moins trois caractères"});
+        if(ids.length<2||ids.length>4)return json(res,400,{error:"Une armée doit réunir entre 2 et 4 divisions"});
+        const marks=ids.map(()=>"?").join(",");
+        const divisions=db.prepare("SELECT * FROM military_divisions WHERE id IN ("+marks+") AND country_code=?").all(...ids,owner.country_code);
+        if(divisions.length!==ids.length)return json(res,403,{error:"Toutes les divisions doivent appartenir à votre pays"});
+        let center=null;
+        for(const division of divisions){
+          if(db.prepare("SELECT 1 FROM military_army_members WHERE division_id=?").get(division.id))return json(res,409,{error:"Une division appartient déjà à une armée"});
+          const groups=db.prepare("SELECT u.* FROM military_division_members dm JOIN military_formation_members fm ON fm.formation_id=dm.formation_id JOIN unit_groups u ON u.id=fm.group_id WHERE dm.division_id=? AND u.quantity>0").all(division.id);
+          if(groups.length<2)return json(res,409,{error:"Chaque division doit contenir des groupes actifs"});
+          const point={x:groups.reduce((n,g)=>n+g.x,0)/groups.length,y:groups.reduce((n,g)=>n+g.y,0)/groups.length};
+          if(center&&Math.hypot(point.x-center.x,point.y-center.y)>3)return json(res,409,{error:"Les divisions doivent être rassemblées à moins de 3 unités de carte"});
+          if(!center)center=point;
+          for(const group of groups){
+            if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))return json(res,409,{error:"Une unité de l'armée combat actuellement"});
+            if(db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id))return json(res,409,{error:"Arrêtez les déplacements avant de créer l'armée"});
+            if(db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(group.id)||db.prepare("SELECT 1 FROM construction_workers WHERE group_id=? AND status='working'").get(group.id)||db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))return json(res,409,{error:"Une unité de l'armée est affectée à une mission incompatible"});
+          }
+        }
+        const id=crypto.randomUUID(),now=Date.now();
+        db.transaction(()=>{db.prepare("INSERT INTO military_armies(id,country_code,name,created_at) VALUES(?,?,?,?)").run(id,owner.country_code,name,now);const insert=db.prepare("INSERT INTO military_army_members(army_id,division_id,assigned_at) VALUES(?,?,?)");for(const divisionId of ids)insert.run(id,divisionId,now);db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.army_created',?,?)").run(JSON.stringify({armyId:id,countryCode:owner.country_code,name,divisionIds:ids}),now);})();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,armyId:id,divisionCount:ids.length,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
   if (req.method === "POST" && url.pathname === "/api/division/general/appoint") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
@@ -3620,6 +3680,32 @@ const server = http.createServer((req, res) => {
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });
     return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/army/order") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy();});
+    req.on("end",()=>{
+      try {
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const army=db.prepare("SELECT * FROM military_armies WHERE id=?").get(input.armyId);
+        const x=Number(input.x),y=Number(input.y);
+        if(!owner||!army||army.country_code!==owner.country_code)return json(res,403,{error:"Armée introuvable ou non autorisée"});
+        if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>100000||Math.abs(y)>100000)return json(res,400,{error:"Coordonnées invalides"});
+        const groups=db.prepare("SELECT DISTINCT u.* FROM military_army_members am JOIN military_division_members dm ON dm.division_id=am.division_id JOIN military_formation_members fm ON fm.formation_id=dm.formation_id JOIN unit_groups u ON u.id=fm.group_id WHERE am.army_id=? AND u.country_code=? AND u.quantity>0 ORDER BY u.id").all(army.id,owner.country_code);
+        if(groups.length<2)return json(res,409,{error:"Cette armée ne possède pas assez de groupes actifs"});
+        const orders=[];
+        for(const group of groups){
+          if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))return json(res,409,{error:"Une unité de l'armée est engagée dans une bataille"});
+          if(db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(group.id)||db.prepare("SELECT 1 FROM construction_workers WHERE group_id=? AND status='working'").get(group.id)||db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))return json(res,409,{error:"Une unité de l'armée est affectée à une mission incompatible"});
+          const route=landRouter.buildRoute({x:group.x,y:group.y},{x,y});
+          if(!route)return json(res,409,{error:"Aucun itinéraire terrestre praticable pour tous les groupes"});
+          orders.push({group,route,id:crypto.randomUUID()});
+        }
+        const now=Date.now();db.transaction(()=>{for(const item of orders){db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(item.group.id);db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'move',?,?,?,?,?,0)").run(item.id,item.group.id,owner.country_code,x,y,now,now,JSON.stringify(item.route));}db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.army_order',?,?)").run(JSON.stringify({armyId:army.id,countryCode:owner.country_code,groupIds:orders.map(v=>v.group.id),x,y}),now);})();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});return json(res,201,{ok:true,armyId:army.id,orderedGroups:orders.length,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
   }
   if (req.method === "POST" && url.pathname === "/api/formation/order") {
     let body = "";
