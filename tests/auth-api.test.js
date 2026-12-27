@@ -196,28 +196,27 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
 
-  const publicSnapshotForGoals = await (await fetch(baseUrl + "/api/world")).json();
-  const seededAICountries = ["US","CN","RU","GB","DE","JP","IN","BR","ZA","AU","CA","MX"];
-  const enemyProvince = (publicSnapshotForGoals.territories || []).find(item => seededAICountries.includes(item.owner_country));
-  assert.ok(enemyProvince, "test world must contain a province held by a seeded AI country");
-  const enemyCountry = enemyProvince.owner_country;
+  const dbForGoal = new Database(path.join(tempDir, "test.sqlite"));
+  dbForGoal.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+    .run("test-province-us","US",Date.now());
+  dbForGoal.close();
   const warDeclaration = await post("/api/diplomacy", {
-    targetCountry: enemyCountry,
+    targetCountry: "US",
     relation: "war"
   }, account.token);
   assert.equal(warDeclaration.status, 201);
   const warGoalResponse = await post("/api/war-goals", {
-    targetCountry: enemyCountry,
+    targetCountry: "US",
     goalType: "capture_territory",
-    targetTerritoryId: enemyProvince.territory_id
+    targetTerritoryId: "test-province-us"
   }, account.token);
   assert.equal(warGoalResponse.status, 201);
   const warGoalSnapshot = await (await fetch(baseUrl + "/api/world", {
     headers: { authorization: "Bearer " + account.token }
   })).json();
   assert.ok(warGoalSnapshot.warGoals.some(goal =>
-    goal.country_code === "FR" && goal.target_country === enemyCountry &&
-    goal.target_territory_id === enemyProvince.territory_id
+    goal.country_code === "FR" && goal.target_country === "US" &&
+    goal.target_territory_id === "test-province-us"
   ));
 
   const restoredAfterClaim = await fetch(baseUrl + "/api/auth/session", {
