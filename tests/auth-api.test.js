@@ -280,6 +280,38 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const rivalGuest = await rivalGuestResponse.json();
   const rivalClaim = await post("/api/claim-country", { countryCode: "FR" }, rivalGuest.token);
   assert.equal(rivalClaim.status, 409);
+  const rivalUSClaim = await post("/api/claim-country", { countryCode: "US" }, rivalGuest.token);
+  assert.equal(rivalUSClaim.status, 201);
+
+  const dbForReparations = new Database(path.join(tempDir, "test.sqlite"));
+  dbForReparations.prepare("UPDATE country_economy SET gold=100 WHERE country_code='FR'").run();
+  dbForReparations.prepare("UPDATE country_economy SET gold=500 WHERE country_code='US'").run();
+  dbForReparations.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold) VALUES(?,?,?,?,?,?,?)")
+    .run("test-peace-reparations","FR","US","peace","pending",Date.now(),125);
+  dbForReparations.close();
+
+  const acceptReparations = await post("/api/diplomacy/resolve", {
+    proposalId: "test-peace-reparations",
+    accept: true
+  }, rivalGuest.token);
+  assert.equal(acceptReparations.status, 200);
+  const dbAfterReparations = new Database(path.join(tempDir, "test.sqlite"));
+  assert.equal(dbAfterReparations.prepare("SELECT gold FROM country_economy WHERE country_code='US'").get().gold, 375);
+  assert.equal(dbAfterReparations.prepare("SELECT gold FROM country_economy WHERE country_code='FR'").get().gold, 225);
+  assert.equal(dbAfterReparations.prepare("SELECT reparations_gold FROM diplomacy WHERE id='test-peace-reparations'").get().reparations_gold, 125);
+  dbAfterReparations.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold) VALUES(?,?,?,?,?,?,?)")
+    .run("test-unaffordable-reparations","FR","US","peace","pending",Date.now(),9999);
+  dbAfterReparations.close();
+
+  const rejectUnaffordable = await post("/api/diplomacy/resolve", {
+    proposalId: "test-unaffordable-reparations",
+    accept: true
+  }, rivalGuest.token);
+  assert.equal(rejectUnaffordable.status, 409);
+  const dbAfterRejectedReparations = new Database(path.join(tempDir, "test.sqlite"));
+  assert.equal(dbAfterRejectedReparations.prepare("SELECT gold FROM country_economy WHERE country_code='US'").get().gold, 375);
+  assert.equal(dbAfterRejectedReparations.prepare("SELECT status FROM diplomacy WHERE id='test-unaffordable-reparations'").get().status, "pending");
+  dbAfterRejectedReparations.close();
 
   // A client cannot impersonate another player by supplying their ID in a request body.
   const spoofedConstruction = await post("/api/construction", {
