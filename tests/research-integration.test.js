@@ -358,3 +358,14 @@ test("prolonged city occupation tracks unrest, rewards garrisons and weakens gro
   assert.match(unityTerritoryHud, /Occupation · troubles/);
   assert.match(occupation, /function calculateOccupationTick/);
 });
+
+test("occupation uprisings can reconquer provinces and transfer local assets back to the former owner", () => {
+  const occupation = fs.readFileSync(path.join(root, "server/city-occupation.js"), "utf8");
+  assert.match(server, /resolveOccupationUprising\(\{unrest,garrisonCount:garrison\}\)/);
+  assert.match(server, /city\.resistance_uprising/);
+  assert.match(server, /city\.resistance_suppressed/);
+  assert.match(server, /territory\.reconquered/);
+  assert.match(server, /reason:"resistance_uprising"/);
+  assert.match(server, /UPDATE territory_control SET previous_owner=owner_country,owner_country=\?,updated_at=\? WHERE territory_id=\? AND owner_country=\?/);
+  assert.match(occupation, /function resolveOccupationUprising/);
+});
