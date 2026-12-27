@@ -44,7 +44,6 @@ namespace Imperion.Client
         private Transform markerRoot;
         private GUIStyle capitalLabelStyle;
         private GUIStyle cityLabelStyle;
-        private ImperionApiClient api;
         private Coroutine cityLoadRoutine;
 
         private void Awake()
