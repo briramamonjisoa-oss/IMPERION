@@ -2969,7 +2969,9 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const input = JSON.parse(body || "{}");
-        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const playerId = authenticatedPlayerId(req);
+        if (!playerId) return json(res, 401, { error: "Session invalide ou expirée." });
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId);
         const tech = getTech(input.techId);
         if (!owner || !tech) return json(res, 400, { error: "Joueur ou technologie inconnue." });
         const completedTechIds = getCompletedTechIds(owner.country_code);
