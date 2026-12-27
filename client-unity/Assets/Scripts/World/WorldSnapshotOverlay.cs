@@ -315,6 +315,7 @@ namespace Imperion.Client
         private string warTargetTerritoryId = "";
         private string selectedGroupType;
         private int selectedGroupQuantity;
+        private string splitQuantityInput = "5";
         private string selectedBattleId;
         private string selectedBattleSummary;
         private BattleCityEntry[] currentBattleCityEntries;
@@ -942,6 +943,31 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private async Task SplitSelectedArmyAsync()
+        {
+            if (string.IsNullOrEmpty(selectedGroupId) || !countryClaimed ||
+                selectedGroupCountry != countryCode.Trim().ToUpperInvariant() ||
+                selectedGroupInBattle || selectedOrderActive)
+                return;
+            if (!int.TryParse(splitQuantityInput, out int quantity) || quantity < 1 || quantity >= selectedGroupQuantity)
+            {
+                statusMessage = "Effectif invalide : chaque groupe doit conserver au moins un soldat.";
+                return;
+            }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.SplitUnitGroupAsync(selectedGroupId, quantity);
+                if (response.Contains("\"ok\":true"))
+                    statusMessage = "Armée divisée : " + quantity + " soldats forment un nouveau groupe.";
+                else
+                    statusMessage = "Division impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de division : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task DeploySelectedGroupToGarrisonAsync(int quantity)
@@ -1758,6 +1784,16 @@ namespace Imperion.Client
                 GUILayout.Label("UNITÉ SÉLECTIONNÉE");
                 GUILayout.Label(selectedGroupCountry + " · " + selectedGroupType + " · " + selectedGroupQuantity + " soldats");
                 GUILayout.Label(selectedOrderStatus);
+                if (countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant() &&
+                    selectedGroupQuantity >= 2 && !selectedGroupInBattle && !selectedOrderActive)
+                {
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Diviser · soldats", GUILayout.Width(110f));
+                    splitQuantityInput = GUILayout.TextField(splitQuantityInput, 5, GUILayout.Width(65f));
+                    if (GUILayout.Button("Créer un groupe", GUILayout.Width(145f)) && !sendingOrder)
+                        _ = SplitSelectedArmyAsync();
+                    GUILayout.EndHorizontal();
+                }
                 if (selectedOrderActive && !string.IsNullOrEmpty(selectedOrderDetails)) GUILayout.Label(selectedOrderDetails);
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
                     ? "Prête à recevoir un ordre."
