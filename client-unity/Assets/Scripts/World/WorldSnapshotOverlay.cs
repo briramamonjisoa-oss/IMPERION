@@ -47,6 +47,7 @@ namespace Imperion.Client
         [Serializable] private sealed class IntelligenceReport
         {
             public string target_type;
+            public string target_id;
             public string observed_country;
             public string unit_type;
             public int quantity;
@@ -802,6 +803,24 @@ namespace Imperion.Client
             foreach (ConstructionWorker worker in playerConstructionWorkers)
                 if (worker.group_id == groupId) return worker;
             return null;
+        }
+
+        private async Task LaunchAirMissionAsync(string wingId, string targetType, string targetId)
+        {
+            if (sendingOrder || !countryClaimed || string.IsNullOrEmpty(targetId)) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.SendAirMissionAsync(wingId, "strike", targetType, targetId);
+                statusMessage = "Mission aérienne envoyée vers " + targetType + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION air mission failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
         }
 
         private async Task BuildAirWingAsync(string aircraftType, int quantity)
@@ -1599,7 +1618,20 @@ namespace Imperion.Client
                     if (GUILayout.Button("Drone")) _ = BuildAirWingAsync("drone", 1);
                     GUILayout.EndHorizontal();
                     foreach (AirWing wing in playerAirWings)
+                    {
                         GUILayout.Label(wing.aircraft_type + " ×" + wing.quantity + " · carburant " + Mathf.RoundToInt(wing.fuel) + "%");
+                        int shownTargets = 0;
+                        foreach (IntelligenceReport report in intelligenceReports)
+                        {
+                            if (report == null || string.IsNullOrEmpty(report.target_id) || shownTargets >= 3) continue;
+                            string targetType = report.target_type == "land_unit" ? "unit" : report.target_type == "fleet" ? "fleet" : null;
+                            if (targetType == null) continue;
+                            string label = "Frapper " + report.observed_country + " · " + report.unit_type + " ×" + report.quantity;
+                            if (GUILayout.Button(label) && !sendingOrder)
+                                _ = LaunchAirMissionAsync(wing.id, targetType, report.target_id);
+                            shownTargets++;
+                        }
+                    }
                 }
                 GUILayout.Label("FLOTTE — CHANTIER NAVAL");
                 if (playerCities.Count == 0)
