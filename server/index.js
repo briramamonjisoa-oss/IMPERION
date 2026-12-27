@@ -10,6 +10,7 @@ const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat");
 const { filterWorldSnapshotForPlayer, createPublicWorldSnapshot } = require("./reconnaissance");
+const { collectIntelligenceReports } = require("./intelligence-reports");
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -71,6 +72,20 @@ db.exec(`
     assigned_at INTEGER NOT NULL,
     last_work_at INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'working'
+  );
+  CREATE TABLE IF NOT EXISTS intelligence_reports (
+    country_code TEXT NOT NULL,
+    target_type TEXT NOT NULL CHECK(target_type IN ('land_unit','fleet')),
+    target_id TEXT NOT NULL,
+    observed_country TEXT NOT NULL,
+    unit_type TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY(country_code,target_type,target_id)
   );
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1530,6 +1545,38 @@ function advanceWorld() {
   return getSnapshot();
 }
 
+function refreshIntelligenceReports(units, fleetPositions, players, now = Date.now()) {
+  const upsert = db.prepare(`
+    INSERT INTO intelligence_reports(
+      country_code,target_type,target_id,observed_country,unit_type,quantity,x,y,
+      first_seen_at,last_seen_at,expires_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(country_code,target_type,target_id) DO UPDATE SET
+      observed_country=excluded.observed_country,
+      unit_type=excluded.unit_type,
+      quantity=excluded.quantity,
+      x=excluded.x,
+      y=excluded.y,
+      last_seen_at=excluded.last_seen_at,
+      expires_at=excluded.expires_at
+  `);
+  const reports = players.flatMap(player =>
+    collectIntelligenceReports(player.country_code, units, fleetPositions, now)
+  );
+  const transaction = db.transaction(() => {
+    for (const report of reports) {
+      upsert.run(
+        report.country_code, report.target_type, report.target_id,
+        report.observed_country, report.unit_type, report.quantity,
+        report.x, report.y, now, now, now + 30 * 60 * 1000
+      );
+    }
+    db.prepare("DELETE FROM intelligence_reports WHERE expires_at<=?").run(now);
+  });
+  transaction();
+  return db.prepare("SELECT * FROM intelligence_reports WHERE expires_at>? ORDER BY last_seen_at DESC LIMIT 500").all(now);
+}
+
 function getSnapshot() {
   const world = db.prepare("SELECT food,wood,stone,gold,last_tick_at FROM world WHERE world_id=1").get();
   const players = db.prepare("SELECT player_id,country_code,created_at FROM players ORDER BY created_at").all();
@@ -1565,11 +1612,12 @@ function getSnapshot() {
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
   const fleetPositions=fleets.map(fleet=>({fleetId:fleet.id,countryCode:fleet.country_code,shipType:fleet.ship_type,quantity:fleet.quantity,...(fleetPosition(fleet)||{})}));
+  const intelligenceReports = refreshIntelligenceReports(units, fleetPositions, players);
   const navalOrders=db.prepare("SELECT * FROM naval_orders WHERE status='sailing' ORDER BY started_at").all();
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, intelligenceReports, relations, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
