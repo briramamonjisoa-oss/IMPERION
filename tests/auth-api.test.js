@@ -371,6 +371,73 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(pong.type, "pong");
   heartbeatSocket.close();
 
+  // Capitulation keeps the defeated capital, cedes the other provinces and disarms the country.
+  const capitulationDb = new Database(path.join(tempDir, "test.sqlite"));
+  capitulationDb.prepare("UPDATE diplomacy SET status='ended' WHERE relation IN ('peace','capitulation') AND ((from_country='FR' AND to_country='US') OR (from_country='US' AND to_country='FR'))").run();
+  capitulationDb.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+    .run("cap-fr-capital","FR",Date.now());
+  capitulationDb.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+    .run("cap-fr-front","FR",Date.now());
+  capitulationDb.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+    .run("cap-us-land","US",Date.now());
+  capitulationDb.prepare("INSERT OR REPLACE INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run("cap-fr-capital-city","FR","cap-fr-capital","Paris test",1000,2,70,"Antiquité",1,Date.now());
+  capitulationDb.prepare("INSERT OR REPLACE INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run("cap-fr-front-city","FR","cap-fr-front","Front test",500,1,55,"Antiquité",2,Date.now());
+  capitulationDb.prepare("INSERT INTO buildings(id,country_code,building_type,territory_id,level,durability,created_at) VALUES(?,?,?,?,?,?,?)")
+    .run("cap-fr-front-fort","FR","palisade","cap-fr-front",1,100,Date.now());
+  capitulationDb.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+    .run("cap-fr-garrison","cap-fr-front","FR","infantry",15,Date.now());
+  capitulationDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run("cap-fr-army","FR","infantry",10,0,0,80,Date.now());
+  capitulationDb.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run("cap-us-army","US","infantry",20,1,1,90,Date.now());
+  capitulationDb.prepare("INSERT INTO battles(id,attacker_group_id,defender_group_id,attacker_country,defender_country,territory_id,x,y,status,started_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run("cap-fr-battle","cap-fr-army","cap-us-army","FR","US","cap-fr-front",0,0,"active",Date.now());
+  capitulationDb.prepare("INSERT INTO battle_group_orders(group_id,battle_id,country_code,order_type,updated_at) VALUES(?,?,?,?,?)")
+    .run("cap-fr-army","cap-fr-battle","FR","attack",Date.now());
+  capitulationDb.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?,?,?)")
+    .run("cap-fr-us-war","FR","US","war","active",Date.now());
+  capitulationDb.close();
+
+  const surrenderProposal = await post("/api/diplomacy", {
+    targetCountry: "US",
+    relation: "capitulation"
+  }, account.token);
+  assert.equal(surrenderProposal.status, 202);
+  const surrenderProposalBody = await surrenderProposal.json();
+  const surrenderDecision = await post("/api/diplomacy/resolve", {
+    proposalId: surrenderProposalBody.proposalId,
+    accept: true
+  }, rivalGuest.token);
+  assert.equal(surrenderDecision.status, 200);
+  const afterCapitulation = new Database(path.join(tempDir, "test.sqlite"));
+  assert.equal(afterCapitulation.prepare("SELECT owner_country FROM territory_control WHERE territory_id='cap-fr-capital'").get().owner_country, "FR");
+  assert.equal(afterCapitulation.prepare("SELECT owner_country FROM territory_control WHERE territory_id='cap-fr-front'").get().owner_country, "US");
+  assert.equal(afterCapitulation.prepare("SELECT country_code FROM cities WHERE id='cap-fr-front-city'").get().country_code, "US");
+  assert.equal(afterCapitulation.prepare("SELECT country_code FROM buildings WHERE id='cap-fr-front-fort'").get().country_code, "US");
+  assert.equal(afterCapitulation.prepare("SELECT COUNT(*) AS n FROM unit_groups WHERE country_code='FR'").get().n, 0);
+  assert.equal(afterCapitulation.prepare("SELECT COUNT(*) AS n FROM garrisons WHERE owner_country='FR'").get().n, 0);
+  assert.equal(afterCapitulation.prepare("SELECT status FROM battles WHERE id='cap-fr-battle'").get().status, "resolved");
+  assert.equal(afterCapitulation.prepare("SELECT COUNT(*) AS n FROM battle_group_orders WHERE country_code='FR'").get().n, 0);
+  const protectorate = afterCapitulation.prepare("SELECT * FROM diplomacy WHERE id=?").get(surrenderProposalBody.proposalId);
+  assert.equal(protectorate.relation, "capitulation");
+  assert.equal(protectorate.status, "active");
+  assert.ok(protectorate.expires_at > Date.now());
+  assert.ok(afterCapitulation.prepare("SELECT 1 FROM events WHERE type='country.capitulated'").get());
+  afterCapitulation.close();
+
+  const blockedProtectorateRecruitment = await post("/api/recruit", {
+    unitType: "infantry",
+    quantity: 1
+  }, account.token);
+  assert.equal(blockedProtectorateRecruitment.status, 403);
+  const blockedProtectorateWar = await post("/api/diplomacy", {
+    targetCountry: "DE",
+    relation: "war"
+  }, account.token);
+  assert.equal(blockedProtectorateWar.status, 409);
+
   const secondClaim = await post("/api/claim-country", { countryCode: "DE" }, account.token);
   assert.equal(secondClaim.status, 409);
 
