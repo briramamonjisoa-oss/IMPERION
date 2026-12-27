@@ -679,13 +679,13 @@ namespace Imperion.Client
                 true);
         }
 
-        public Task<string> DispatchMilitaryConvoyAsync(string originCityId, string destinationTerritoryId, int amount, string escortGroupId = null)
+        public Task<string> DispatchMilitaryConvoyAsync(string originCityId, string destinationTerritoryId, int amount, string escortGroupId = null, string cargoType = "food")
         {
             EnsureSession();
             return SendAsync(
                 UnityWebRequest.kHttpVerbPOST,
                 "/api/military-convoy",
-                JsonUtility.ToJson(new MilitaryConvoyRequest { originCityId = originCityId, destinationTerritoryId = destinationTerritoryId, amount = amount, escortGroupId = escortGroupId }),
+                JsonUtility.ToJson(new MilitaryConvoyRequest { originCityId = originCityId, destinationTerritoryId = destinationTerritoryId, amount = amount, escortGroupId = escortGroupId, cargoType = cargoType }),
                 true);
         }
 
@@ -776,7 +776,7 @@ namespace Imperion.Client
         [Serializable] private sealed class RecruitmentRequest { public string unitType; public int quantity; }
         [Serializable] private sealed class ResearchRequest { public string techId; }
         [Serializable] private sealed class ConstructionRequest { public string buildingType; public string territoryId; }
-        [Serializable] private sealed class MilitaryConvoyRequest { public string originCityId; public string destinationTerritoryId; public int amount; public string escortGroupId; }
+        [Serializable] private sealed class MilitaryConvoyRequest { public string originCityId; public string destinationTerritoryId; public int amount; public string escortGroupId; public string cargoType; }
         [Serializable] private sealed class ConstructionWorkersRequest { public string groupId; public string constructionId; public string action; }
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
         [Serializable] private sealed class ArmyCreateRequest { public string name; public string[] divisionIds; }
