@@ -1443,7 +1443,7 @@ function advanceWorld() {
   const activeConvoys=db.prepare("SELECT * FROM military_convoys WHERE status='in_transit'").all();
   for(const convoy of activeConvoys){
     const progress=convoyProgress(convoy.dispatched_at,convoy.arrives_at,timestamp);
-    const enemyGroups=db.prepare("SELECT * FROM unit_groups WHERE country_code<>? AND quantity>0").all(convoy.country_code);
+    const enemyGroups=db.prepare("SELECT * FROM unit_groups g WHERE g.country_code<>? AND g.quantity>0 AND NOT EXISTS(SELECT 1 FROM battles b WHERE b.status='active' AND (b.attacker_group_id=g.id OR b.defender_group_id=g.id))").all(convoy.country_code);
     const escort=convoy.escort_group_id?db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(convoy.escort_group_id,convoy.country_code):null;
     if(escort){
       const x=convoy.start_x+(convoy.end_x-convoy.start_x)*progress;
@@ -3193,16 +3193,17 @@ const server = http.createServer((req, res) => {
         const destinationId=String(input.destinationTerritoryId||"");
         const destination=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(destinationId,owner?.country_code);
         const amount=Number(input.amount);
+        const originCenter=origin?provinceCenter(origin.territory_id):null;
         const escortGroupId=String(input.escortGroupId||"");
         const escortGroup=escortGroupId?db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(escortGroupId,owner?.country_code):null;
         if(escortGroupId&&!escortGroup)return json(res,403,{error:"Groupe d'escorte introuvable ou non autorisé."});
-        if(escortGroupId&&(!origin||!escortGroup||Math.hypot(escortGroup.x-provinceCenter(origin.territory_id).x,escortGroup.y-provinceCenter(origin.territory_id).y)>2.5))
+        if(escortGroupId&&(!originCenter||!escortGroup||Math.hypot(escortGroup.x-originCenter.x,escortGroup.y-originCenter.y)>2.5))
           return json(res,409,{error:"Le groupe d'escorte doit rejoindre la ville de départ."});
         if(escortGroupId&&(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(escortGroupId,escortGroupId)||db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(escortGroupId)||db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(escortGroupId)||db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(escortGroupId)))
           return json(res,409,{error:"Ce groupe est déjà engagé, en déplacement, au travail ou affecté à un autre convoi."});
         if(!owner||!origin||!destination||!Number.isInteger(amount)||amount<10||amount>100000)
           return json(res,400,{error:"Convoi invalide : choisissez une ville de départ, une province alliée et une cargaison de 10 à 100 000 unités."});
-        const start=provinceCenter(origin.territory_id),end=provinceCenter(destinationId);
+        const start=originCenter,end=provinceCenter(destinationId);
         if(!start||!end)return json(res,400,{error:"Coordonnées de route indisponibles pour cette province."});
         if(origin.territory_id===destinationId)return json(res,400,{error:"Le convoi doit rejoindre une autre province."});
         ensureEconomy(owner.country_code);
