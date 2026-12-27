@@ -19,7 +19,7 @@ const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-ma
 const { selectAIDefenseBuilding } = require("./ai-defense");
 const { calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
-const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch } = require("./research");
+const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -962,7 +962,8 @@ function advanceAI(timestamp) {
     if (!db.prepare("SELECT 1 FROM country_research WHERE country_code=? AND completed=0").get(ai.country_code)) {
       const completedTechIds = getCompletedTechIds(ai.country_code);
       const currentEconomy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
-      const candidate = selectAffordableResearch(completedTechIds, currentEconomy || {});
+      const aiAtWar = Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND (from_country=? OR to_country=?) LIMIT 1").get(ai.country_code, ai.country_code));
+      const candidate = selectAIResearch(completedTechIds, currentEconomy || {}, ai.personality, aiAtWar);
       if (candidate) {
         const researchId = crypto.randomUUID();
         db.transaction(() => {
