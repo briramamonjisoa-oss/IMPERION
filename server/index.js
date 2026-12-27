@@ -225,6 +225,28 @@ db.exec(`
     escort_fleet_id TEXT,
     escort_quantity INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS military_convoys (
+    id TEXT PRIMARY KEY,
+    country_code TEXT NOT NULL,
+    origin_city_id TEXT NOT NULL,
+    destination_territory_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    start_x REAL NOT NULL,
+    start_y REAL NOT NULL,
+    end_x REAL NOT NULL,
+    end_y REAL NOT NULL,
+    dispatched_at INTEGER NOT NULL,
+    arrives_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'in_transit',
+    resolved_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS territory_supply (
+    territory_id TEXT NOT NULL,
+    country_code TEXT NOT NULL,
+    food INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(territory_id,country_code)
+  );
   CREATE TABLE IF NOT EXISTS naval_fleets (
     id TEXT PRIMARY KEY,
     country_code TEXT NOT NULL,
