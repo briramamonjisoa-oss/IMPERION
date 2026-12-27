@@ -2203,12 +2203,7 @@ function getSnapshot() {
   const divisions=db.prepare("SELECT d.*,COUNT(m.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers,AVG(f.center_x) AS center_x,AVG(f.center_y) AS center_y,am.army_id,a.name AS army_name FROM military_divisions d LEFT JOIN military_division_members m ON m.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers,AVG(ug.x) AS center_x,AVG(ug.y) AS center_y FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=m.formation_id LEFT JOIN military_army_members am ON am.division_id=d.id LEFT JOIN military_armies a ON a.id=am.army_id GROUP BY d.id ORDER BY d.created_at").all();
   const armies=db.prepare("SELECT a.*,COUNT(am.division_id) AS division_count,COALESCE(SUM(d.formation_count),0) AS formation_count,COALESCE(SUM(d.group_count),0) AS group_count,COALESCE(SUM(d.total_soldiers),0) AS total_soldiers,AVG(d.center_x) AS center_x,AVG(d.center_y) AS center_y FROM military_armies a LEFT JOIN military_army_members am ON am.army_id=a.id LEFT JOIN (SELECT d.id,COUNT(dm.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers,AVG(f.center_x) AS center_x,AVG(f.center_y) AS center_y FROM military_divisions d LEFT JOIN military_division_members dm ON dm.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers,AVG(ug.x) AS center_x,AVG(ug.y) AS center_y FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=dm.formation_id GROUP BY d.id) d ON d.id=am.division_id GROUP BY a.id ORDER BY a.created_at").all();
   const armyGenerals=db.prepare("SELECT * FROM military_army_generals ORDER BY created_at").all();
-  const militaryOperations=db.prepare("SELECT * FROM military_operations ORDER BY created_at DESC").all().map(operation=>{
-    const territory=territories.find(item=>item.territory_id===operation.target_territory_id);
-    const achieved=territory&&territory.owner_country===operation.country_code;
-    if(achieved&&operation.status==='in_progress')db.prepare("UPDATE military_operations SET status='completed',progress=100,completed_at=? WHERE id=? AND status='in_progress'").run(Date.now(),operation.id);
-    return {...operation,status:achieved?'completed':operation.status,progress:achieved?100:operation.progress};
-  });
+
   const divisionGenerals=db.prepare("SELECT * FROM military_division_generals ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
   const research=db.prepare("SELECT * FROM country_research ORDER BY started_at").all();
@@ -2228,6 +2223,12 @@ function getSnapshot() {
 
   const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
   const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
+  const militaryOperations=db.prepare("SELECT * FROM military_operations ORDER BY created_at DESC").all().map(operation=>{
+    const territory=territories.find(item=>item.territory_id===operation.target_territory_id);
+    const achieved=territory&&territory.owner_country===operation.country_code;
+    if(achieved&&operation.status==='in_progress')db.prepare("UPDATE military_operations SET status='completed',progress=100,completed_at=? WHERE id=? AND status='in_progress'").run(Date.now(),operation.id);
+    return {...operation,status:achieved?'completed':operation.status,progress:achieved?100:operation.progress};
+  });
   const warGoals = db.prepare("SELECT * FROM war_goals WHERE status!='cancelled' ORDER BY created_at DESC").all().map(goal => {
     const result = calculateWarGoalProgress(goal, { territories, units });
     if (goal.status === "active" && result.status === "achieved") {
