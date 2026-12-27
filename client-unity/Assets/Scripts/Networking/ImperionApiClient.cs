@@ -24,6 +24,7 @@ namespace Imperion.Client
         private bool worldSyncStarted;
         [SerializeField] private string baseUrl = "http://127.0.0.1:8787";
 
+        public string BaseUrl => baseUrl.TrimEnd('/');
         public string SessionToken { get; private set; }
         public string PlayerId { get; private set; }
         public string ClaimedCountryCode { get; private set; }
