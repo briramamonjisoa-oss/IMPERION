@@ -93,3 +93,25 @@ test("army splitting is server-authoritative, preserves morale and blocks unsafe
   assert.match(hud, /SplitSelectedArmyAsync/);
   assert.match(hud, /Créer un groupe/);
 });
+
+
+test("army regrouping is server-authoritative and exposed for nearby compatible groups in Unity", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /url\.pathname === "\/api\/unit-merge"/);
+  assert.match(server, /target\.unit_type !== source\.unit_type/);
+  assert.match(server, /distance > 1/);
+  assert.match(server, /battles WHERE status='active'/);
+  assert.match(server, /unit_orders WHERE group_id=\? AND status='moving'/);
+  assert.match(server, /worker_orders WHERE group_id=\? AND status='gathering'/);
+  assert.match(server, /military_convoys WHERE escort_group_id=\? AND status='in_transit'/);
+  assert.match(server, /const morale=\(target\.morale\*target\.quantity\+source\.morale\*source\.quantity\)\/total/);
+  assert.match(server, /unit\.groups_merged/);
+  assert.match(api, /MergeUnitGroupsAsync/);
+  assert.match(api, /\/api\/unit-merge/);
+  assert.match(hud, /currentUnitGroups/);
+  assert.match(hud, /selectedGroupX/);
+  assert.match(hud, /Regrouper /);
+  assert.match(hud, /MergeSelectedArmiesAsync/);
+});
