@@ -70,7 +70,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Let AI evaluate player diplomacy proposals using its personality and shared-enemy context.
 - [x] Let AI prioritize city fortifications during war.
 - [x] Add autonomous AI land offensives, target selection, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment, and province target scoring based on garrisons and fortifications.
-- [x] Add authenticated strategic war objectives: capture an enemy-controlled province or eliminate the enemy's field army; calculate objective progress from authoritative territory and unit state, record victory events, and expose each country's objectives only to that country's command interface.
+- [x] Add authenticated strategic war objectives: capture an enemy-controlled province or eliminate the enemy's field army; calculate objective progress from authoritative territory and unit state, record victory events, expose each country's objectives only to that country's command interface, and allow the issuing country to cancel active objectives.
 - [ ] Expand tactical battlefield decisions and additional strategic war goals.
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 - [x] Add intercity road construction with distance-based resource costs and completion timers.
