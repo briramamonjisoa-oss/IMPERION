@@ -564,8 +564,8 @@ function urbanBuildingGarrisonProfile(type){
     stone_wall:{capacity:20,allowed:["infantry"],powerMultiplier:1.2,archerDamage:0},
     curtain_wall:{capacity:24,allowed:["infantry"],powerMultiplier:1.25,archerDamage:0},
     gatehouse:{capacity:16,allowed:["infantry"],powerMultiplier:1.3,archerDamage:0},
-    fortress:{capacity:50,allowed:["infantry","archer","cavalry","scout"],powerMultiplier:1.25,archerDamage:2},
-    bastion:{capacity:24,allowed:["infantry","archer"],powerMultiplier:1.3,archerDamage:4}
+    fortress:{capacity:50,allowed:["infantry","archer","cavalry","scout","knight","musket"],powerMultiplier:1.25,archerDamage:2},
+    bastion:{capacity:24,allowed:["infantry","archer","musket"],powerMultiplier:1.3,archerDamage:4}
   };
   return profiles[type]||{capacity:0,allowed:[],powerMultiplier:1,archerDamage:0};
 }
@@ -960,13 +960,23 @@ function advanceAI(timestamp) {
     const personality=ai.personality||"balanced";
     const enemyFortified=atWar&&db.prepare("SELECT 1 FROM buildings b JOIN diplomacy d ON d.status='active' AND d.relation='war' AND ((d.from_country=? AND d.to_country=b.country_code) OR (d.to_country=? AND d.from_country=b.country_code)) WHERE b.durability>0 AND b.building_type IN ('palisade','stone_wall','curtain_wall','gatehouse','bastion','fortress') LIMIT 1")
       .get(ai.country_code,ai.country_code);
-    const canProduceSiege=aiCompletedTechIds.includes("iron_working")&&economy.food>=100&&economy.wood>=100&&economy.iron>=80&&economy.gold>=50;
-    const preferredUnit=atWar&&enemyFortified&&canProduceSiege&&(armyCounts.siege||0)<2?"siege":
+    const canAffordUnit = type => Object.entries(UNITS[type].cost).every(([resource, cost]) => economy[resource] >= cost);
+    const advancedMilitaryCandidates = [];
+    if (atWar && enemyFortified && aiCompletedTechIds.includes("mechanical_engineering") && canAffordUnit("trebuchet") && (armyCounts.trebuchet || 0) < 2)
+      advancedMilitaryCandidates.push("trebuchet");
+    if (personality === "military" && aiCompletedTechIds.includes("feudal_organization") && canAffordUnit("knight"))
+      advancedMilitaryCandidates.push("knight");
+    if (personality === "industrial" && aiCompletedTechIds.includes("motorization") && canAffordUnit("tank"))
+      advancedMilitaryCandidates.push("tank");
+    if (personality === "industrial" && aiCompletedTechIds.includes("industrial_chemistry") && canAffordUnit("musket"))
+      advancedMilitaryCandidates.push("musket");
+    const preferredUnit=advancedMilitaryCandidates[0] ||
+      atWar&&enemyFortified&&aiCompletedTechIds.includes("iron_working")&&canAffordUnit("siege")&&(armyCounts.siege||0)<2?"siege":
       atWar&&personality==="military"&&economy.gold>=100?"cavalry":
       personality==="industrial"&&economy.wood>=100?"archer":
       personality==="balanced"&&economy.wood>=80?"archer":"infantry";
     const unitSpec=UNITS[preferredUnit];
-    const unitTarget=preferredUnit==="siege"?2:atWar?24:12;
+    const unitTarget=["siege","trebuchet"].includes(preferredUnit)?2:atWar?24:12;
     const preferredCount=armyCounts[preferredUnit]||0;
     const affordableCount=Math.min(3,unitTarget-preferredCount,
       ...Object.entries(unitSpec.cost).map(([resource,cost])=>Math.floor(economy[resource]/cost)));
