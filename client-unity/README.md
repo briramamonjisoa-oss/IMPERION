@@ -18,7 +18,8 @@ The server exposes `GET /api/map/countries`, a read-only simplified outline feed
 - receive authenticated, country-filtered world snapshots over WebSocket, with five-second HTTP polling as a reconnect fallback;
 - send validated world-map movement orders and street-intersection movement orders during city battles;
 - recruit military units and start construction;
-- assign and stop villager groups on active construction sites.
+- assign and stop villager groups on active construction sites;
+- start national research from the in-game seven-era technology panel, with server-validated prerequisites, resource costs and completion.
 
 The client sends commands only. Country ownership, account identity, resources, movement, construction and combat outcomes remain server-authoritative.
 
@@ -38,5 +39,5 @@ For LAN play, start the server on the host PC with `HOST=0.0.0.0` and `PORT=8787
 - This is a networking foundation, not a finished Unity game.
 - The session token is persisted in PlayerPrefs for convenience; it is not protected by an operating-system credential vault and should not be treated as secure storage on shared devices.
 - The world snapshot is returned as JSON text so the Unity presentation layer can use the authoritative server schema without inventing client-side game state.
-- Authenticated WebSocket streaming is the primary synchronization path; five-second HTTP polling is retained as a fallback when the socket is unavailable. Deeper city management (upgrades, happiness and housing controls), richer production controls, production deployment, and security hardening remain open milestones. The current Unity scripts and startup scene have not yet been compiled or play-tested in the Unity Editor.
+- Authenticated WebSocket streaming is the primary synchronization path; five-second HTTP polling is retained as a fallback when the socket is unavailable. Deeper city management (upgrades, happiness and housing controls), expanded era-specific production chains, AI research decisions, additional technology unlocks, production deployment, and security hardening remain open milestones. The current Unity scripts and startup scene have not yet been compiled or play-tested in the Unity Editor.
 - For a remote server, use HTTPS. Do not expose the local development server directly to the public internet.
