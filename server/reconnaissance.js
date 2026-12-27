@@ -103,6 +103,8 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     structures: visibleStructures,
     fleetPositions,
     fleets: (snapshot.fleets || []).filter(fleet => visibleFleetIds.has(fleet.id)),
+    airWings: (snapshot.airWings || []).filter(wing => wing.country_code === countryCode),
+    airOrders: (snapshot.airOrders || []).filter(order => order.country_code === countryCode),
     navalOrders: (snapshot.navalOrders || []).filter(order => ownFleetIds.has(order.fleet_id)),
     navalBattles: (snapshot.navalBattles || []).filter(battle =>
       battle.attacker_country === countryCode || battle.defender_country === countryCode ||
