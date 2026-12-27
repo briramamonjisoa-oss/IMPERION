@@ -71,6 +71,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Let AI prioritize city fortifications during war.
 - [x] Add autonomous AI land offensives, target selection, tactical retreats, frontier reinforcement, capital defense, regrouping, and coordinated target assignment, and province target scoring based on garrisons and fortifications.
 - [x] Add authenticated strategic war objectives: capture an enemy-controlled province or eliminate the enemy's field army; calculate objective progress from authoritative territory and unit state, record victory events, expose each country's objectives only to that country's command interface, and allow the issuing country to cancel active objectives.
+- [x] Add negotiated peace proposals between player countries and AI governments, AI acceptance based on military balance/personality, 24-hour ceasefire treaties, expiry handling, and server-side prevention of renewed war while a treaty remains active; expose proposals and treaty status in Unity.
 - [ ] Expand tactical battlefield decisions and additional strategic war goals.
 - [x] Add city founding from a provincial town center, population growth, prosperity, and urban tiers (city visuals and complete urban economy remain TODO).
 - [x] Add intercity road construction with distance-based resource costs and completion timers.
