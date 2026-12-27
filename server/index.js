@@ -22,6 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
+const { calculateCityCaptureImpact } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1768,8 +1769,22 @@ function advanceWorld() {
           if(battle.territory_id){
             db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
               .run(battle.attacker_country,timestamp,battle.territory_id,battle.defender_country);
-            db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-15) WHERE territory_id=? AND country_code=?")
-              .run(battle.attacker_country,battle.territory_id,battle.defender_country);
+            const capturedCity=db.prepare("SELECT * FROM cities WHERE territory_id=? AND country_code=?").get(battle.territory_id,battle.defender_country);
+            if(capturedCity){
+              const defenderCapital=db.prepare("SELECT id FROM cities WHERE country_code=? ORDER BY founded_at ASC,id ASC LIMIT 1").get(battle.defender_country);
+              const isCapital=defenderCapital?.id===capturedCity.id;
+              const impact=calculateCityCaptureImpact(capturedCity.population,capturedCity.prosperity,isCapital);
+              db.prepare("UPDATE cities SET country_code=?,population=?,prosperity=? WHERE id=?")
+                .run(battle.attacker_country,impact.remainingPopulation,impact.remainingProsperity,capturedCity.id);
+              db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.captured',?,?)")
+                .run(JSON.stringify({cityId:capturedCity.id,cityName:capturedCity.name,territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,isCapital,displacedPopulation:impact.displacedPopulation,remainingPopulation:impact.remainingPopulation,prosperity:impact.remainingProsperity}),timestamp);
+              if(isCapital){
+                db.prepare("UPDATE country_population SET happiness=MAX(10,happiness-?) WHERE country_code=?")
+                  .run(impact.nationalHappinessLoss,battle.defender_country);
+                db.prepare("INSERT INTO events(type,payload,created_at) VALUES('capital.captured',?,?)")
+                  .run(JSON.stringify({cityId:capturedCity.id,cityName:capturedCity.name,territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,happinessLoss:impact.nationalHappinessLoss}),timestamp);
+              }
+            }
             db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-20) WHERE territory_id=? AND country_code=?")
               .run(battle.attacker_country,battle.territory_id,battle.defender_country);
             const abandoned=db.prepare("SELECT id,unit_type,quantity FROM garrisons WHERE territory_id=? AND owner_country=?").all(battle.territory_id,battle.defender_country);
