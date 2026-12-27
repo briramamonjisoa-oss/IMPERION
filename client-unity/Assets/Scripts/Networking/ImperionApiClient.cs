@@ -275,6 +275,37 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> BuildAirWingAsync(string cityId, string aircraftType, int quantity)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/air/build",
+                JsonUtility.ToJson(new AirWingBuildRequest
+                {
+                    cityId = cityId,
+                    aircraftType = aircraftType,
+                    quantity = quantity
+                }),
+                true);
+        }
+
+        public Task<string> SendAirMissionAsync(string wingId, string mission, string targetType, string targetId)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/air/mission",
+                JsonUtility.ToJson(new AirMissionRequest
+                {
+                    wingId = wingId,
+                    mission = mission,
+                    targetType = targetType,
+                    targetId = targetId
+                }),
+                true);
+        }
+
         public Task<string> BuildNavalFleetAsync(string cityId, string shipType, int quantity)
         {
             EnsureSession();
@@ -623,6 +654,8 @@ namespace Imperion.Client
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
         [Serializable] private sealed class UrbanMoveRequest { public string battleId; public string groupId; public string targetNodeId; }
         [Serializable] private sealed class BattleReinforceRequest { public string battleId; public string groupId; }
+        [Serializable] private sealed class AirWingBuildRequest { public string cityId; public string aircraftType; public int quantity; }
+        [Serializable] private sealed class AirMissionRequest { public string wingId; public string mission; public string targetType; public string targetId; }
         [Serializable] private sealed class NavalFleetBuildRequest { public string cityId; public string shipType; public int quantity; }
         [Serializable] private sealed class NavalInterceptRequest { public string attackerFleetId; public string defenderFleetId; }
         [Serializable] private sealed class NavalBattleCommandRequest { public string battleId; public string fleetId; public string stance; }
