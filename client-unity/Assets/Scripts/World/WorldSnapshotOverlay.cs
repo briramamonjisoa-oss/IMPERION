@@ -1060,6 +1060,16 @@ namespace Imperion.Client
             }
         }
 
+        private static string FormatRemainingTime(long expiry)
+        {
+            long remainingMs = Math.Max(0L, expiry - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            long totalMinutes = remainingMs / 60000L;
+            if (totalMinutes < 60) return "expire dans " + totalMinutes + " min";
+            long hours = totalMinutes / 60L;
+            long minutes = totalMinutes % 60L;
+            return "expire dans " + hours + " h " + minutes + " min";
+        }
+
         private static string FormatReportAge(long timestamp)
         {
             if (timestamp <= 0) return "inconnue";
@@ -1124,7 +1134,7 @@ namespace Imperion.Client
                     string otherCountry = treaty.from_country == countryCode.Trim().ToUpperInvariant()
                         ? treaty.to_country : treaty.from_country;
                     string remaining = treaty.expires_at > 0
-                        ? FormatReportAge(treaty.expires_at - (24L * 60L * 60L * 1000L)) + " (expire dans 24 h)"
+                        ? FormatRemainingTime(treaty.expires_at)
                         : "actif";
                     GUILayout.Label("PAIX · " + otherCountry + " · " + remaining);
                 }
