@@ -19,7 +19,7 @@ const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-ma
 const { selectAIDefenseBuilding } = require("./ai-defense");
 const { calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
-const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra } = require("./research");
+const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -957,7 +957,24 @@ function advanceAI(timestamp) {
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('ai.naval_fleet_built',?,?)").run(JSON.stringify({countryCode:ai.country_code,cityId:navalCity.id,fleetId:id}),timestampNow);
       }
     }
-        db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
+        // AI nations use the same persistent research queue as human-controlled countries.
+    if (!db.prepare("SELECT 1 FROM country_research WHERE country_code=? AND completed=0").get(ai.country_code)) {
+      const completedTechIds = getCompletedTechIds(ai.country_code);
+      const currentEconomy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(ai.country_code);
+      const candidate = selectAffordableResearch(completedTechIds, currentEconomy || {});
+      if (candidate) {
+        const researchId = crypto.randomUUID();
+        db.transaction(() => {
+          for (const [resource, cost] of Object.entries(candidate.cost))
+            db.prepare("UPDATE country_economy SET " + resource + "=" + resource + "-? WHERE country_code=?").run(cost, ai.country_code);
+          db.prepare("INSERT INTO country_research(id,country_code,tech_id,started_at,completes_at) VALUES(?,?,?,?,?)")
+            .run(researchId, ai.country_code, candidate.id, timestampNow, timestampNow + candidate.durationSeconds * 1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('research.ai_started',?,?)")
+            .run(JSON.stringify({ countryCode: ai.country_code, techId: candidate.id, name: candidate.name, completesAt: timestampNow + candidate.durationSeconds * 1000 }), timestampNow);
+        })();
+      }
+    }
+    db.prepare("UPDATE ai_countries SET last_action_at=? WHERE country_code=?").run(timestampNow,ai.country_code);
   }
 }
 function applyCapitulation(fromCountry, toCountry, now, proposalId) {
@@ -1575,7 +1592,7 @@ function advanceWorld() {
     else db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,created_at) VALUES(?,?,?,?,?)").run(crypto.randomUUID(),order.country_code,order.unit_type,order.quantity,timestamp);
     db.prepare("UPDATE recruitment SET completed=1 WHERE id=?").run(order.id);
   }
-  for (const player of db.prepare("SELECT country_code FROM players").all()) {
+  for (const player of db.prepare("SELECT country_code FROM players UNION SELECT country_code FROM ai_countries").all()) {
     ensureEconomy(player.country_code);
     ensurePopulation(player.country_code);
     const population=db.prepare("SELECT * FROM country_population WHERE country_code=?").get(player.country_code);
