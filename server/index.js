@@ -1686,7 +1686,8 @@ function advanceWorld() {
     const {attackerFactor:attackerTacticFactor,defenderFactor:defenderTacticFactor,attackerCasualtyFactor,defenderCasualtyFactor}=calculateTacticFactors({attackerTactic,defenderTactic,attackerSpecial,defenderSpecial});
     const getGeneralBonus=(groupId)=>{
       const general=db.prepare("SELECT g.specialty,g.level,g.command_rating FROM military_formation_members m JOIN military_generals g ON g.formation_id=m.formation_id WHERE m.group_id=?").get(groupId)
-        || db.prepare("SELECT g.specialty,g.level,g.command_rating FROM military_formation_members fm JOIN military_division_members dm ON dm.formation_id=fm.formation_id JOIN military_division_generals g ON g.division_id=dm.division_id WHERE fm.group_id=?").get(groupId);
+        || db.prepare("SELECT g.specialty,g.level,g.command_rating FROM military_formation_members fm JOIN military_division_members dm ON dm.formation_id=fm.formation_id JOIN military_division_generals g ON g.division_id=dm.division_id WHERE fm.group_id=?").get(groupId)
+        || db.prepare("SELECT g.specialty,g.level,g.command_rating FROM military_formation_members fm JOIN military_division_members dm ON dm.formation_id=fm.formation_id JOIN military_army_members am ON am.division_id=dm.division_id JOIN military_army_generals g ON g.army_id=am.army_id WHERE fm.group_id=?").get(groupId);
       if(!general)return {attack:1,defense:1,casualty:1};
       const rating=Math.max(1,Math.min(5,Number(general.command_rating)||1));
       const level=Math.max(1,Number(general.level)||1);
