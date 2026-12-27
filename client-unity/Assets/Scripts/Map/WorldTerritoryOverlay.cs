@@ -37,6 +37,7 @@ namespace Imperion.Client
             public Construction[] construction;
             public MilitaryConvoy[] militaryConvoys;
             public TerritorySupply[] territorySupply;
+            public UnitGroup[] units;
         }
         [Serializable] private sealed class City { public string id; public string country_code; public string territory_id; public string name; public int population; public int level; public int prosperity; public string era; }
         [Serializable] private sealed class Garrison { public string territory_id; public string owner_country; public string unit_type; public int quantity; }
@@ -45,6 +46,7 @@ namespace Imperion.Client
         [Serializable] private sealed class Construction { public string id; public string country_code; public string building_type; public string territory_id; public bool completed; public float progress; }
         [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public string destination_territory_id; public int amount; public string status; public long arrives_at; }
         [Serializable] private sealed class TerritorySupply { public string territory_id; public string country_code; public int food; }
+        [Serializable] private sealed class UnitGroup { public string id; public string country_code; public string unit_type; public int quantity; public float x; public float y; }
 
         [Header("Data")]
         [SerializeField] private string endpoint = "http://127.0.0.1:8787/api/map/territories";
@@ -62,6 +64,8 @@ namespace Imperion.Client
         private readonly List<Garrison> selectedGarrisons = new List<Garrison>();
         private readonly List<City> ownedCities = new List<City>();
         private readonly List<MilitaryConvoy> selectedConvoys = new List<MilitaryConvoy>();
+        private readonly List<UnitGroup> availableEscortGroups = new List<UnitGroup>();
+        private int selectedEscortGroupIndex;
         private int selectedOriginCityIndex;
         private string convoyAmountInput = "500";
         private ImperionApiClient api;
@@ -282,8 +286,6 @@ namespace Imperion.Client
 
                 selectedGarrisons.Clear();
                 ownedCities.Clear();
-                if (snapshot.territorySupply != null) foreach (TerritorySupply stock in snapshot.territorySupply)
-                    if (stock != null && stock.country_code == (api != null ? api.ClaimedCountryCode : null) && stock.territory_id == feature.id && stock.food > 0) lines.Add("Réserve avancée : " + stock.food.ToString("N0") + " nourriture");
                 if (snapshot.cities != null) foreach (City city in snapshot.cities)
                     if (city != null && city.country_code == (api != null ? api.ClaimedCountryCode : null) && !string.IsNullOrEmpty(city.id)) ownedCities.Add(city);
                 if (selectedOriginCityIndex >= ownedCities.Count) selectedOriginCityIndex = 0;
@@ -291,6 +293,12 @@ namespace Imperion.Client
                 if (snapshot.militaryConvoys != null) foreach (MilitaryConvoy convoy in snapshot.militaryConvoys)
                     if (convoy != null && convoy.country_code == (api != null ? api.ClaimedCountryCode : null) && convoy.destination_territory_id == feature.id) selectedConvoys.Add(convoy);
                 List<string> lines = new List<string>();
+                if (snapshot.territorySupply != null) foreach (TerritorySupply stock in snapshot.territorySupply)
+                    if (stock != null && stock.country_code == (api != null ? api.ClaimedCountryCode : null) && stock.territory_id == feature.id && stock.food > 0) lines.Add("Réserve avancée : " + stock.food.ToString("N0") + " nourriture");
+                availableEscortGroups.Clear();
+                if (snapshot.units != null) foreach (UnitGroup group in snapshot.units)
+                    if (group != null && group.country_code == (api != null ? api.ClaimedCountryCode : null) && group.quantity > 0) availableEscortGroups.Add(group);
+                if (selectedEscortGroupIndex >= availableEscortGroups.Count) selectedEscortGroupIndex = 0;
                 int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0, defenseScore = 0, towerDamage = 0;
                 if (snapshot.cities != null) foreach (City city in snapshot.cities)
                     if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add("Ville : " + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level + " · prospérité " + city.prosperity + "% · " + city.era); }
@@ -348,6 +356,12 @@ namespace Imperion.Client
                     for (int i = 0; i < ownedCities.Count; i++) cityOptions[i] = ownedCities[i].name;
                     selectedOriginCityIndex = GUILayout.SelectionGrid(selectedOriginCityIndex, cityOptions, 2);
                     GUILayout.BeginHorizontal();
+                    GUILayout.Label("Escorte terrestre", GUILayout.Width(130f));
+                    string[] escortOptions = new string[availableEscortGroups.Count + 1];
+                    escortOptions[0] = "Sans escorte";
+                    for (int i = 0; i < availableEscortGroups.Count; i++)
+                        escortOptions[i + 1] = availableEscortGroups[i].unit_type + " · " + availableEscortGroups[i].quantity + " · " + availableEscortGroups[i].id.Substring(0, Math.Min(6, availableEscortGroups[i].id.Length));
+                    selectedEscortGroupIndex = GUILayout.SelectionGrid(selectedEscortGroupIndex, escortOptions, 1);
                     GUILayout.Label("Nourriture", GUILayout.Width(90f));
                     convoyAmountInput = GUILayout.TextField(convoyAmountInput, GUILayout.Width(90f));
                     GUILayout.EndHorizontal();
@@ -355,7 +369,7 @@ namespace Imperion.Client
                     {
                         int convoyAmount;
                         if (int.TryParse(convoyAmountInput, out convoyAmount) && selectedOriginCityIndex >= 0 && selectedOriginCityIndex < ownedCities.Count)
-                            _ = DispatchMilitaryConvoyAsync(ownedCities[selectedOriginCityIndex].id, selectedTerritory.id, convoyAmount);
+                            _ = DispatchMilitaryConvoyAsync(ownedCities[selectedOriginCityIndex].id, selectedTerritory.id, convoyAmount, selectedEscortGroupIndex > 0 ? availableEscortGroups[selectedEscortGroupIndex - 1].id : null);
                         else garrisonActionMessage = "Montant du convoi invalide.";
                     }
                 }
@@ -437,14 +451,14 @@ namespace Imperion.Client
             GUILayout.EndArea();
         }
 
-        private async Task DispatchMilitaryConvoyAsync(string originCityId, string destinationTerritoryId, int amount)
+        private async Task DispatchMilitaryConvoyAsync(string originCityId, string destinationTerritoryId, int amount, string escortGroupId)
         {
             if (api == null || !api.IsAuthenticated || releasingGarrison) return;
             releasingGarrison = true;
             garrisonActionMessage = "Convoi militaire en préparation…";
             try
             {
-                string response = await api.DispatchMilitaryConvoyAsync(originCityId, destinationTerritoryId, amount);
+                string response = await api.DispatchMilitaryConvoyAsync(originCityId, destinationTerritoryId, amount, escortGroupId);
                 garrisonActionMessage = "Convoi envoyé. La route peut être interceptée par une armée ennemie.";
                 if (selectedTerritory != null) StartCoroutine(LoadTerritoryDetails(selectedTerritory));
             }
