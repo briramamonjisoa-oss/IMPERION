@@ -160,6 +160,21 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbGET, "/api/countries", null, false);
         }
 
+        public Task<string> CreateWarGoalAsync(string targetCountry, string goalType, string targetTerritoryId)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/war-goals",
+                JsonUtility.ToJson(new WarGoalRequest
+                {
+                    targetCountry = targetCountry,
+                    goalType = goalType,
+                    targetTerritoryId = targetTerritoryId
+                }),
+                true);
+        }
+
         public Task<string> SendBattleCommandAsync(string battleId, string groupId, string action)
         {
             EnsureSession();
@@ -503,5 +518,6 @@ namespace Imperion.Client
         [Serializable] private sealed class BattleReinforceRequest { public string battleId; public string groupId; }
         [Serializable] private sealed class NavalInterceptRequest { public string attackerFleetId; public string defenderFleetId; }
         [Serializable] private sealed class NavalBattleCommandRequest { public string battleId; public string fleetId; public string stance; }
+        [Serializable] private sealed class WarGoalRequest { public string targetCountry; public string goalType; public string targetTerritoryId; }
     }
 }
