@@ -512,7 +512,7 @@ namespace Imperion.Client
                             request.SetRequestHeader("Authorization", "Bearer " + SessionToken);
                         yield return request.SendWebRequest();
                         if (request.result == UnityWebRequest.Result.Success)
-                            WorldSnapshotReceived?.Invoke(request.downloadHandler.text);
+                            DispatchWorldMessage(request.downloadHandler.text);
                         else
                             Debug.LogWarning("IMPERION world polling failed (" + request.responseCode + "): " + request.error);
                     }
