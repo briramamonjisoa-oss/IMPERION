@@ -572,6 +572,11 @@ const UNITS = {
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
 }
+function getCompletedTechIds(countryCode) {
+  return db.prepare("SELECT tech_id FROM country_research WHERE country_code=? AND completed=1")
+    .all(countryCode).map(row => row.tech_id);
+}
+
 function ensurePopulation(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_population(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
 }
@@ -1020,6 +1025,18 @@ function advanceWorld() {
 
   const timestamp = Date.now();
   advanceAI(timestamp);
+  const completedResearch = db.prepare("SELECT * FROM country_research WHERE completed=0 AND completes_at<=?").all(timestamp);
+  for (const project of completedResearch) {
+    db.transaction(() => {
+      db.prepare("UPDATE country_research SET completed=1 WHERE id=? AND completed=0").run(project.id);
+      const completedTechIds = getCompletedTechIds(project.country_code);
+      const era = getCurrentEra(completedTechIds);
+      db.prepare("UPDATE cities SET era=? WHERE country_code=?").run(era, project.country_code);
+      const tech = getTech(project.tech_id);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('research.completed',?,?)")
+        .run(JSON.stringify({ countryCode: project.country_code, techId: project.tech_id, name: tech?.name || project.tech_id, era }), timestamp);
+    })();
+  }
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
   const elapsedSeconds = Math.max(0, Math.floor((timestamp - world.last_tick_at) / 10_000));
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
@@ -1580,7 +1597,7 @@ function advanceWorld() {
     if(steps>0){
       const totals={};
       const completed=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 GROUP BY building_type").all(player.country_code);
-      for(const row of completed){const spec=BUILDINGS[row.building_type];if(!spec)continue;for(const [resource,rate] of Object.entries(spec.production))totals[resource]=(totals[resource]||0)+rate*row.count*steps}
+      const completedTechIds=getCompletedTechIds(player.country_code);\n      for(const row of completed){const spec=BUILDINGS[row.building_type];if(!spec)continue;for(const [resource,rate] of Object.entries(spec.production)){const multiplier=calculateProductionMultiplier(completedTechIds,resource);totals[resource]=(totals[resource]||0)+Math.floor(rate*row.count*steps*multiplier)}}
       for(const [resource,amount] of Object.entries(totals))db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,player.country_code);
       db.prepare("UPDATE country_economy SET last_tick_at=? WHERE country_code=?").run(economy.last_tick_at+steps*60_000,player.country_code);
     }
@@ -1677,6 +1694,7 @@ function getSnapshot() {
   const populations=db.prepare("SELECT * FROM country_population ORDER BY country_code").all();
   const units=db.prepare("SELECT * FROM unit_groups ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
+  const research=db.prepare("SELECT * FROM country_research ORDER BY started_at").all();
   const orders=db.prepare("SELECT * FROM unit_orders WHERE status='moving' ORDER BY issued_at").all();
   const workerOrders=db.prepare("SELECT * FROM worker_orders WHERE status='gathering' ORDER BY assigned_at").all();
   const constructionWorkers=db.prepare("SELECT * FROM construction_workers WHERE status='working' ORDER BY assigned_at").all();
@@ -1717,7 +1735,7 @@ function getSnapshot() {
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2925,6 +2943,44 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/research") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const tech = getTech(input.techId);
+        if (!owner || !tech) return json(res, 400, { error: "Joueur ou technologie inconnue." });
+        const completedTechIds = getCompletedTechIds(owner.country_code);
+        if (completedTechIds.includes(tech.id))
+          return json(res, 409, { error: "Cette technologie est déjà maîtrisée." });
+        if (!isTechUnlocked(tech.id, completedTechIds))
+          return json(res, 409, { error: "Les prérequis de cette technologie ne sont pas encore maîtrisés.", prerequisites: tech.prerequisites });
+        if (db.prepare("SELECT 1 FROM country_research WHERE country_code=? AND completed=0").get(owner.country_code))
+          return json(res, 409, { error: "Une recherche est déjà en cours." });
+        ensureEconomy(owner.country_code);
+        const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for (const [resource, cost] of Object.entries(tech.cost)) {
+          if (!Number.isFinite(economy[resource]) || economy[resource] < cost)
+            return json(res, 409, { error: "Ressources insuffisantes : " + resource, required: tech.cost, economy });
+        }
+        const now = Date.now(), id = crypto.randomUUID();
+        db.transaction(() => {
+          for (const [resource, cost] of Object.entries(tech.cost))
+            db.prepare("UPDATE country_economy SET " + resource + "=" + resource + "-? WHERE country_code=?").run(cost, owner.country_code);
+          db.prepare("INSERT INTO country_research(id,country_code,tech_id,started_at,completes_at) VALUES(?,?,?,?,?)")
+            .run(id, owner.country_code, tech.id, now, now + tech.durationSeconds * 1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('research.started',?,?)")
+            .run(JSON.stringify({ countryCode: owner.country_code, techId: tech.id, name: tech.name, completesAt: now + tech.durationSeconds * 1000 }), now);
+        })();
+        const snapshot = advanceWorld();
+        broadcast({ type: "world:update", snapshot });
+        return json(res, 201, { ok: true, researchId: id, techId: tech.id, completesAt: now + tech.durationSeconds * 1000, snapshot });
+      } catch (error) { return json(res, 400, { error: error.message || "Invalid JSON" }); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/recruit") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
@@ -2935,6 +2991,7 @@ const server = http.createServer((req, res) => {
         const spec = UNITS[input.unitType];
         const quantity = Math.max(1, Math.min(20, Math.floor(Number(input.quantity) || 1)));
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou unité inconnue" });
+        if (spec.requiredTech && !getCompletedTechIds(owner.country_code).includes(spec.requiredTech))\n          return json(res, 403, { error: "Technologie requise : " + (getTech(spec.requiredTech)?.name || spec.requiredTech), requiredTech: spec.requiredTech });
         const protectorate = db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
           .get(owner.country_code,Date.now());
         if (protectorate && input.unitType !== "villager")
@@ -3047,6 +3104,7 @@ const server = http.createServer((req, res) => {
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const spec = BUILDINGS[input.buildingType];
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou bâtiment inconnu" });
+        if (spec.requiredTech && !getCompletedTechIds(owner.country_code).includes(spec.requiredTech))\n          return json(res, 403, { error: "Technologie requise : " + (getTech(spec.requiredTech)?.name || spec.requiredTech), requiredTech: spec.requiredTech });
         let territoryId=null;
         if(spec.requiresTerritory){
           const territory=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(input.territoryId,owner.country_code);
