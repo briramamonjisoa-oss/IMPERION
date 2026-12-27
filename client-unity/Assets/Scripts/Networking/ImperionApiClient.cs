@@ -349,6 +349,8 @@ namespace Imperion.Client
                 {
                     using (var request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/world"))
                     {
+                        if (!string.IsNullOrEmpty(SessionToken))
+                            request.SetRequestHeader("Authorization", "Bearer " + SessionToken);
                         yield return request.SendWebRequest();
                         if (request.result == UnityWebRequest.Result.Success)
                             WorldSnapshotReceived?.Invoke(request.downloadHandler.text);
