@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { getNavalStanceFactors, calculateNavalCasualties, resolveNavalBattleOutcome } = require("../server/naval-tactics");
+const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, getNavalStanceFactors, calculateNavalCasualties, resolveNavalBattleOutcome } = require("../server/naval-tactics");
 
 test("unknown naval stance safely falls back to balanced", () => {
   assert.deepEqual(getNavalStanceFactors("unknown"), { attack: 1, defense: 1 });
@@ -40,4 +40,20 @@ test("casualties are non-negative integers", () => {
   assert.ok(Number.isInteger(result.attackerLoss));
   assert.ok(Number.isInteger(result.defenderLoss));
   assert.ok(result.attackerLoss >= 0 && result.defenderLoss >= 0);
+});
+
+test("naval ship classes have distinct era-based power and movement speed", () => {
+  assert.equal(getNavalShipPower("warship"), 8);
+  assert.equal(getNavalShipPower("frigate"), 11);
+  assert.equal(getNavalShipPower("destroyer"), 15);
+  assert.equal(getNavalShipPower("submarine"), 18);
+  assert.equal(getNavalShipPower("carrier"), 22);
+  assert.equal(getNavalShipSpeed("submarine"), 6);
+  assert.equal(getNavalShipSpeed("carrier"), 7);
+  assert.equal(NAVAL_SHIPS.carrier.requiredTech, "electrification");
+});
+
+test("unknown naval ship type falls back to the basic warship profile", () => {
+  assert.equal(getNavalShipPower("unknown"), getNavalShipPower("warship"));
+  assert.equal(getNavalShipSpeed("unknown"), getNavalShipSpeed("warship"));
 });
