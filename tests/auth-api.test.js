@@ -196,6 +196,12 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
 
+  const peaceWithoutWar = await post("/api/diplomacy", {
+    targetCountry: "US",
+    relation: "peace"
+  }, account.token);
+  assert.equal(peaceWithoutWar.status, 409);
+
   const dbForGoal = new Database(path.join(tempDir, "test.sqlite"));
   dbForGoal.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
     .run("test-province-us","US",Date.now());
@@ -233,6 +239,16 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     headers: { authorization: "Bearer " + account.token }
   });
   assert.equal(repeatedCancel.status, 409);
+
+  const dbForPeaceLock = new Database(path.join(tempDir, "test.sqlite"));
+  dbForPeaceLock.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?)")
+    .run("test-peace-treaty","FR","US","peace","active",Date.now(),Date.now()+60*60*1000);
+  dbForPeaceLock.close();
+  const warDuringPeace = await post("/api/diplomacy", {
+    targetCountry: "US",
+    relation: "war"
+  }, account.token);
+  assert.equal(warDuringPeace.status, 409);
 
   const restoredAfterClaim = await fetch(baseUrl + "/api/auth/session", {
     headers: { authorization: "Bearer " + account.token }
