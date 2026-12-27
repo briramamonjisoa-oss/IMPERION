@@ -19,6 +19,7 @@ const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-ma
 const { selectAIDefenseBuilding } = require("./ai-defense");
 const { calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
+const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -280,6 +281,11 @@ db.exec(`
     quantity INTEGER NOT NULL, started_at INTEGER NOT NULL,
     completes_at INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS country_research (
+    id TEXT PRIMARY KEY, country_code TEXT NOT NULL, tech_id TEXT NOT NULL,
+    started_at INTEGER NOT NULL, completes_at INTEGER NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0, UNIQUE(country_code,tech_id)
+  );
   CREATE TABLE IF NOT EXISTS unit_orders (
     id TEXT PRIMARY KEY,
     group_id TEXT NOT NULL,
@@ -529,14 +535,14 @@ const BUILDINGS = {
   quarry: { label: "Carrière", cost: { wood: 25, stone: 15 }, duration: 90, production: { stone: 8 } },
   mine: { label: "Mine de fer", cost: { wood: 40, stone: 35 }, duration: 120, production: { iron: 5 } },
   coal_mine: { label: "Mine de charbon", cost: { wood: 45, stone: 35 }, duration: 120, production: { coal: 5 } },
-  oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 } },
+  oil_well: { label: "Puits de pétrole", cost: { wood: 60, stone: 60, gold: 25 }, duration: 180, production: { oil: 3 }, requiredTech: "steam_power" },
   market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
   town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
-  stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true },
-  watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true },
-  fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true },
+  stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true, requiredTech: "masonry" },
+  watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true, requiredTech: "masonry" },
+  fortress: { label: "Forteresse", cost: { wood: 180, stone: 260, gold: 100, iron: 60 }, duration: 360, production: {}, defense: 80, towerDamage: 5, requiresTerritory: true, requiredTech: "feudal_organization" },
   gatehouse: { label: "Porte fortifiée", cost: { wood: 100, stone: 180, gold: 35 }, duration: 210, production: {}, defense: 45, towerDamage: 2, requiresTerritory: true },
   curtain_wall: { label: "Rempart de ville", cost: { wood: 90, stone: 220, gold: 25 }, duration: 240, production: {}, defense: 55, requiresTerritory: true },
   bastion: { label: "Bastion", cost: { wood: 120, stone: 240, gold: 55, iron: 25 }, duration: 300, production: {}, defense: 65, towerDamage: 4, requiresTerritory: true },
@@ -561,7 +567,7 @@ const UNITS = {
   archer: { label: "Archer", cost: { food: 45, wood: 25, gold: 10 }, population: 1, duration: 35 },
   cavalry: { label: "Cavalier", cost: { food: 80, gold: 35 }, population: 2, duration: 50 },
   scout: { label: "Éclaireur", cost: { food: 35, gold: 10 }, population: 1, duration: 20 },
-  siege: { label: "Machine de siège", cost: { food: 100, wood: 100, iron: 80, gold: 50 }, population: 3, duration: 90 }
+  siege: { label: "Machine de siège", cost: { food: 100, wood: 100, iron: 80, gold: 50 }, population: 3, duration: 90, requiredTech: "iron_working" }
 };
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
