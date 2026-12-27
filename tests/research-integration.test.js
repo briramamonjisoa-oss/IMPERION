@@ -62,3 +62,28 @@ test("AI technology selection differentiates military and industrial personaliti
   assert.match(research, /if \(atWar && \["iron_working", "mechanical_engineering", "steam_power"\]/);
   assert.match(research, /selectAIResearch/);
 });
+
+test("era-specific production buildings require their matching technologies and produce resources", () => {
+  const buildings = [
+    ["workshop", "mechanical_engineering", "iron"],
+    ["printing_house", "printing_press", "gold"],
+    ["university", "scientific_method", "gold"],
+    ["factory", "steam_power", "iron"],
+    ["steelworks", "industrial_chemistry", "iron"],
+    ["power_plant", "electrification", "gold"],
+    ["data_center", "computing", "gold"],
+    ["advanced_materials_plant", "advanced_materials", "iron"]
+  ];
+  for (const [type, technology, resource] of buildings) {
+    const escapedType = type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.match(server, new RegExp(escapedType + ": \\{[^}]*requiredTech: \\"" + technology + "\\\""));
+    assert.match(server, new RegExp(escapedType + ": \\{[^}]*production: \\{[^}]*" + resource + ":"));
+  }
+  assert.match(server, /eraProductionPriority/);
+  assert.match(server, /existingProductionBuildings/);
+});
+
+test("Unity province management exposes the eight technology-gated industry buildings", () => {
+  for (const type of ["workshop", "printing_house", "university", "factory", "steelworks", "power_plant", "data_center", "advanced_materials_plant"])
+    assert.match(unityHud, new RegExp('BuildStructureAsync\\("' + type + '"\\)'));
+});
