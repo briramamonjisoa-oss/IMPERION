@@ -20,6 +20,22 @@ function distanceKm(a, b) {
   return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+
+function createPublicWorldSnapshot(snapshot) {
+  if (!snapshot) return snapshot;
+  return {
+    world: snapshot.world,
+    players: snapshot.players,
+    aiPlayers: snapshot.aiPlayers,
+    territories: snapshot.territories,
+    cities: snapshot.cities,
+    relations: snapshot.relations,
+    buildings: snapshot.buildings,
+    unitTypes: snapshot.unitTypes,
+    serverTime: snapshot.serverTime
+  };
+}
+
 function filterWorldSnapshotForPlayer(snapshot, countryCode) {
   if (!snapshot || !countryCode) return snapshot;
   const ownUnits = (snapshot.units || []).filter(unit => unit.country_code === countryCode);
@@ -108,4 +124,4 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
   };
 }
 
-module.exports = { UNIT_VISION_KM, FLEET_VISION_KM, distanceKm, filterWorldSnapshotForPlayer };
+module.exports = { UNIT_VISION_KM, FLEET_VISION_KM, distanceKm, filterWorldSnapshotForPlayer, createPublicWorldSnapshot };
