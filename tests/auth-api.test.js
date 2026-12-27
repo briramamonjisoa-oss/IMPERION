@@ -133,6 +133,44 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   });
   assert.equal(invalidRestoredSession.status, 401);
 
+  const playerSocketUrl = baseUrl.replace("http://", "ws://") + "/ws/player";
+  const unauthorizedPlayerSocket = new WebSocket(playerSocketUrl);
+  const unauthorizedHandshake = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out checking protected WebSocket")), 5000);
+    unauthorizedPlayerSocket.once("unexpected-response", (_request, response) => {
+      clearTimeout(timer);
+      resolve(response.statusCode);
+    });
+    unauthorizedPlayerSocket.once("open", () => {
+      clearTimeout(timer);
+      reject(new Error("Unauthenticated player WebSocket must be rejected"));
+    });
+    unauthorizedPlayerSocket.once("error", error => {
+      if (error.message.includes("Unexpected server response: 401")) {
+        clearTimeout(timer);
+        resolve(401);
+      }
+    });
+  });
+  assert.equal(unauthorizedHandshake, 401);
+
+  const authenticatedPlayerSocket = new WebSocket(playerSocketUrl, {
+    headers: { authorization: "Bearer " + account.token }
+  });
+  const authenticatedSnapshot = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out receiving authenticated player snapshot")), 5000);
+    authenticatedPlayerSocket.once("message", data => {
+      clearTimeout(timer);
+      resolve(JSON.parse(data.toString()));
+    });
+    authenticatedPlayerSocket.once("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+  assert.equal(authenticatedSnapshot.type, "world:snapshot");
+  authenticatedPlayerSocket.close();
+
   // The world feed must publish a committed territory claim to connected clients.
   const WebSocket = require("ws");
   const socket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
@@ -146,6 +184,12 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
 
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
+
+  const restoredAfterClaim = await fetch(baseUrl + "/api/auth/session", {
+    headers: { authorization: "Bearer " + account.token }
+  });
+  assert.equal(restoredAfterClaim.status, 200);
+  assert.equal((await restoredAfterClaim.json()).claimedCountryCode, "FR");
 
   // Reconnecting clients can retrieve durable events from their last seen cursor.
   const eventResponse = await fetch(baseUrl + "/api/events?afterId=0&limit=10&type=country.claimed");
