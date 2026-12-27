@@ -315,6 +315,7 @@ namespace Imperion.Client
         private string warTargetTerritoryId = "";
         private string selectedGroupType;
         private int selectedGroupQuantity;
+        private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private string splitQuantityInput = "5";
         private string selectedBattleId;
         private string selectedBattleSummary;
@@ -451,6 +452,7 @@ namespace Imperion.Client
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
             HashSet<string> active = new HashSet<string>();
+            currentUnitGroups = snapshot.units ?? Array.Empty<UnitGroup>();
             if (snapshot.units != null)
             {
                 foreach (UnitGroup group in snapshot.units)
@@ -943,6 +945,26 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private async Task MergeSelectedArmiesAsync(string sourceGroupId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedGroupId) || string.IsNullOrEmpty(sourceGroupId) ||
+                !countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant() ||
+                selectedGroupInBattle || selectedOrderActive)
+                return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.MergeUnitGroupsAsync(selectedGroupId, sourceGroupId);
+                if (response.Contains("\"ok\":true"))
+                    statusMessage = "Armées regroupées. Le groupe sélectionné conserve le commandement.";
+                else
+                    statusMessage = "Regroupement impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de regroupement : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task SplitSelectedArmyAsync()
@@ -1793,6 +1815,23 @@ namespace Imperion.Client
                     if (GUILayout.Button("Créer un groupe", GUILayout.Width(145f)) && !sendingOrder)
                         _ = SplitSelectedArmyAsync();
                     GUILayout.EndHorizontal();
+                }
+                if (countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant() &&
+                    !selectedGroupInBattle && !selectedOrderActive && currentUnitGroups != null)
+                {
+                    int shownMergeCandidates = 0;
+                    foreach (UnitGroup candidate in currentUnitGroups)
+                    {
+                        if (candidate == null || candidate.id == selectedGroupId ||
+                            candidate.country_code != selectedGroupCountry || candidate.unit_type != selectedGroupType ||
+                            candidate.quantity <= 0 || Mathf.Sqrt(Mathf.Pow(candidate.x - selectedGroupX, 2f) + Mathf.Pow(candidate.y - selectedGroupY, 2f)) > 1f)
+                            continue;
+                        if (shownMergeCandidates == 0) GUILayout.Label("Armées compatibles à proximité");
+                        if (GUILayout.Button("Regrouper " + candidate.quantity + " soldats · " + candidate.id.Substring(0, Mathf.Min(6, candidate.id.Length))) && !sendingOrder)
+                            _ = MergeSelectedArmiesAsync(candidate.id);
+                        shownMergeCandidates++;
+                        if (shownMergeCandidates >= 4) break;
+                    }
                 }
                 if (selectedOrderActive && !string.IsNullOrEmpty(selectedOrderDetails)) GUILayout.Label(selectedOrderDetails);
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
