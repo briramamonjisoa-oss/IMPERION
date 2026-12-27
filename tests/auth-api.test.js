@@ -202,6 +202,13 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   }, account.token);
   assert.equal(peaceWithoutWar.status, 409);
 
+  const invalidPeaceReparations = await post("/api/diplomacy", {
+    targetCountry: "US",
+    relation: "peace",
+    reparationsGold: 10001
+  }, account.token);
+  assert.equal(invalidPeaceReparations.status, 400);
+
   const dbForGoal = new Database(path.join(tempDir, "test.sqlite"));
   dbForGoal.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
     .run("test-province-us","US",Date.now());
