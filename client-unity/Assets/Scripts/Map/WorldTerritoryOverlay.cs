@@ -44,7 +44,7 @@ namespace Imperion.Client
         [Serializable] private sealed class Structure { public string territory_id; public string country_code; public string building_type; public int level; public int durability; }
         [Serializable] private sealed class Battle { public string territory_id; public string attacker_country; public string defender_country; public string status; }
         [Serializable] private sealed class Construction { public string id; public string country_code; public string building_type; public string territory_id; public bool completed; public float progress; }
-        [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public string destination_territory_id; public int amount; public string status; public long arrives_at; }
+        [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public string destination_territory_id; public int amount; public string status; public long arrives_at; public string escort_group_id; }
         [Serializable] private sealed class TerritorySupply { public string territory_id; public string country_code; public int food; }
         [Serializable] private sealed class UnitGroup { public string id; public string country_code; public string unit_type; public int quantity; public float x; public float y; }
 
@@ -375,7 +375,7 @@ namespace Imperion.Client
                 }
                 else GUILayout.Label("Aucune ville de départ disponible dans ce pays.");
                 foreach (MilitaryConvoy convoy in selectedConvoys)
-                    GUILayout.Label("Convoi " + convoy.amount.ToString("N0") + " · " + convoy.status);
+                    GUILayout.Label("Convoi " + convoy.amount.ToString("N0") + " · " + convoy.status + (string.IsNullOrEmpty(convoy.escort_group_id) ? " · sans escorte" : " · escorte affectée"));
                 GUILayout.Label("DÉVELOPPEMENT ÉCONOMIQUE");
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Ferme") && !releasingGarrison) _ = BuildStructureAsync("farm");
