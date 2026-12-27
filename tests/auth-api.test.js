@@ -197,10 +197,12 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(claim.status, 201);
 
   const publicSnapshotForGoals = await (await fetch(baseUrl + "/api/world")).json();
-  const enemyProvince = (publicSnapshotForGoals.territories || []).find(item => item.owner_country === "US");
-  assert.ok(enemyProvince, "test world must contain an enemy-controlled province");
+  const seededAICountries = ["US","CN","RU","GB","DE","JP","IN","BR","ZA","AU","CA","MX"];
+  const enemyProvince = (publicSnapshotForGoals.territories || []).find(item => seededAICountries.includes(item.owner_country));
+  assert.ok(enemyProvince, "test world must contain a province held by a seeded AI country");
+  const enemyCountry = enemyProvince.owner_country;
   const warDeclaration = await post("/api/diplomacy", {
-    targetCountry: "US",
+    targetCountry: enemyCountry,
     relation: "war"
   }, account.token);
   assert.equal(warDeclaration.status, 201);
@@ -214,7 +216,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     headers: { authorization: "Bearer " + account.token }
   })).json();
   assert.ok(warGoalSnapshot.warGoals.some(goal =>
-    goal.country_code === "FR" && goal.target_country === "US" &&
+    goal.country_code === "FR" && goal.target_country === enemyCountry &&
     goal.target_territory_id === enemyProvince.territory_id
   ));
 
