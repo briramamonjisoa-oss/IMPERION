@@ -49,3 +49,17 @@ test("Unity multiplayer endpoint configuration is shared by every world overlay"
     assert.match(source, /ServerUrlChanged \+= HandleServerUrlChanged/);
   }
 });
+
+
+test("Unity multiplayer HUD detects stale snapshots and falls back to HTTP polling", () => {
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(api, /IsRealtimeConnected/);
+  assert.match(api, /LastSnapshotReceivedUtc/);
+  assert.match(api, /HasRecentWorldSnapshot/);
+  assert.match(api, /snapshotStaleAfterSeconds = 15f/);
+  assert.match(api, /!webSocketConnected \|\| !HasRecentWorldSnapshot/);
+  assert.match(hud, /Synchronisation temps réel/);
+  assert.match(hud, /Synchronisation de secours/);
+  assert.match(hud, /Dernière mise à jour/);
+});
