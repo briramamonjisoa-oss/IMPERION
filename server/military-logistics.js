@@ -12,6 +12,19 @@ function getConvoyResource(resource) {
   return values[resource] || null;
 }
 
+function calculateForwardStorageCapacity(depotCount = 0) {
+  const depots = Math.max(0, Math.floor(Number(depotCount) || 0));
+  return 500 + Math.min(20, depots) * 2500;
+}
+
+function calculateCargoDelivery(currentStock, incomingAmount, depotCount = 0) {
+  const current = Math.max(0, Math.floor(Number(currentStock) || 0));
+  const incoming = Math.max(0, Math.floor(Number(incomingAmount) || 0));
+  const capacity = calculateForwardStorageCapacity(depotCount);
+  const delivered = Math.min(incoming, Math.max(0, capacity - current));
+  return { capacity, currentStock: current, delivered, overflow: incoming - delivered, finalStock: current + delivered };
+}
+
 function calculateCombatLogistics(unitType, quantity, ammunitionAvailable, fuelAvailable) {
   const count = Math.max(0, Math.floor(Number(quantity) || 0));
   const ammunitionRequired = AMMUNITION_UNITS.has(unitType) ? Math.ceil(count / 10) : 0;
@@ -32,4 +45,4 @@ function calculateCombatLogistics(unitType, quantity, ammunitionAvailable, fuelA
   };
 }
 
-module.exports = { getConvoyResource, calculateCombatLogistics };
+module.exports = { getConvoyResource, calculateCombatLogistics, calculateForwardStorageCapacity, calculateCargoDelivery };
