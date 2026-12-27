@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { distanceKm, pointToSegmentDistance, convoyProgress, canEscortRepel } = require("../server/military-convoy");
+const { distanceKm, pointToSegmentDistance, convoyProgress, canEscortRepel, resolveConvoyEscort } = require("../server/military-convoy");
 
 test("convoy distance uses geographic coordinates and returns zero for same point", () => {
   assert.equal(distanceKm({x:2,y:48},{x:2,y:48}),0);
@@ -26,4 +26,39 @@ test("a stronger or equal land escort screens the convoy from weaker enemy group
   assert.equal(canEscortRepel("archer", 10, "infantry", 11), false);
   assert.equal(canEscortRepel("infantry", 0, "infantry", 1), false);
   assert.equal(canEscortRepel("tank", 2, "infantry", 6), true);
+});
+
+
+test("convoy escorts are tested against the combined combat power of nearby enemies", () => {
+  const escort = { unit_type: "infantry", quantity: 20 };
+  const weakerEnemies = [
+    { unit_type: "cavalry", quantity: 5 },
+    { unit_type: "archer", quantity: 5 }
+  ];
+  const defended = resolveConvoyEscort(escort, weakerEnemies);
+  assert.equal(defended.escortPower, 100);
+  assert.equal(defended.enemyPower, 55);
+  assert.equal(defended.protected, true);
+  const overwhelmed = resolveConvoyEscort(escort, [
+    ...weakerEnemies,
+    { unit_type: "tank", quantity: 4 }
+  ]);
+  assert.equal(overwhelmed.enemyPower, 119);
+  assert.equal(overwhelmed.protected, false);
+});
+
+test("a convoy without an escort cannot repel even a small enemy force", () => {
+  const result = resolveConvoyEscort(null, [{ unit_type: "infantry", quantity: 1 }]);
+  assert.equal(result.escortPower, 0);
+  assert.equal(result.protected, false);
+});
+
+test("a strong escort can screen a convoy from multiple weaker enemy units", () => {
+  const result = resolveConvoyEscort(
+    { unit_type: "tank", quantity: 5 },
+    [{ unit_type: "cavalry", quantity: 5 }, { unit_type: "infantry", quantity: 5 }]
+  );
+  assert.equal(result.escortPower, 80);
+  assert.equal(result.enemyPower, 60);
+  assert.equal(result.protected, true);
 });
