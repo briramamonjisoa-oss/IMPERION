@@ -74,7 +74,7 @@ test("era-specific production buildings require their matching technologies and 
     ["data_center", "computing", "gold"],
     ["advanced_materials_plant", "advanced_materials", "iron"]
   ];
-  const buildingLines = server.split("\\n");
+  const buildingLines = server.split("\n");
   for (const [type, technology, resource] of buildings) {
     const line = buildingLines.find(entry => entry.includes(type + ": {"));
     assert.ok(line, "Missing server building spec: " + type);
