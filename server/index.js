@@ -1953,6 +1953,10 @@ const server = http.createServer((req, res) => {
           return json(res,400,{error:"Demande diplomatique invalide"});
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
         const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
+        const activePeace = db.prepare("SELECT expires_at FROM diplomacy WHERE status='active' AND relation='peace' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
+          .get(owner.country_code,target,target,owner.country_code,createdAt);
+        if(input.relation==="war" && activePeace)
+          return json(res,409,{error:"Un traité de paix est encore en vigueur. La guerre ne peut pas reprendre avant son expiration."});
         if(!ai&&!targetPlayer)return json(res,409,{error:"Ce pays n'est actuellement contrôlé par aucun joueur ni aucune IA"});
         const id=crypto.randomUUID(),createdAt=Date.now();
         if(input.relation==="peace") {
@@ -1971,10 +1975,6 @@ const server = http.createServer((req, res) => {
         const aiProfile=db.prepare("SELECT personality FROM ai_countries WHERE country_code=?").get(target);
         const personality=aiProfile?.personality||"balanced";
         const atWarWithSender=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
-        const activePeace = db.prepare("SELECT expires_at FROM diplomacy WHERE status='active' AND relation='peace' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
-          .get(owner.country_code,target,target,owner.country_code,createdAt);
-        if(input.relation==="war" && activePeace)
-          return json(res,409,{error:"Un traité de paix est encore en vigueur. La guerre ne peut pas reprendre avant son expiration."});
 
         const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
           .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
