@@ -23,6 +23,8 @@ namespace Imperion.Client
         private SynchronizationContext unityContext;
         private volatile bool webSocketConnected;
         private bool worldSyncStarted;
+        private long lastSnapshotUtcTicks;
+        [SerializeField, Min(5f)] private float snapshotStaleAfterSeconds = 15f;
         [SerializeField] private string baseUrl = "http://127.0.0.1:8787";
 
         public string BaseUrl => baseUrl.TrimEnd('/');
@@ -31,6 +33,9 @@ namespace Imperion.Client
         public string ClaimedCountryCode { get; private set; }
         public string AccountEmail { get; private set; }
         public bool IsAuthenticated => !string.IsNullOrEmpty(SessionToken);
+        public bool IsRealtimeConnected => webSocketConnected;
+        public DateTime LastSnapshotReceivedUtc => new DateTime(Interlocked.Read(ref lastSnapshotUtcTicks), DateTimeKind.Utc);
+        public bool HasRecentWorldSnapshot => Interlocked.Read(ref lastSnapshotUtcTicks) > 0 && (DateTime.UtcNow - LastSnapshotReceivedUtc).TotalSeconds <= snapshotStaleAfterSeconds;
 
         private void Awake()
         {
@@ -478,6 +483,7 @@ namespace Imperion.Client
 
         private void DispatchWorldMessage(string message)
         {
+            Interlocked.Exchange(ref lastSnapshotUtcTicks, DateTime.UtcNow.Ticks);
             if (unityContext == null)
             {
                 WorldSnapshotReceived?.Invoke(message);
@@ -498,7 +504,7 @@ namespace Imperion.Client
         {
             while (worldSyncStarted)
             {
-                if (!webSocketConnected)
+                if (!webSocketConnected || !HasRecentWorldSnapshot)
                 {
                     using (var request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/world"))
                     {
