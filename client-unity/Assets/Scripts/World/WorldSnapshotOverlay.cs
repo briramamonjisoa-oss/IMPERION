@@ -955,6 +955,57 @@ namespace Imperion.Client
             return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 510f;
         }
 
+        private async Task SendArmyMoveOrderAsync(string armyId, float x, float y)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(armyId) || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.OrderMilitaryArmyAsync(armyId, x, y);
+                statusMessage = response.Contains("ok")
+                    ? "Ordre transmis à l'armée " + (selectedArmyName ?? "") + " : toutes les unités reçoivent leur itinéraire."
+                    : "Ordre de l'armée refusé : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de déplacement de l'armée : " + error.Message; }
+            finally { sendingOrder = false; }
+        }
+
+        private async Task CreateArmyAsync(string candidateDivisionId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedDivisionId) || string.IsNullOrEmpty(candidateDivisionId) ||
+                !string.IsNullOrEmpty(selectedArmyId) || !countryClaimed ||
+                selectedGroupCountry != countryCode.Trim().ToUpperInvariant() || selectedGroupInBattle || selectedOrderActive) return;
+            string name = (armyNameInput ?? "").Trim();
+            if (name.Length < 3) { statusMessage = "Le nom de l'armée doit contenir au moins trois caractères."; return; }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.CreateMilitaryArmyAsync(name, new[] { selectedDivisionId, candidateDivisionId });
+                statusMessage = response.Contains("ok") ? "Armée créée : " + name + "." : "Création de l'armée impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de création d'armée : " + error.Message; }
+            finally { sendingOrder = false; }
+        }
+
+        private async Task AppointArmyGeneralAsync()
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedArmyId) || !countryClaimed ||
+                selectedGroupCountry != countryCode.Trim().ToUpperInvariant()) return;
+            string name = (armyGeneralNameInput ?? "").Trim();
+            if (name.Length < 3) { statusMessage = "Le nom du général en chef doit contenir au moins trois caractères."; return; }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.AppointArmyGeneralAsync(selectedArmyId, name, GeneralSpecialtyCodeFor(armyGeneralSpecialtyIndex));
+                statusMessage = response.Contains("ok") ? name + " prend le commandement de l'armée." : "Nomination impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de nomination : " + error.Message; }
+            finally { sendingOrder = false; }
+        }
+
         private async Task SendFormationMoveOrderAsync(string formationId, float x, float y)
         {
             if (sendingOrder || string.IsNullOrEmpty(formationId) || !countryClaimed) return;
