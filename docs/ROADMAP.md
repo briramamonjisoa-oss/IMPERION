@@ -173,6 +173,7 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Automatically secure AI-conquered provinces with a capped occupation garrison drawn from surviving field forces, preserving a mobile reserve and recording the occupation event.
 - [x] Add persistent land-army food supply: consume national food based on troop strength and elapsed time, ration shortages, reduce morale when unsupplied, restore morale when supplied, and slow marches as morale falls.
 - [x] Add buildable military supply depots that reduce national army food demand by 10% each, capped at 30%, with construction costs, server-side accounting, and a Unity province control.
+- [x] Add authenticated food convoys from owned cities to controlled provinces, persistent forward food stocks, automatic stock consumption by army supply, wartime interception by enemy field groups, and Unity province dispatch controls.
 
 - [x] Add persistent city-assault orders: infantry can prepare ladder assaults and siege groups can work to breach the weakest available gate or wall; progress is server-authoritative, saved in SQLite, and emits siege events.
 
