@@ -305,3 +305,26 @@ test("army operations report live subordinate march progress and fail when war, 
   assert.match(server, /UPDATE military_operations SET progress=\?/);
   assert.match(server, /status==='arrived'\)return 1/);
 });
+
+
+test("national front sectors assign nearby armies, reserve forces and apply combat posture bonuses", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_front_assignments/);
+  assert.match(server, /idx_front_sector_unique/);
+  assert.match(server, /url\.pathname === "\/api\/front\/assign"/);
+  assert.match(server, /relation='war'/);
+  assert.match(server, /assignmentType==="reserve"\?null:territoryId,assignmentType,posture/);
+  assert.match(server, /military\.front_assignment_changed/);
+  assert.match(server, /a\.territory_id=\? AND a\.assignment_type='frontline'/);
+  assert.match(server, /return \{attack:0\.97,defense:1\.12,casualty:0\.92\}/);
+  assert.match(server, /return \{attack:1\.08,defense:0\.96,casualty:1\}/);
+  assert.match(reconnaissance, /frontAssignments: \(snapshot\.frontAssignments \|\| \[\]\)\.filter\(assignment => assignment\.country_code === countryCode\)/);
+  assert.match(api, /AssignArmyToFrontAsync/);
+  assert.match(api, /\/api\/front\/assign/);
+  assert.match(hud, /FrontAssignment/);
+  assert.match(hud, /Tenir le secteur/);
+  assert.match(hud, /Placer en réserve stratégique/);
+});
