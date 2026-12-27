@@ -22,7 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { getConvoyResource, calculateCombatLogistics, calculateCargoDelivery } = require("./military-logistics");
-const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
+const { pointToSegmentDistance, convoyProgress, resolveConvoyEscort } = require("./military-convoy");
 const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
@@ -1562,14 +1562,17 @@ function advanceWorld() {
       const y=convoy.start_y+(convoy.end_y-convoy.start_y)*progress;
       db.prepare("UPDATE unit_groups SET x=?,y=? WHERE id=?").run(x,y,escort.id);
     }
-    let interceptor=null;
+    const nearbyThreats=[];
     for(const enemy of enemyGroups){
       const atWar=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
         .get(convoy.country_code,enemy.country_code,enemy.country_code,convoy.country_code);
       if(!atWar)continue;
-      const protectedRadius=escort&&canEscortRepel(escort.unit_type,escort.quantity,enemy.unit_type,enemy.quantity)?0.25:0.8;
-      if(pointToSegmentDistance({x:enemy.x,y:enemy.y},{x:convoy.start_x,y:convoy.start_y},{x:convoy.end_x,y:convoy.end_y},progress)<=protectedRadius){interceptor=enemy;break;}
+      const distance=pointToSegmentDistance({x:enemy.x,y:enemy.y},{x:convoy.start_x,y:convoy.start_y},{x:convoy.end_x,y:convoy.end_y},progress);
+      if(distance<=0.8)nearbyThreats.push({...enemy,routeDistance:distance});
     }
+    const escortResult=resolveConvoyEscort(escort,nearbyThreats);
+    const interceptor=escortResult.protected?null:nearbyThreats
+      .sort((a,b)=>b.quantity-a.quantity)[0]||null;
     if(interceptor){
       db.prepare("UPDATE military_convoys SET status='intercepted',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.intercepted',?,?)")
