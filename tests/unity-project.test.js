@@ -26,3 +26,26 @@ test("Unity project registers its launchable Imperion world scene", () => {
   assert.match(scene, /m_NearClipPlane: 0\.3/);
   assert.match(scene, /m_FarClipPlane: 1000/);
 });
+
+
+test("Unity multiplayer endpoint configuration is shared by every world overlay", () => {
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  const overlays = [
+    ["Assets/Scripts/Map/WorldMapRenderer.cs", "/api/map/countries"],
+    ["Assets/Scripts/Map/WorldCityOverlay.cs", "/api/map/cities"],
+    ["Assets/Scripts/Map/WorldTerritoryOverlay.cs", "/api/map/territories"]
+  ];
+
+  assert.match(api, /PlayerPrefs\.GetString\("imperion\.server\.url"/);
+  assert.match(api, /ConfigureServerUrl\(string candidate\)/);
+  assert.match(api, /ServerUrlChanged\?\.Invoke\(BaseUrl\)/);
+  assert.match(hud, /DrawServerConnectionControls\(\)/);
+  assert.match(hud, /api\.ConfigureServerUrl\(serverUrlInput\)/);
+  for (const [relativePath, endpoint] of overlays) {
+    const source = fs.readFileSync(path.join(projectRoot, relativePath), "utf8");
+    assert.ok(source.includes('api.BaseUrl + "' + endpoint + '"'),
+      relativePath + " must use the shared configured server URL");
+    assert.match(source, /ServerUrlChanged \+= HandleServerUrlChanged/);
+  }
+});
