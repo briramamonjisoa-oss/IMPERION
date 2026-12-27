@@ -32,7 +32,7 @@ test("scouts reveal distant enemy armies that remain hidden from infantry", () =
   assert.ok(ids.includes("own-scout"));
   assert.ok(ids.includes("enemy-near"));
   assert.ok(!ids.includes("enemy-far"));
-  assert.deepEqual(filtered.orders.map(order => order.group_id), ["enemy-near", "own-infantry"]);
+  assert.deepEqual(filtered.orders.map(order => order.group_id), ["own-infantry"]);
   assert.deepEqual(filtered.battles.map(battle => battle.id), ["near-battle"]);
   assert.equal(filtered.garrisons.length, 1);
   assert.equal(filtered.economies.length, 1);
@@ -48,12 +48,12 @@ test("naval reconnaissance reveals enemy fleets only within friendly fleet range
       { fleetId: "enemy-far", countryCode: "DE", shipType: "warship", lon: 5, lat: 0 }
     ],
     fleets: [{ id: "own-fleet" }, { id: "enemy-near" }, { id: "enemy-far" }],
-    navalOrders: [{ fleet_id: "enemy-near" }, { fleet_id: "enemy-far" }]
+    navalOrders: [{ fleet_id: "own-fleet" }, { fleet_id: "enemy-near" }, { fleet_id: "enemy-far" }]
   };
   const filtered = filterWorldSnapshotForPlayer(snapshot, "FR");
   assert.deepEqual(filtered.fleetPositions.map(fleet => fleet.fleetId), ["own-fleet", "enemy-near"]);
   assert.deepEqual(filtered.fleets.map(fleet => fleet.id), ["own-fleet", "enemy-near"]);
-  assert.deepEqual(filtered.navalOrders.map(order => order.fleet_id), ["enemy-near"]);
+  assert.deepEqual(filtered.navalOrders.map(order => order.fleet_id), ["own-fleet"]);
 });
 
 test("missing own forces reveal no enemy unit or fleet positions", () => {
