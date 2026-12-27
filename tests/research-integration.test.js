@@ -192,3 +192,17 @@ test("completed aerial reconnaissance creates temporary intelligence reports", (
   assert.match(server, /upsertReport\.run\(order\.country_code,"land_unit"/);
   assert.match(server, /upsertReport\.run\(order\.country_code,"fleet"/);
 });
+
+
+test("combined air support can target an active land battle and damages only its opposing side", () => {
+  assert.match(server, /mission==="strike"&&targetType==="battle"/);
+  assert.match(server, /SELECT \* FROM battles WHERE id=\? AND status='active'/);
+  assert.match(server, /order\.target_type==="battle"/);
+  assert.match(server, /battle\.attacker_country===order\.country_code\?battle\.defender_group_id:battle\.attacker_group_id/);
+  assert.match(unityHud, /LaunchAirMissionAsync\(wing\.id, "battle", battle\.id\)/);
+});
+
+test("naval interception validates the attacking fleet using its owner country", () => {
+  assert.match(server, /SELECT \* FROM naval_fleets WHERE id=\? AND country_code=\?"/);
+  assert.doesNotMatch(server, /country_code=\? undefined/);
+});
