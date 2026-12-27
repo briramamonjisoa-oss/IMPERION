@@ -2057,7 +2057,7 @@ function getSnapshot() {
   });
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
-  const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
+  const cities=db.prepare("SELECT cities.*,CASE WHEN cities.id=(SELECT c2.id FROM cities c2 WHERE c2.country_code=cities.country_code ORDER BY c2.founded_at ASC,c2.id ASC LIMIT 1) THEN 1 ELSE 0 END AS is_capital FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at,escort_group_id FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
