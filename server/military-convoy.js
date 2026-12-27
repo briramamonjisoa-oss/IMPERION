@@ -27,9 +27,20 @@ function canEscortRepel(escortType, escortQuantity, enemyType, enemyQuantity) {
   return escort > 0 && escort >= enemy;
 }
 
+function unitCombatPower(type, quantity) {
+  const power = { villager: 1, infantry: 5, archer: 4, cavalry: 7, scout: 2, siege: 9, knight: 10, trebuchet: 12, musket: 8, tank: 16, artillery: 14 };
+  return Math.max(0, Number(quantity) || 0) * (power[type] || 1);
+}
+
+function resolveConvoyEscort(escort, nearbyEnemies = []) {
+  const escortPower = escort ? unitCombatPower(escort.unit_type, escort.quantity) : 0;
+  const enemyPower = nearbyEnemies.reduce((sum, enemy) => sum + unitCombatPower(enemy.unit_type, enemy.quantity), 0);
+  return { escortPower, enemyPower, protected: escortPower > 0 && escortPower >= enemyPower };
+}
+
 function convoyProgress(dispatchedAt, arrivesAt, now) {
   const duration = Math.max(1, Number(arrivesAt) - Number(dispatchedAt));
   return Math.max(0, Math.min(1, (Number(now) - Number(dispatchedAt)) / duration));
 }
 
-module.exports = { distanceKm, pointToSegmentDistance, convoyProgress, canEscortRepel };
+module.exports = { distanceKm, pointToSegmentDistance, convoyProgress, canEscortRepel, unitCombatPower, resolveConvoyEscort };
