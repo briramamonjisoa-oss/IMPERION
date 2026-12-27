@@ -25,6 +25,13 @@ namespace Imperion.Client
             public ConstructionWorker[] constructionWorkers;
             public Population[] populations;
             public City[] cities;
+            public Reconnaissance reconnaissance;
+        }
+
+        [Serializable] private sealed class Reconnaissance
+        {
+            public int visibleEnemyUnitCount;
+            public int visibleEnemyFleetCount;
         }
 
         [Serializable] private sealed class Economy
@@ -128,8 +135,8 @@ namespace Imperion.Client
             public string countryCode;
             public string shipType;
             public int quantity;
-            public float x;
-            public float y;
+            public float lon;
+            public float lat;
         }
 
         [Serializable] private sealed class NavalBattle
@@ -158,6 +165,7 @@ namespace Imperion.Client
         private string selectedFleetCountry;
         private string selectedNavalBattleId;
         private NavalBattle[] currentNavalBattles;
+        private Reconnaissance currentReconnaissance;
         private string selectedGroupType;
         private int selectedGroupQuantity;
         private string selectedBattleId;
@@ -257,6 +265,7 @@ namespace Imperion.Client
         private void ApplySnapshot(Snapshot snapshot)
         {
             currentNavalBattles = snapshot.navalBattles;
+            currentReconnaissance = snapshot.reconnaissance;
             UpdateManagementSnapshot(snapshot);
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
@@ -281,7 +290,7 @@ namespace Imperion.Client
                         continue;
                     string key = "fleet:" + fleet.fleetId;
                     active.Add(key);
-                    UpdateMarker(key, fleet.shipType, fleet.quantity, fleet.countryCode, fleet.x, fleet.y, true);
+                    UpdateMarker(key, fleet.shipType, fleet.quantity, fleet.countryCode, fleet.lon, fleet.lat, true);
                 }
             }
 
@@ -951,6 +960,10 @@ namespace Imperion.Client
                         " / " + playerPopulation.housing_capacity.ToString("N0") + " places");
                     GUILayout.Label("Bonheur : " + playerPopulation.happiness + "% · Villes : " + playerCities.Count);
                 }
+                if (currentReconnaissance != null)
+                    GUILayout.Label("RECONNAISSANCE · Ennemis repérés : " +
+                        currentReconnaissance.visibleEnemyUnitCount + " armées · " +
+                        currentReconnaissance.visibleEnemyFleetCount + " flottes");
                 if (playerCities.Count > 0)
                 {
                     GUILayout.Label("VILLES");
