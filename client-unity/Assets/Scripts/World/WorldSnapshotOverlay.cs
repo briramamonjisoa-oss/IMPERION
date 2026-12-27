@@ -26,6 +26,7 @@ namespace Imperion.Client
             public UnitOrder[] orders;
             public Economy[] economies;
             public MilitarySupply[] militarySupply;
+            public MilitaryConvoy[] militaryConvoys;
             public Construction[] construction;
             public Recruitment[] recruitment;
             public Research[] research;
@@ -84,6 +85,7 @@ namespace Imperion.Client
         }
 
         [Serializable] private sealed class MilitarySupply { public string country_code; public bool supplied; public long last_tick_at; }
+        [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public float start_x; public float start_y; public float end_x; public float end_y; public long dispatched_at; public long arrives_at; public string status; public int amount; }
 
         [Serializable] private sealed class Economy
         {
@@ -459,6 +461,22 @@ namespace Imperion.Client
                 }
             }
 
+            if (snapshot.militaryConvoys != null)
+            {
+                long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                foreach (MilitaryConvoy convoy in snapshot.militaryConvoys)
+                {
+                    if (convoy == null || string.IsNullOrEmpty(convoy.id) || convoy.status != "in_transit") continue;
+                    float duration = Mathf.Max(1f, convoy.arrives_at - convoy.dispatched_at);
+                    float progress = Mathf.Clamp01((now - convoy.dispatched_at) / duration);
+                    float x = Mathf.Lerp(convoy.start_x, convoy.end_x, progress);
+                    float y = Mathf.Lerp(convoy.start_y, convoy.end_y, progress);
+                    string key = "convoy:" + convoy.id;
+                    active.Add(key);
+                    UpdateConvoyMarker(key, x, y, convoy.amount);
+                }
+            }
+
             if (snapshot.fleetPositions != null)
             {
                 foreach (FleetPosition fleet in snapshot.fleetPositions)
@@ -633,6 +651,24 @@ namespace Imperion.Client
             {
                 if (movementLines[groupId] != null) Destroy(movementLines[groupId]);
                 movementLines.Remove(groupId);
+            }
+        }
+
+        private void UpdateConvoyMarker(string key, float longitude, float latitude, int amount)
+        {
+            if (!markers.TryGetValue(key, out GameObject marker))
+            {
+                marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                marker.name = "IMPERION Supply Convoy " + key;
+                marker.transform.localScale = new Vector3(markerSize * 0.72f, markerSize * 0.18f, markerSize * 0.72f);
+                markers.Add(key, marker);
+            }
+            marker.transform.position = new Vector3(longitude * mapScale, latitude * mapScale, -0.48f);
+            Renderer visual = marker.GetComponent<Renderer>();
+            if (visual != null)
+            {
+                visual.material.color = new Color(0.95f, 0.78f, 0.25f);
+                visual.sortingOrder = 16;
             }
         }
 
