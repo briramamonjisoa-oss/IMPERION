@@ -29,5 +29,22 @@ function calculateCapitalDefenseFactor(isCapital) {
   return isCapital ? 1.15 : 1;
 }
 
-module.exports = { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor };
+
+function resolveOccupationUprising({ unrest, garrisonCount }) {
+  const currentUnrest = Math.max(0, Math.min(100, Math.floor(Number(unrest) || 0)));
+  const garrison = Math.max(0, Math.floor(Number(garrisonCount) || 0));
+  if (currentUnrest < 90) return { triggered: false, recaptured: false, garrisonLosses: 0, remainingUnrest: currentUnrest, resistanceStrength: 0 };
+  const resistanceStrength = Math.max(10, Math.floor(currentUnrest / 4));
+  if (garrison <= resistanceStrength) {
+    return { triggered: true, recaptured: true, garrisonLosses: garrison, remainingUnrest: 0, resistanceStrength };
+  }
+  return {
+    triggered: true, recaptured: false,
+    garrisonLosses: Math.min(garrison, Math.ceil(resistanceStrength * 0.25)),
+    remainingUnrest: Math.max(45, currentUnrest - 35), resistanceStrength
+  };
+}
+
+module.exports = { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising };
+
 
