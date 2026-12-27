@@ -335,7 +335,7 @@ test("military convoys carry food, ammunition and fuel into forward stockpiles a
   const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
   const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
   assert.match(server, /cargoType=String\(input\.cargoType\|\|"food"\)/);
-  assert.match(server, /cargo\.economy\+"="+cargo\.economy/);
+  assert.ok(server.includes('"UPDATE country_economy SET "+cargo.economy+"="+cargo.economy+"-? WHERE country_code=?"'));
   assert.match(server, /cargo_type TEXT NOT NULL DEFAULT 'food'/);
   assert.match(server, /ammunition INTEGER NOT NULL DEFAULT 0/);
   assert.match(server, /fuel INTEGER NOT NULL DEFAULT 0/);
