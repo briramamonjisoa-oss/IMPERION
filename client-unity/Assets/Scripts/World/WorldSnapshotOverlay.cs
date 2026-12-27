@@ -179,6 +179,10 @@ namespace Imperion.Client
         private readonly List<UnitGroup> playerVillagers = new List<UnitGroup>();
         private readonly List<ConstructionWorker> playerConstructionWorkers = new List<ConstructionWorker>();
         private Vector2 commandScrollPosition;
+        private string accountEmailInput = "";
+        private string accountPasswordInput = "";
+        private string accountStatus = "";
+        private bool accountBusy;
 
         private void Awake()
         {
@@ -235,6 +239,12 @@ namespace Imperion.Client
                 statusMessage = string.IsNullOrEmpty(api.ClaimedCountryCode)
                     ? "Session prête. Choisissez un pays pour commencer."
                     : "Session restaurée : " + api.ClaimedCountryCode + ". Connexion au monde multijoueur…";
+                if (!string.IsNullOrEmpty(api.ClaimedCountryCode))
+                {
+                    countryCode = api.ClaimedCountryCode;
+                    countryClaimed = true;
+                }
+                accountEmailInput = api.AccountEmail ?? "";
                 api.StartWorldPolling();
                 Debug.Log("IMPERION guest session ready: " + api.PlayerId);
             }
@@ -800,12 +810,104 @@ namespace Imperion.Client
             }
         }
 
+        private void DrawAccountControls()
+        {
+            GUILayout.Space(5f);
+            GUILayout.Label("COMPTE JOUEUR");
+            if (!string.IsNullOrEmpty(api.AccountEmail))
+            {
+                GUILayout.Label("Connecté : " + api.AccountEmail);
+                if (GUILayout.Button(accountBusy ? "Déconnexion…" : "Se déconnecter") && !accountBusy)
+                    _ = LogoutAccountAsync();
+            }
+            else
+            {
+                GUILayout.Label("Enregistrez votre session invité pour conserver votre progression.");
+                accountEmailInput = GUILayout.TextField(accountEmailInput, 120);
+                accountPasswordInput = GUILayout.PasswordField(accountPasswordInput, '*', 64);
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button(accountBusy ? "…" : "Créer / lier un compte") && !accountBusy)
+                    _ = RegisterAccountAsync();
+                if (GUILayout.Button(accountBusy ? "…" : "Connexion") && !accountBusy)
+                    _ = LoginAccountAsync();
+                GUILayout.EndHorizontal();
+            }
+
+            if (!string.IsNullOrEmpty(accountStatus))
+                GUILayout.Label(accountStatus);
+            GUILayout.Space(5f);
+        }
+
+        private async Task RegisterAccountAsync()
+        {
+            accountBusy = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.RegisterCurrentGuestAsync(accountEmailInput, accountPasswordInput);
+                accountStatus = "Compte créé : votre progression actuelle est liée à cette adresse.";
+            }
+            catch (Exception exception)
+            {
+                accountStatus = exception.Message;
+            }
+            finally
+            {
+                accountBusy = false;
+            }
+        }
+
+        private async Task LoginAccountAsync()
+        {
+            accountBusy = true;
+            try
+            {
+                await api.LoginAsync(accountEmailInput, accountPasswordInput);
+                accountStatus = "Connexion réussie. Progression du compte chargée.";
+                if (!string.IsNullOrEmpty(api.ClaimedCountryCode))
+                {
+                    countryCode = api.ClaimedCountryCode;
+                    countryClaimed = true;
+                }
+                api.StartWorldPolling();
+            }
+            catch (Exception exception)
+            {
+                accountStatus = exception.Message;
+            }
+            finally
+            {
+                accountBusy = false;
+            }
+        }
+
+        private async Task LogoutAccountAsync()
+        {
+            accountBusy = true;
+            try
+            {
+                await api.LogoutAsync();
+                countryClaimed = false;
+                accountStatus = "Déconnecté. Connectez-vous ou créez une session invitée.";
+            }
+            catch (Exception exception)
+            {
+                accountStatus = exception.Message;
+            }
+            finally
+            {
+                accountBusy = false;
+            }
+        }
+
         private void OnGUI()
         {
             GUILayout.BeginArea(new Rect(16f, 16f, 410f, Mathf.Min(Screen.height - 32f, 650f)), GUI.skin.box);
             commandScrollPosition = GUILayout.BeginScrollView(commandScrollPosition);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
+            DrawAccountControls();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Code pays", GUILayout.Width(85f));
             countryCode = GUILayout.TextField(countryCode, 2, GUILayout.Width(55f));
