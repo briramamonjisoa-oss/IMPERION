@@ -284,7 +284,7 @@ test("military convoys are authenticated, deliver forward food stocks and can be
 });
 
 test("active military convoys are interpolated and rendered on the Unity world map", () => {
-  assert.match(server, /start_x,end_x/);
+  assert.match(server, /start_x,start_y,end_x,end_y/);
   assert.match(unityHud, /public MilitaryConvoy\[\] militaryConvoys/);
   assert.match(unityHud, /DateTimeOffset\.UtcNow\.ToUnixTimeMilliseconds/);
   assert.match(unityHud, /UpdateConvoyMarker\(key, x, y, convoy\.amount\)/);
