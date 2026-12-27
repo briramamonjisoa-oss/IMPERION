@@ -9,6 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat");
+const { filterWorldSnapshotForPlayer } = require("./reconnaissance");
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -1692,7 +1693,14 @@ const server = http.createServer((req, res) => {
     }
   }
   if (req.method === "GET" && url.pathname === "/api/world") {
-    return json(res, 200, advanceWorld());
+    const snapshot = advanceWorld();
+    const playerId = authenticatedPlayerId(req);
+    const country = playerId
+      ? db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId)
+      : null;
+    return json(res, 200, country
+      ? filterWorldSnapshotForPlayer(snapshot, country.country_code)
+      : snapshot);
   }
   if (req.method === "POST" && url.pathname === "/api/auth/register") {
     let body = "";
@@ -2780,7 +2788,15 @@ function broadcast(message) {
       client.close(4001, "Session expired or revoked");
       continue;
     }
-    client.send(data);
+    const country = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(client.playerId);
+    if (!country) {
+      client.close(4001, "Player country unavailable");
+      continue;
+    }
+    const personalized = message.snapshot
+      ? { ...message, snapshot: filterWorldSnapshotForPlayer(message.snapshot, country.country_code) }
+      : message;
+    client.send(JSON.stringify(personalized));
   }
 }
 
@@ -2792,7 +2808,14 @@ function handleWorldSocket(socket, request) {
   socket.sessionTokenHash = tokenMatch
     ? crypto.createHash("sha256").update(tokenMatch[1]).digest("hex")
     : null;
-  socket.send(JSON.stringify({ type: "world:snapshot", snapshot: advanceWorld() }));
+  const snapshot = advanceWorld();
+  const country = socket.playerId
+    ? db.prepare("SELECT country_code FROM players WHERE player_id=?").get(socket.playerId)
+    : null;
+  socket.send(JSON.stringify({
+    type: "world:snapshot",
+    snapshot: country ? filterWorldSnapshotForPlayer(snapshot, country.country_code) : snapshot
+  }));
   socket.on("message", raw => {
     try {
       const message = JSON.parse(raw.toString());
