@@ -945,6 +945,9 @@ function advanceAI(timestamp) {
   }
 }
 function advanceWorld() {
+  db.prepare("UPDATE diplomacy SET status='ended' WHERE relation='peace' AND status='active' AND expires_at IS NOT NULL AND expires_at<=?")
+    .run(Date.now());
+
   const timestamp = Date.now();
   advanceAI(timestamp);
   const world = db.prepare("SELECT * FROM world WHERE world_id=1").get();
@@ -1968,6 +1971,11 @@ const server = http.createServer((req, res) => {
         const aiProfile=db.prepare("SELECT personality FROM ai_countries WHERE country_code=?").get(target);
         const personality=aiProfile?.personality||"balanced";
         const atWarWithSender=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
+        const activePeace = db.prepare("SELECT expires_at FROM diplomacy WHERE status='active' AND relation='peace' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
+          .get(owner.country_code,target,target,owner.country_code,createdAt);
+        if(input.relation==="war" && activePeace)
+          return json(res,409,{error:"Un traité de paix est encore en vigueur. La guerre ne peut pas reprendre avant son expiration."});
+
         const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
           .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
         const requesterStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(owner.country_code).total;
