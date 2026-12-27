@@ -556,6 +556,7 @@ const BUILDINGS = {
   market: { label: "Marché", cost: { wood: 50, stone: 30 }, duration: 120, production: { gold: 2 } },
   house: { label: "Maison", cost: { wood: 35, stone: 5 }, duration: 50, production: {}, housing: 2500 },
   town_center: { label: "Centre-ville", cost: { wood: 100, stone: 80, gold: 25 }, duration: 240, production: {}, housing: 10000, requiresTerritory: true },
+  supply_depot: { label: "Dépôt de ravitaillement", cost: { wood: 100, stone: 80, iron: 35, gold: 25 }, duration: 180, production: {}, requiresTerritory: true },
   palisade: { label: "Palissade", cost: { wood: 90, stone: 10 }, duration: 90, production: {}, defense: 15, requiresTerritory: true },
   stone_wall: { label: "Muraille de pierre", cost: { wood: 60, stone: 140 }, duration: 180, production: {}, defense: 35, requiresTerritory: true, requiredTech: "masonry" },
   watchtower: { label: "Tour de guet", cost: { wood: 80, stone: 70, gold: 15 }, duration: 150, production: {}, defense: 20, towerDamage: 2, requiresTerritory: true, requiredTech: "masonry" },
@@ -1187,13 +1188,15 @@ function advanceWorld() {
     const groups=db.prepare("SELECT id,quantity,morale FROM unit_groups WHERE country_code=? AND quantity>0").all(countryCode);
     const totalSoldiers=groups.reduce((sum,group)=>sum+group.quantity,0);
     const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(countryCode);
-    const supply=calculateMilitarySupply(totalSoldiers,economy?.food||0,elapsedMs/60_000,account.food_remainder||0);
+    const depotCount=db.prepare("SELECT COUNT(*) AS count FROM buildings WHERE country_code=? AND building_type='supply_depot' AND durability>0").get(countryCode)?.count||0;
+    const depotEfficiency=Math.min(0.3,depotCount*0.1);
+    const supply=calculateMilitarySupply(totalSoldiers,economy?.food||0,elapsedMs/60_000,account.food_remainder||0,depotEfficiency);
     db.transaction(()=>{
       db.prepare("UPDATE country_economy SET food=MAX(0,food-?) WHERE country_code=?").run(supply.consumedFood,countryCode);
       for(const group of groups){const morale=calculateSupplyMorale(group.morale,supply.coverage);db.prepare("UPDATE unit_groups SET morale=? WHERE id=?").run(morale,group.id);}
       db.prepare("UPDATE military_supply SET last_tick_at=?,supplied=?,food_remainder=? WHERE country_code=?").run(timestamp,supply.supplied?1:0,supply.foodRemainder,countryCode);
       if(Boolean(account.supplied)!==supply.supplied){
-        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(supply.supplied?"military.supply_restored":"military.supply_shortage",JSON.stringify({countryCode,totalSoldiers,requiredFood:supply.requiredFood,consumedFood:supply.consumedFood,coverage:supply.coverage}),timestamp);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(supply.supplied?"military.supply_restored":"military.supply_shortage",JSON.stringify({countryCode,totalSoldiers,requiredFood:supply.requiredFood,consumedFood:supply.consumedFood,coverage:supply.coverage,depotCount,depotEfficiency}),timestamp);
       }
     })();
   }
