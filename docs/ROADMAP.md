@@ -110,6 +110,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [ ] Expand strategic war goals and tactical combat decisions.
 - [x] Add persistent national technology research with seven historical eras, prerequisites, resource costs, timed completion, private country progress, production bonuses, autonomous AI research, shared AI/player economic production, and server-enforced unlocks for siege engines, stone defenses, fortresses, and oil wells.
 - [x] Add eight research-gated era production buildings from mechanical workshops and printing houses through factories, steelworks, power plants, data centers, and advanced-materials plants; expose them in Unity, apply their resource output to player and AI economies, and let AI countries construct them according to their research and personality.
+- [x] Add research-gated medieval knights and trebuchets, industrial musket infantry, and motorized tanks; integrate their costs, recruitment times, combat strength, siege/battle orders, AI army selection, and Unity recruitment controls.
 - [x] Give military AI a wartime bias toward iron and siege research, while industrial AI prioritizes masonry and infrastructure; keep balanced AI on the historical default path.
 - [ ] Expand production chains and era-specific buildings, units, and infrastructure; deepen AI technology priorities and strategic specialization.
 - [x] Add player-to-player diplomacy proposals and acceptance/rejection.
