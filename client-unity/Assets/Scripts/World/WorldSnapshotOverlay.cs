@@ -227,8 +227,14 @@ namespace Imperion.Client
             try
             {
                 if (!api.IsAuthenticated)
-                    await api.CreateGuestSessionAsync();
-                statusMessage = "Session invitée prête. Connexion au monde multijoueur…";
+                {
+                    bool restored = await api.RestoreSessionAsync();
+                    if (!restored)
+                        await api.CreateGuestSessionAsync();
+                }
+                statusMessage = string.IsNullOrEmpty(api.ClaimedCountryCode)
+                    ? "Session prête. Choisissez un pays pour commencer."
+                    : "Session restaurée : " + api.ClaimedCountryCode + ". Connexion au monde multijoueur…";
                 api.StartWorldPolling();
                 Debug.Log("IMPERION guest session ready: " + api.PlayerId);
             }
