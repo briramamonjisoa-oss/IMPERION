@@ -1597,7 +1597,8 @@ function advanceWorld() {
     if(steps>0){
       const totals={};
       const completed=db.prepare("SELECT building_type,COUNT(*) AS count FROM construction WHERE country_code=? AND completed=1 GROUP BY building_type").all(player.country_code);
-      const completedTechIds=getCompletedTechIds(player.country_code);\n      for(const row of completed){const spec=BUILDINGS[row.building_type];if(!spec)continue;for(const [resource,rate] of Object.entries(spec.production)){const multiplier=calculateProductionMultiplier(completedTechIds,resource);totals[resource]=(totals[resource]||0)+Math.floor(rate*row.count*steps*multiplier)}}
+      const completedTechIds=getCompletedTechIds(player.country_code);
+      for(const row of completed){const spec=BUILDINGS[row.building_type];if(!spec)continue;for(const [resource,rate] of Object.entries(spec.production)){const multiplier=calculateProductionMultiplier(completedTechIds,resource);totals[resource]=(totals[resource]||0)+Math.floor(rate*row.count*steps*multiplier)}}
       for(const [resource,amount] of Object.entries(totals))db.prepare("UPDATE country_economy SET "+resource+"="+resource+"+? WHERE country_code=?").run(amount,player.country_code);
       db.prepare("UPDATE country_economy SET last_tick_at=? WHERE country_code=?").run(economy.last_tick_at+steps*60_000,player.country_code);
     }
@@ -2991,7 +2992,8 @@ const server = http.createServer((req, res) => {
         const spec = UNITS[input.unitType];
         const quantity = Math.max(1, Math.min(20, Math.floor(Number(input.quantity) || 1)));
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou unité inconnue" });
-        if (spec.requiredTech && !getCompletedTechIds(owner.country_code).includes(spec.requiredTech))\n          return json(res, 403, { error: "Technologie requise : " + (getTech(spec.requiredTech)?.name || spec.requiredTech), requiredTech: spec.requiredTech });
+        if (spec.requiredTech && !getCompletedTechIds(owner.country_code).includes(spec.requiredTech))
+          return json(res, 403, { error: "Technologie requise : " + (getTech(spec.requiredTech)?.name || spec.requiredTech), requiredTech: spec.requiredTech });
         const protectorate = db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
           .get(owner.country_code,Date.now());
         if (protectorate && input.unitType !== "villager")
@@ -3104,7 +3106,8 @@ const server = http.createServer((req, res) => {
         const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const spec = BUILDINGS[input.buildingType];
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou bâtiment inconnu" });
-        if (spec.requiredTech && !getCompletedTechIds(owner.country_code).includes(spec.requiredTech))\n          return json(res, 403, { error: "Technologie requise : " + (getTech(spec.requiredTech)?.name || spec.requiredTech), requiredTech: spec.requiredTech });
+        if (spec.requiredTech && !getCompletedTechIds(owner.country_code).includes(spec.requiredTech))
+          return json(res, 403, { error: "Technologie requise : " + (getTech(spec.requiredTech)?.name || spec.requiredTech), requiredTech: spec.requiredTech });
         let territoryId=null;
         if(spec.requiresTerritory){
           const territory=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(input.territoryId,owner.country_code);
