@@ -2034,7 +2034,7 @@ function getSnapshot() {
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
-  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,dispatched_at,arrives_at,status,resolved_at FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
+  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
   const territorySupply=db.prepare("SELECT territory_id,country_code,food,updated_at FROM territory_supply ORDER BY territory_id").all();
   const airWings=db.prepare("SELECT * FROM air_wings ORDER BY created_at DESC").all();
   const airOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' ORDER BY started_at").all();
