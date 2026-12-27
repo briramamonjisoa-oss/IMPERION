@@ -575,7 +575,11 @@ const UNITS = {
   archer: { label: "Archer", cost: { food: 45, wood: 25, gold: 10 }, population: 1, duration: 35 },
   cavalry: { label: "Cavalier", cost: { food: 80, gold: 35 }, population: 2, duration: 50 },
   scout: { label: "Éclaireur", cost: { food: 35, gold: 10 }, population: 1, duration: 20 },
-  siege: { label: "Machine de siège", cost: { food: 100, wood: 100, iron: 80, gold: 50 }, population: 3, duration: 90, requiredTech: "iron_working" }
+  siege: { label: "Machine de siège", cost: { food: 100, wood: 100, iron: 80, gold: 50 }, population: 3, duration: 90, requiredTech: "iron_working" },
+  knight: { label: "Chevalier", cost: { food: 120, iron: 35, gold: 70 }, population: 3, duration: 75, requiredTech: "feudal_organization" },
+  trebuchet: { label: "Trébuchet", cost: { food: 100, wood: 180, iron: 60, gold: 90 }, population: 3, duration: 110, requiredTech: "mechanical_engineering" },
+  musket: { label: "Infanterie au mousquet", cost: { food: 90, wood: 35, iron: 70, gold: 55 }, population: 2, duration: 85, requiredTech: "industrial_chemistry" },
+  tank: { label: "Char de combat", cost: { food: 120, iron: 180, oil: 100, gold: 120 }, population: 4, duration: 150, requiredTech: "motorization" }
 };
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
@@ -845,7 +849,7 @@ function advanceAI(timestamp) {
           group.x=spawn.x;group.y=spawn.y;
         }
         if(!enemyGroups.length)continue;
-        const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2};
+        const unitPower={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16};
         const ownStrength=(unitPower[group.unit_type]||1)*group.quantity;
         const target=enemyGroups.filter(enemy=>{
           const enemyStrength=(unitPower[enemy.unit_type]||1)*enemy.quantity;
@@ -1343,7 +1347,7 @@ function advanceWorld() {
     }
     const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='battle.round' AND json_extract(payload,'$.battleId')=?").get(battle.id)?.t||battle.started_at;
     if(timestamp-lastRound<10_000)continue;
-    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9};
+    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16};
     const attackerOrder=db.prepare("SELECT order_type FROM unit_orders WHERE group_id=? AND status='moving'").get(attacker.id);
     const attackerMorale=Math.max(0,Math.min(100,Number(attacker.morale??100)));
     const defenderMorale=Math.max(0,Math.min(100,Number(defender?.morale??100)));
@@ -1374,7 +1378,7 @@ function advanceWorld() {
     for(const assault of assaultOrders){
       const assaultGroup=db.prepare("SELECT * FROM unit_groups WHERE id=? AND quantity>0").get(assault.group_id);
       if(!assaultGroup){db.prepare("DELETE FROM battle_assault_orders WHERE group_id=?").run(assault.group_id);continue;}
-      const rate=assault.method==="breach"&&assaultGroup.unit_type==="siege"?Math.max(1,assaultGroup.quantity*.9):assault.method==="ladder"&&assaultGroup.unit_type==="infantry"?Math.max(1,assaultGroup.quantity*.35):0;
+      const rate=assault.method==="breach"&&["siege","trebuchet"].includes(assaultGroup.unit_type)?Math.max(1,assaultGroup.quantity*.9):assault.method==="ladder"&&assaultGroup.unit_type==="infantry"?Math.max(1,assaultGroup.quantity*.35):0;
       if(rate<=0)continue;
       const progress=Math.min(100,Number(assault.progress||0)+rate);
       db.prepare("UPDATE battle_assault_orders SET progress=?,updated_at=? WHERE group_id=?").run(progress,timestamp,assault.group_id);
@@ -1434,7 +1438,7 @@ function advanceWorld() {
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(attackerLoss,attackerMoraleAfter,attacker.id);
       if(defender)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(defenderLoss,defenderMoraleAfter,defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
-      const siegeMultiplier=attacker.unit_type==="siege"?(attackerSpecial==="bombard"?3.2:2.2):attackerSpecial==="bombard"?2.4:.35;
+      const siegeMultiplier=["siege","trebuchet"].includes(attacker.unit_type)?(attackerSpecial==="bombard"?3.2:2.2):attackerSpecial==="bombard"?2.4:.35;
       const structureDamage=[];
       for(const fortification of fortifications){
         const baseDefense=BUILDINGS[fortification.building_type]?.defense||8;
@@ -2131,8 +2135,8 @@ const server = http.createServer((req, res) => {
 
         const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
           .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
-        const requesterStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(owner.country_code).total;
-        const defenderStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(target).total;
+        const requesterStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'tank' THEN 16 WHEN 'trebuchet' THEN 12 WHEN 'knight' THEN 10 WHEN 'siege' THEN 9 WHEN 'musket' THEN 8 WHEN 'cavalry' THEN 7 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(owner.country_code).total;
+        const defenderStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'tank' THEN 16 WHEN 'trebuchet' THEN 12 WHEN 'knight' THEN 10 WHEN 'siege' THEN 9 WHEN 'musket' THEN 8 WHEN 'cavalry' THEN 7 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(target).total;
         const defenderGold = db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(target)?.gold ?? 0;
         const requesterTerritories = db.prepare("SELECT COUNT(*) AS total FROM territory_control WHERE owner_country=?").get(owner.country_code).total;
         const defenderTerritories = db.prepare("SELECT COUNT(*) AS total FROM territory_control WHERE owner_country=?").get(target).total;
@@ -2366,7 +2370,7 @@ const server = http.createServer((req, res) => {
         const timestamp=Date.now();
         db.prepare("INSERT INTO battle_urban_building_orders(battle_id,building_id,group_id,country_code,action,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(battle_id,building_id,group_id) DO UPDATE SET action=excluded.action,updated_at=excluded.updated_at").run(battle.id,building.id,group.id,owner.country_code,action,timestamp);
         if(action==="attack"&&building.durability>0){
-          const baseDamage=Math.max(1,Math.floor(group.quantity*(({infantry:1.2,archer:.45,cavalry:.7,siege:3,scout:.25,villager:.1}[group.unit_type])||.5)));
+          const baseDamage=Math.max(1,Math.floor(group.quantity*(({infantry:1.2,archer:.45,cavalry:.7,siege:3,trebuchet:3.8,knight:1.8,musket:1.5,tank:4.5,scout:.25,villager:.1}[group.unit_type])||.5)));
           const guarded=building.country_code===battle.defender_country&&db.prepare("SELECT 1 FROM battle_urban_building_orders WHERE battle_id=? AND building_id=? AND country_code=? AND action='defend'").get(battle.id,building.id,battle.defender_country);
           const damage=Math.min(building.durability,guarded?Math.max(1,Math.floor(baseDamage*.5)):baseDamage);
           db.prepare("UPDATE buildings SET durability=MAX(0,durability-?) WHERE id=?").run(damage,building.id);
@@ -2455,10 +2459,10 @@ const server = http.createServer((req, res) => {
         if(!owner||!battle||!group||group.country_code!==owner.country_code||
           ![battle.attacker_group_id,battle.defender_group_id].includes(group.id))
           return json(res,403,{error:"Groupe ou bataille non autorisé"});
-        const allowedActions={infantry:["attack","defend","hold","brace","retreat"],archer:["attack","defend","hold","volley","retreat"],cavalry:["attack","defend","hold","charge","retreat"],siege:["attack","defend","hold","bombard","retreat"],scout:["attack","defend","hold","retreat"]};
+        const allowedActions={infantry:["attack","defend","hold","brace","retreat"],archer:["attack","defend","hold","volley","retreat"],cavalry:["attack","defend","hold","charge","retreat"],siege:["attack","defend","hold","bombard","retreat"],scout:["attack","defend","hold","retreat"],knight:["attack","defend","hold","charge","retreat"],trebuchet:["attack","defend","hold","bombard","retreat"],musket:["attack","defend","hold","volley","retreat"],tank:["attack","defend","hold","bombard","retreat"]};
         if(["ladder","breach"].includes(action)){
           if(group.id!==battle.attacker_group_id)return json(res,403,{error:"Seul le groupe attaquant peut lancer un assaut urbain"});
-          const valid=(action==="ladder"&&group.unit_type==="infantry")||(action==="breach"&&group.unit_type==="siege");
+          const valid=(action==="ladder"&&group.unit_type==="infantry")||(action==="breach"&&["siege","trebuchet"].includes(group.unit_type));
           if(!valid)return json(res,400,{error:action==="ladder"?"Les échelles nécessitent de l'infanterie":"La brèche nécessite des machines de siège"});
           if(!battle.territory_id)return json(res,409,{error:"Bataille sans province fortifiée"});
           const timestamp=Date.now();
