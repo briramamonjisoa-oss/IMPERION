@@ -165,6 +165,8 @@ test("Unity exposes airbase construction and aircraft production", () => {
   assert.match(unityApi, /SendAirMissionAsync\(string wingId, string mission, string targetType, string targetId\)/);
   assert.match(unityHud, /BuildAirWingAsync\("fighter"/);
   assert.match(unityHud, /BuildAirWingAsync\("strategic_bomber"/);
+  assert.match(unityHud, /LaunchAirMissionAsync\(wing\.id, targetType, report\.target_id\)/);
+  assert.match(unityHud, /Frapper /);
 });
 
 
