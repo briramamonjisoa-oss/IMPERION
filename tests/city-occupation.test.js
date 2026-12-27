@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationProductionFactor, calculateCapitalDefenseFactor } = require("../server/city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor } = require("../server/city-occupation");
 
 test("city capture applies controlled displacement and prosperity damage", () => {
   assert.deepEqual(calculateCityCaptureImpact(1000, 70, false), {
@@ -33,9 +33,9 @@ test("garrisons reduce occupation unrest and weakly secured capitals are harder 
 });
 
 test("occupation unrest reduces city growth and production without eliminating it", () => {
-  assert.equal(calculateOccupationProductionFactor(0), 1);
-  assert.equal(calculateOccupationProductionFactor(50), 0.6);
-  assert.equal(calculateOccupationProductionFactor(100), 0.25);
+  assert.equal(calculateOccupationGrowthFactor(0), 1);
+  assert.equal(calculateOccupationGrowthFactor(50), 0.6);
+  assert.equal(calculateOccupationGrowthFactor(100), 0.25);
 });
 
 test("a capital provides a fifteen percent defensive bonus", () => {
