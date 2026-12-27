@@ -139,6 +139,7 @@ Build in small testable increments. The browser prototype is not the online game
 
 - [x] Connecter le client Unity au flux WebSocket partagé du monde, avec reconnexion progressive et polling HTTP de secours ; les commandes restent validées par les routes HTTP autoritaires. La compilation et le test en éditeur Unity restent à effectuer.
 - [x] Séparer le flux temps réel du client Unity du flux historique du prototype navigateur : `/ws/player` exige une session Bearer valide, tandis que `/ws` reste temporairement compatible avec le prototype. Le client Unity attend son authentification avant de s'abonner et renouvelle sa connexion après un changement de session ; les commandes restent côté HTTP avec validation serveur.
+- [x] Restaurer les sessions Unity persistées : validation serveur du jeton, récupération du joueur et du pays contrôlé, réutilisation de la session au redémarrage et création d'un invité uniquement si aucune session valide n'existe. Le jeton est conservé localement via PlayerPrefs pour ce prototype ; un stockage sécurisé système (Keychain/Keystore) reste requis avant une diffusion publique.
 - [x] Increase AI army targets during active wars and select unit types according to country personality.
 - [x] Build city fortifications during wartime and expand housing near population capacity.
 - [x] Evaluate diplomatic proposals to AI-controlled countries and record their decisions in the world event history.
