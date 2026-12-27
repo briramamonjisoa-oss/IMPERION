@@ -230,13 +230,23 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const blockedResearchQueue = await post("/api/research", { techId: "masonry" }, account.token);
   assert.equal(blockedResearchQueue.status, 409);
 
-  const researchSnapshot = await (await fetch(baseUrl + "/api/world", {
+  const researchDb = new Database(path.join(tempDir, "test.sqlite"));
+  researchDb.prepare("UPDATE country_research SET completes_at=? WHERE country_code='FR' AND tech_id='agricultural_rotation'")
+    .run(Date.now() - 1);
+  researchDb.close();
+
+  const completedResearchSnapshot = await (await fetch(baseUrl + "/api/world", {
     headers: { authorization: "Bearer " + account.token }
   })).json();
-  assert.ok(researchSnapshot.research.some(item =>
-    item.country_code === "FR" && item.tech_id === "agricultural_rotation" && !item.completed
+  assert.ok(completedResearchSnapshot.research.some(item =>
+    item.country_code === "FR" && item.tech_id === "agricultural_rotation" && item.completed
   ));
-  assert.equal(researchSnapshot.technologyTree.length, 15);
+  assert.equal(completedResearchSnapshot.technologyTree.length, 15);
+
+  const nextResearch = await post("/api/research", { techId: "masonry" }, account.token);
+  assert.equal(nextResearch.status, 201);
+  const blockedAdvancedRecruitment = await post("/api/recruit", { unitType: "siege", quantity: 1 }, account.token);
+  assert.equal(blockedAdvancedRecruitment.status, 403);
   assert.ok(personalizedUpdate.snapshot.units.every(unit => unit.country_code === "FR" || unit.id === "ws-visible-fr-group"));
 
   const peaceWithoutWar = await post("/api/diplomacy", {
