@@ -273,6 +273,7 @@ namespace Imperion.Client
         private readonly List<UnitGroup> playerVillagers = new List<UnitGroup>();
         private readonly List<ConstructionWorker> playerConstructionWorkers = new List<ConstructionWorker>();
         private Vector2 commandScrollPosition;
+        private string serverUrlInput = "";
         private string accountEmailInput = "";
         private string accountPasswordInput = "";
         private string accountStatus = "";
@@ -291,6 +292,8 @@ namespace Imperion.Client
         private void Start()
         {
             api.WorldSnapshotReceived += HandleWorldSnapshot;
+            api.ServerUrlChanged += HandleServerUrlChanged;
+            serverUrlInput = api.BaseUrl;
             _ = EnsureGuestSessionAsync();
         }
 
@@ -317,7 +320,10 @@ namespace Imperion.Client
         private void OnDestroy()
         {
             if (api != null)
+            {
                 api.WorldSnapshotReceived -= HandleWorldSnapshot;
+                api.ServerUrlChanged -= HandleServerUrlChanged;
+            }
         }
 
         private async Task EnsureGuestSessionAsync()
@@ -1017,6 +1023,31 @@ namespace Imperion.Client
             }
         }
 
+        private void HandleServerUrlChanged(string serverUrl)
+        {
+            serverUrlInput = serverUrl;
+            countryClaimed = false;
+            playerEconomy = null;
+            playerPopulation = null;
+            accountStatus = "Serveur changé. Création d'une nouvelle session…";
+            statusMessage = "Connexion au serveur " + serverUrl;
+            _ = EnsureGuestSessionAsync();
+        }
+
+        private void DrawServerConnectionControls()
+        {
+            GUILayout.Label("CONNEXION MULTIJOUEUR");
+            GUILayout.BeginHorizontal();
+            serverUrlInput = GUILayout.TextField(serverUrlInput, 180);
+            if (GUILayout.Button("Connecter", GUILayout.Width(90f)))
+            {
+                string error = api.ConfigureServerUrl(serverUrlInput);
+                if (!string.IsNullOrEmpty(error))
+                    accountStatus = error;
+            }
+            GUILayout.EndHorizontal();
+        }
+
         private void DrawAccountControls()
         {
             GUILayout.Space(5f);
@@ -1154,6 +1185,7 @@ namespace Imperion.Client
             commandScrollPosition = GUILayout.BeginScrollView(commandScrollPosition);
             GUILayout.Label("IMPERION · POSTE DE COMMANDEMENT");
             GUILayout.Label(statusMessage);
+            DrawServerConnectionControls();
             DrawAccountControls();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Code pays", GUILayout.Width(85f));
