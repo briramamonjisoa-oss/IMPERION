@@ -1132,7 +1132,13 @@ namespace Imperion.Client
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Territoire cédé (ID, facultatif)", GUILayout.Width(190f));
                 peaceConcessionTerritoryInput = GUILayout.TextField(peaceConcessionTerritoryInput, 48);
+                if (GUILayout.Button("Utiliser province sélectionnée", GUILayout.Width(180f)) &&
+                    WorldTerritoryOverlay.SelectedTerritoryOwnerCountry == warTargetCountry.Trim().ToUpperInvariant())
+                    peaceConcessionTerritoryInput = WorldTerritoryOverlay.SelectedTerritoryId ?? "";
                 GUILayout.EndHorizontal();
+                if (!string.IsNullOrEmpty(WorldTerritoryOverlay.SelectedTerritoryId))
+                    GUILayout.Label("Province sélectionnée : " + WorldTerritoryOverlay.SelectedTerritoryId +
+                        " · propriétaire : " + WorldTerritoryOverlay.SelectedTerritoryOwnerCountry);
                 if (GUILayout.Button("Proposer la paix à " + warTargetCountry) && !sendingOrder)
                     _ = ProposePeaceAsync();
                 foreach (Relation proposal in currentRelations)
