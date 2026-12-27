@@ -264,6 +264,7 @@ namespace Imperion.Client
             loadingDetails = true;
             using (UnityWebRequest request = UnityWebRequest.Get(worldEndpoint))
             {
+                if (api != null && api.IsAuthenticated) request.SetRequestHeader("Authorization", "Bearer " + api.SessionToken);
                 yield return request.SendWebRequest();
                 if (request.result != UnityWebRequest.Result.Success)
                 {
