@@ -1174,6 +1174,27 @@ function advanceWorld() {
     .run(Date.now());
 
   const timestamp = Date.now();
+  const suppliedCountries=db.prepare("SELECT DISTINCT country_code FROM unit_groups WHERE quantity>0").all();
+  for(const entry of suppliedCountries){
+    const countryCode=entry.country_code;
+    ensureEconomy(countryCode,timestamp);
+    const account=db.prepare("SELECT * FROM military_supply WHERE country_code=?").get(countryCode);
+    if(!account){db.prepare("INSERT INTO military_supply(country_code,last_tick_at,supplied) VALUES(?,?,1)").run(countryCode,timestamp);continue;}
+    const elapsedMs=Math.max(0,Math.min(10*60_000,timestamp-account.last_tick_at));
+    if(elapsedMs<60_000)continue;
+    const groups=db.prepare("SELECT id,quantity,morale FROM unit_groups WHERE country_code=? AND quantity>0").all(countryCode);
+    const totalSoldiers=groups.reduce((sum,group)=>sum+group.quantity,0);
+    const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(countryCode);
+    const supply=calculateMilitarySupply(totalSoldiers,economy?.food||0,elapsedMs/60_000);
+    db.transaction(()=>{
+      db.prepare("UPDATE country_economy SET food=MAX(0,food-?) WHERE country_code=?").run(supply.consumedFood,countryCode);
+      for(const group of groups){const morale=calculateSupplyMorale(group.morale,supply.coverage);db.prepare("UPDATE unit_groups SET morale=? WHERE id=?").run(morale,group.id);}
+      db.prepare("UPDATE military_supply SET last_tick_at=?,supplied=? WHERE country_code=?").run(timestamp,supply.supplied?1:0,countryCode);
+      if(Boolean(account.supplied)!==supply.supplied){
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(supply.supplied?"military.supply_restored":"military.supply_shortage",JSON.stringify({countryCode,totalSoldiers,requiredFood:supply.requiredFood,consumedFood:supply.consumedFood,coverage:supply.coverage}),timestamp);
+      }
+    })();
+  }
   const completedAirOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' AND completes_at<=?").all(timestamp);
   for(const order of completedAirOrders){
     const wing=db.prepare("SELECT * FROM air_wings WHERE id=?").get(order.wing_id);
@@ -1731,7 +1752,8 @@ function advanceWorld() {
     const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(order.group_id);
     if(!group){db.prepare("UPDATE unit_orders SET status='cancelled' WHERE id=?").run(order.id);continue;}
     const elapsed=Math.max(0,Math.min(30_000,timestamp-(order.last_update_at||order.issued_at)));
-    const speed=90/60; // degrés de carte par seconde, ralentis par le terrain.
+    const moraleFactor=Math.max(0.5,Math.min(1,0.5+(Number(group.morale??100)/200)));
+    const speed=(90/60)*moraleFactor; // Le manque de ravitaillement et le moral dégradé ralentissent les marches.
     const travel=speed*elapsed/1000;
     let route=[];
     try{route=JSON.parse(order.path_json||"[]")}catch{}
