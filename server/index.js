@@ -3448,6 +3448,41 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/unit-split") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input = JSON.parse(body || "{}");
+        const owner = db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const group = db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
+        const quantity = Math.floor(Number(input.quantity));
+        if (!owner || !group || group.country_code !== owner.country_code)
+          return json(res,403,{error:"Groupe militaire introuvable ou non autorisé"});
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity >= group.quantity)
+          return json(res,400,{error:"La division doit laisser au moins un soldat dans chaque groupe"});
+        if (db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?) LIMIT 1").get(group.id,group.id))
+          return json(res,409,{error:"Une armée engagée dans une bataille ne peut pas être divisée"});
+        if (db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving' LIMIT 1").get(group.id))
+          return json(res,409,{error:"Arrêtez le déplacement avant de diviser cette armée"});
+        if (db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering' LIMIT 1").get(group.id))
+          return json(res,409,{error:"Retirez d'abord cette unité de son travail"});
+        if (db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit' LIMIT 1").get(group.id))
+          return json(res,409,{error:"Une armée escortant un convoi ne peut pas être divisée"});
+        const newGroupId=crypto.randomUUID(),timestamp=Date.now();
+        db.transaction(()=>{
+          db.prepare("UPDATE unit_groups SET quantity=quantity-? WHERE id=?").run(quantity,group.id);
+          db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,?,?)")
+            .run(newGroupId,group.country_code,group.unit_type,quantity,group.x,group.y,group.morale,timestamp);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('unit.group_split',?,?)")
+            .run(JSON.stringify({sourceGroupId:group.id,newGroupId,countryCode:group.country_code,unitType:group.unit_type,quantity,remainingQuantity:group.quantity-quantity}),timestamp);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,newGroupId,remainingQuantity:group.quantity-quantity,snapshot});
+      } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/unit-order") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
