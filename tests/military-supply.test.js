@@ -6,9 +6,12 @@ const { calculateMilitarySupply, calculateSupplyMorale, FOOD_PER_HUNDRED_SOLDIER
 
 test("army supply scales food consumption with troop count and elapsed time", () => {
   assert.equal(FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE, 1);
-  assert.deepEqual(calculateMilitarySupply(100, 10, 1), { requiredFood: 1, consumedFood: 1, coverage: 1, supplied: true });
+  assert.deepEqual(calculateMilitarySupply(100, 10, 1), { requiredFood: 1, consumedFood: 1, coverage: 1, supplied: true, foodRemainder: 0 });
   assert.equal(calculateMilitarySupply(250, 10, 2).requiredFood, 5);
   assert.equal(calculateMilitarySupply(250, 10, 2).consumedFood, 5);
+  assert.equal(calculateMilitarySupply(1, 10, 1).requiredFood, 0);
+  assert.equal(calculateMilitarySupply(1, 10, 1).foodRemainder, 0.01);
+  assert.equal(calculateMilitarySupply(1, 10, 100).requiredFood, 1);
 });
 
 test("insufficient food is rationed and reported as a supply shortage", () => {
@@ -27,5 +30,5 @@ test("supply restores morale and shortages reduce it without going out of bounds
 });
 
 test("empty armies do not consume food", () => {
-  assert.deepEqual(calculateMilitarySupply(0, 0, 5), { requiredFood: 0, consumedFood: 0, coverage: 1, supplied: true });
+  assert.deepEqual(calculateMilitarySupply(0, 0, 5), { requiredFood: 0, consumedFood: 0, coverage: 1, supplied: true, foodRemainder: 0 });
 });
