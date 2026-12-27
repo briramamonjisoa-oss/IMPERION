@@ -18,6 +18,9 @@ namespace Imperion.Client
             public FleetPosition[] fleetPositions;
             public NavalBattle[] navalBattles;
             public Battle[] battles;
+            public BattleCityEntry[] battleCityEntries;
+            public UrbanPosition[] battleUrbanPositions;
+            public UrbanDistrict[] battleUrbanDistricts;
             public UnitOrder[] orders;
             public Economy[] economies;
             public Construction[] construction;
@@ -169,6 +172,39 @@ namespace Imperion.Client
             public string defender_group_id;
         }
 
+        [Serializable] private sealed class BattleCityEntry
+        {
+            public string battle_id;
+            public string attacker_country;
+            public string method;
+            public float progress;
+            public string status;
+            public long updated_at;
+        }
+
+        [Serializable] private sealed class UrbanPosition
+        {
+            public string battle_id;
+            public string group_id;
+            public string country_code;
+            public string current_node;
+            public string target_node;
+            public string path_json;
+            public float path_progress;
+            public long updated_at;
+        }
+
+        [Serializable] private sealed class UrbanDistrict
+        {
+            public string battle_id;
+            public string district_id;
+            public string control_country;
+            public string claimant_country;
+            public int progress;
+            public bool contested;
+            public long updated_at;
+        }
+
         [Serializable] private sealed class FleetPosition
         {
             public string fleetId;
@@ -217,6 +253,9 @@ namespace Imperion.Client
         private int selectedGroupQuantity;
         private string selectedBattleId;
         private string selectedBattleSummary;
+        private BattleCityEntry[] currentBattleCityEntries;
+        private UrbanPosition[] currentBattleUrbanPositions;
+        private UrbanDistrict[] currentBattleUrbanDistricts;
         private bool selectedGroupInBattle;
         private bool selectedGroupIsBattleAttacker;
         private string selectedOrderStatus = "Aucun ordre de déplacement actif.";
@@ -312,6 +351,9 @@ namespace Imperion.Client
         private void ApplySnapshot(Snapshot snapshot)
         {
             currentNavalBattles = snapshot.navalBattles;
+            currentBattleCityEntries = snapshot.battleCityEntries;
+            currentBattleUrbanPositions = snapshot.battleUrbanPositions;
+            currentBattleUrbanDistricts = snapshot.battleUrbanDistricts;
             currentReconnaissance = snapshot.reconnaissance;
             intelligenceReports.Clear();
             if (snapshot.intelligenceReports != null)
@@ -1399,9 +1441,110 @@ namespace Imperion.Client
             }
             else if (!string.IsNullOrEmpty(selectedBattleId) && !string.IsNullOrEmpty(selectedGroupId))
                 GUILayout.Label("Sélectionnez un groupe engagé dans cette bataille pour donner des ordres.");
+            DrawUrbanBattleControls();
             GUILayout.Label("Clic droit : ordre de déplacement · Molette : zoom · Bouton central : déplacer la carte");
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+        }
+
+        private void DrawUrbanBattleControls()
+        {
+            if (string.IsNullOrEmpty(selectedBattleId) || string.IsNullOrEmpty(selectedGroupId) ||
+                !selectedGroupInBattle || !countryClaimed ||
+                selectedGroupCountry != countryCode.Trim().ToUpperInvariant())
+                return;
+
+            BattleCityEntry entry = null;
+            if (currentBattleCityEntries != null)
+                foreach (BattleCityEntry candidate in currentBattleCityEntries)
+                    if (candidate != null && candidate.battle_id == selectedBattleId)
+                    {
+                        entry = candidate;
+                        break;
+                    }
+            if (entry == null) return;
+
+            GUILayout.Space(6f);
+            GUILayout.Label("COMBAT URBAIN · " + (entry.status == "inside_city" ? "DANS LA VILLE" : "ASSAUT DES ACCÈS"));
+            if (entry.status != "inside_city")
+            {
+                GUILayout.Label("Progression de l'entrée : " + Mathf.RoundToInt(entry.progress * 100f) + "% · " + entry.method);
+                return;
+            }
+
+            UrbanPosition selectedPosition = null;
+            if (currentBattleUrbanPositions != null)
+                foreach (UrbanPosition position in currentBattleUrbanPositions)
+                    if (position != null && position.battle_id == selectedBattleId && position.group_id == selectedGroupId)
+                    {
+                        selectedPosition = position;
+                        break;
+                    }
+            if (selectedPosition == null)
+            {
+                GUILayout.Label("Position de l'escouade en cours de synchronisation.");
+                return;
+            }
+
+            GUILayout.Label("Escouade : " + selectedPosition.current_node +
+                (string.IsNullOrEmpty(selectedPosition.target_node) ? "" : " → " + selectedPosition.target_node));
+            GUILayout.Label("Choisissez une intersection pour déplacer votre escouade :");
+            for (int y = 0; y < 5; y++)
+            {
+                GUILayout.BeginHorizontal();
+                for (int x = 0; x < 5; x++)
+                {
+                    string nodeId = "street-" + x + "-" + y;
+                    bool current = selectedPosition.current_node == nodeId;
+                    GUI.enabled = !sendingOrder && !current;
+                    if (GUILayout.Button(current ? "●" : (x + 1) + "," + (y + 1), GUILayout.Width(58f)))
+                        _ = SendUrbanMoveAsync(nodeId);
+                }
+                GUILayout.EndHorizontal();
+            }
+            GUI.enabled = true;
+
+            if (currentBattleUrbanDistricts != null)
+            {
+                GUILayout.Label("Contrôle des quartiers :");
+                foreach (UrbanDistrict district in currentBattleUrbanDistricts)
+                {
+                    if (district == null || district.battle_id != selectedBattleId) continue;
+                    string controller = string.IsNullOrEmpty(district.control_country) ? "contesté / neutre" : district.control_country;
+                    if (district.contested) controller += " · combat";
+                    else if (!string.IsNullOrEmpty(district.claimant_country)) controller += " · capture " + district.progress + "%";
+                    GUILayout.Label(district.district_id + " : " + controller);
+                }
+            }
+        }
+
+        private async Task SendUrbanMoveAsync(string targetNodeId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedBattleId) || string.IsNullOrEmpty(selectedGroupId) ||
+                !selectedGroupInBattle || string.IsNullOrEmpty(targetNodeId))
+                return;
+            if (!countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant())
+            {
+                statusMessage = "Vous ne pouvez déplacer que vos propres escouades.";
+                return;
+            }
+
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.SendUrbanMoveAsync(selectedBattleId, selectedGroupId, targetNodeId);
+                statusMessage = "Ordre urbain envoyé vers " + targetNodeId + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION urban movement failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
         }
 
         private void OnDestroy()
