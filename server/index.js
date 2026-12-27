@@ -2144,9 +2144,13 @@ function advanceWorld() {
   const ready=db.prepare("SELECT * FROM recruitment WHERE completed=0 AND completes_at<=?").all(timestamp);
   for(const order of ready){
     const group=db.prepare("SELECT id FROM unit_groups WHERE country_code=? AND unit_type=? ORDER BY created_at LIMIT 1").get(order.country_code,order.unit_type);
+    const spawn=countrySpawnPoint(order.country_code)||{x:0,y:0};
     if(group) db.prepare("UPDATE unit_groups SET quantity=quantity+? WHERE id=?").run(order.quantity,group.id);
-    else db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,created_at) VALUES(?,?,?,?,?)").run(crypto.randomUUID(),order.country_code,order.unit_type,order.quantity,timestamp);
+    else db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,100,?)")
+      .run(crypto.randomUUID(),order.country_code,order.unit_type,order.quantity,spawn.x,spawn.y,timestamp);
     db.prepare("UPDATE recruitment SET completed=1 WHERE id=?").run(order.id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('recruitment.completed',?,?)")
+      .run(JSON.stringify({countryCode:order.country_code,unitType:order.unit_type,quantity:order.quantity}),timestamp);
   }
   for (const player of db.prepare("SELECT country_code FROM players UNION SELECT country_code FROM ai_countries").all()) {
     ensureEconomy(player.country_code);
