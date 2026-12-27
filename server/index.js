@@ -21,6 +21,7 @@ const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualt
 const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
+const { getConvoyResource, calculateCombatLogistics } = require("./military-logistics");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
 const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
@@ -545,6 +546,11 @@ if(!buildingColumns.includes("durability"))db.exec("ALTER TABLE buildings ADD CO
 const battleColumns = db.prepare("PRAGMA table_info(battles)").all().map(column => column.name);
 if (!battleColumns.includes("territory_id")) db.exec("ALTER TABLE battles ADD COLUMN territory_id TEXT");
 db.exec("CREATE TABLE IF NOT EXISTS military_supply (country_code TEXT PRIMARY KEY,last_tick_at INTEGER NOT NULL,supplied INTEGER NOT NULL DEFAULT 1,food_remainder REAL NOT NULL DEFAULT 0)");
+const convoyColumns=db.prepare("PRAGMA table_info(military_convoys)").all().map(column=>column.name);
+if(!convoyColumns.includes("cargo_type"))db.exec("ALTER TABLE military_convoys ADD COLUMN cargo_type TEXT NOT NULL DEFAULT 'food'");
+const forwardSupplyColumns=db.prepare("PRAGMA table_info(territory_supply)").all().map(column=>column.name);
+if(!forwardSupplyColumns.includes("ammunition"))db.exec("ALTER TABLE territory_supply ADD COLUMN ammunition INTEGER NOT NULL DEFAULT 0");
+if(!forwardSupplyColumns.includes("fuel"))db.exec("ALTER TABLE territory_supply ADD COLUMN fuel INTEGER NOT NULL DEFAULT 0");
 const militarySupplyColumns=db.prepare("PRAGMA table_info(military_supply)").all().map(column=>column.name);
 if(!militarySupplyColumns.includes("food_remainder"))db.exec("ALTER TABLE military_supply ADD COLUMN food_remainder REAL NOT NULL DEFAULT 0");
 const navalOrderColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
@@ -1571,8 +1577,11 @@ function advanceWorld() {
       continue;
     }
     if(timestamp>=convoy.arrives_at){
-      db.prepare("INSERT INTO territory_supply(territory_id,country_code,food,updated_at) VALUES(?,?,?,?) ON CONFLICT(territory_id,country_code) DO UPDATE SET food=food+excluded.food,updated_at=excluded.updated_at")
-        .run(convoy.destination_territory_id,convoy.country_code,convoy.amount,timestamp);
+      const cargo=getConvoyResource(convoy.cargo_type||"food");
+      if(cargo){
+        db.prepare("INSERT INTO territory_supply(territory_id,country_code,food,ammunition,fuel,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(territory_id,country_code) DO UPDATE SET "+cargo.stock+"="+cargo.stock+"+excluded."+cargo.stock+",updated_at=excluded.updated_at")
+          .run(convoy.destination_territory_id,convoy.country_code,cargo.stock==="food"?convoy.amount:0,cargo.stock==="ammunition"?convoy.amount:0,cargo.stock==="fuel"?convoy.amount:0,timestamp);
+      }
       db.prepare("UPDATE military_convoys SET status='delivered',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.delivered',?,?)")
         .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,amount:convoy.amount}),timestamp);
@@ -2300,8 +2309,8 @@ function getSnapshot() {
   const cities=db.prepare("SELECT cities.*,CASE WHEN cities.id=(SELECT c2.id FROM cities c2 WHERE c2.country_code=cities.country_code ORDER BY c2.founded_at ASC,c2.id ASC LIMIT 1) THEN 1 ELSE 0 END AS is_capital,COALESCE(occupation.unrest,0) AS occupation_unrest,COALESCE(occupation.autonomy_status,'integrating') AS autonomy_status FROM cities LEFT JOIN city_occupations occupation ON occupation.city_id=cities.id AND occupation.occupier_country=cities.country_code ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
-  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at,escort_group_id FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
-  const territorySupply=db.prepare("SELECT territory_id,country_code,food,updated_at FROM territory_supply ORDER BY territory_id").all();
+  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,cargo_type,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at,escort_group_id FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
+  const territorySupply=db.prepare("SELECT territory_id,country_code,food,ammunition,fuel,updated_at FROM territory_supply ORDER BY territory_id").all();
   const airWings=db.prepare("SELECT * FROM air_wings ORDER BY created_at DESC").all();
   const airOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' ORDER BY started_at").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
@@ -3455,6 +3464,8 @@ const server = http.createServer((req, res) => {
         const destinationId=String(input.destinationTerritoryId||"");
         const destination=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(destinationId,owner?.country_code);
         const amount=Number(input.amount);
+        const cargoType=String(input.cargoType||"food");
+        const cargo=getConvoyResource(cargoType);
         const originCenter=origin?provinceCenter(origin.territory_id):null;
         const escortGroupId=String(input.escortGroupId||"");
         const escortGroup=escortGroupId?db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code=? AND quantity>0").get(escortGroupId,owner?.country_code):null;
@@ -3463,26 +3474,26 @@ const server = http.createServer((req, res) => {
           return json(res,409,{error:"Le groupe d'escorte doit rejoindre la ville de départ."});
         if(escortGroupId&&(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(escortGroupId,escortGroupId)||db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(escortGroupId)||db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(escortGroupId)||db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(escortGroupId)))
           return json(res,409,{error:"Ce groupe est déjà engagé, en déplacement, au travail ou affecté à un autre convoi."});
-        if(!owner||!origin||!destination||!Number.isInteger(amount)||amount<10||amount>100000)
+        if(!owner||!origin||!destination||!cargo||!Number.isInteger(amount)||amount<10||amount>100000)
           return json(res,400,{error:"Convoi invalide : choisissez une ville de départ, une province alliée et une cargaison de 10 à 100 000 unités."});
         const start=originCenter,end=provinceCenter(destinationId);
         if(!start||!end)return json(res,400,{error:"Coordonnées de route indisponibles pour cette province."});
         if(origin.territory_id===destinationId)return json(res,400,{error:"Le convoi doit rejoindre une autre province."});
         ensureEconomy(owner.country_code);
-        const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(owner.country_code);
-        if(!economy||economy.food<amount)return json(res,409,{error:"Réserves alimentaires insuffisantes pour charger ce convoi."});
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(!economy||Number(economy[cargo.economy]||0)<amount)return json(res,409,{error:"Réserves nationales insuffisantes pour cette cargaison."});
         const distance=distanceKm(start,end);
         const duration=Math.max(60,Math.ceil(distance*8));
         const now=Date.now(),id=crypto.randomUUID();
         db.transaction(()=>{
-          db.prepare("UPDATE country_economy SET food=food-? WHERE country_code=?").run(amount,owner.country_code);
-          db.prepare("INSERT INTO military_convoys(id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,escort_group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-            .run(id,owner.country_code,origin.id,destinationId,amount,start.x,start.y,end.x,end.y,now,now+duration*1000,escortGroupId||null);
+          db.prepare("UPDATE country_economy SET "+cargo.economy+"="+cargo.economy+"-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("INSERT INTO military_convoys(id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,escort_group_id,cargo_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .run(id,owner.country_code,origin.id,destinationId,amount,start.x,start.y,end.x,end.y,now,now+duration*1000,escortGroupId||null,cargoType);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.dispatched',?,?)")
-            .run(JSON.stringify({convoyId:id,countryCode:owner.country_code,originCityId:origin.id,destinationTerritoryId:destinationId,amount,distanceKm:Math.round(distance),durationSeconds:duration}),now);
+            .run(JSON.stringify({convoyId:id,countryCode:owner.country_code,originCityId:origin.id,destinationTerritoryId:destinationId,amount,cargoType,distanceKm:Math.round(distance),durationSeconds:duration}),now);
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
-        return json(res,201,{ok:true,convoyId:id,distanceKm:Math.round(distance),durationSeconds:duration,snapshot});
+        return json(res,201,{ok:true,convoyId:id,cargoType,distanceKm:Math.round(distance),durationSeconds:duration,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
