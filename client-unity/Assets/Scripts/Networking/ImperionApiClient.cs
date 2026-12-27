@@ -373,6 +373,12 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/army/create", JsonUtility.ToJson(new ArmyCreateRequest { name = name, divisionIds = divisionIds }), true);
         }
 
+        public Task<string> StartArmyOperationAsync(string armyId, string targetTerritoryId)
+        {
+            EnsureSession();
+            return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/army/operation/start", JsonUtility.ToJson(new ArmyOperationRequest { armyId = armyId, targetTerritoryId = targetTerritoryId }), true);
+        }
+
         public Task<string> OrderMilitaryArmyAsync(string armyId, float x, float y)
         {
             EnsureSession();
@@ -768,6 +774,7 @@ namespace Imperion.Client
         [Serializable] private sealed class ConstructionWorkersRequest { public string groupId; public string constructionId; public string action; }
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
         [Serializable] private sealed class ArmyCreateRequest { public string name; public string[] divisionIds; }
+        [Serializable] private sealed class ArmyOperationRequest { public string armyId; public string targetTerritoryId; }
         [Serializable] private sealed class ArmyOrderRequest { public string armyId; public float x; public float y; }
         [Serializable] private sealed class ArmyGeneralAppointmentRequest { public string armyId; public string name; public string specialty; }
         [Serializable] private sealed class DivisionGeneralAppointmentRequest { public string divisionId; public string name; public string specialty; }
