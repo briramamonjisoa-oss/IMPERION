@@ -1116,7 +1116,7 @@ function advanceWorld() {
   if (elapsedSeconds > 0) db.prepare("UPDATE world SET food=food+?,last_tick_at=? WHERE world_id=1")
     .run(elapsedSeconds,world.last_tick_at+elapsedSeconds*10_000);
   const aiWarships=db.prepare("SELECT f.* FROM naval_fleets f JOIN ai_countries a ON a.country_code=f.country_code WHERE f.ship_type IN ('warship','frigate','destroyer','submarine','carrier') AND f.quantity>0 AND f.health>0").all();
-  const sailingEnemies=db.prepare("SELECT f.* FROM naval_fleets f JOIN naval_orders o ON o.fleet_id=f.id AND o.status='sailing' WHERE f.ship_type='warship' AND f.quantity>0 AND f.health>0").all();
+  const sailingEnemies=db.prepare("SELECT f.* FROM naval_fleets f JOIN naval_orders o ON o.fleet_id=f.id AND o.status='sailing' WHERE f.ship_type IN ('warship','frigate','destroyer','submarine','carrier') AND f.quantity>0 AND f.health>0").all();
   for(const patrol of aiWarships){
     if(db.prepare("SELECT 1 FROM naval_orders WHERE fleet_id=? AND status='sailing'").get(patrol.id))continue;
     const patrolPosition=fleetPosition(patrol,timestamp);if(!patrolPosition)continue;
@@ -2738,7 +2738,7 @@ const server = http.createServer((req, res) => {
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? AND ship_type IN ('warship','frigate','destroyer','submarine','carrier')").get(input.attackerFleetId,owner?.country_code);
         const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=?").get(input.defenderFleetId);
-        if(!owner||!attacker||!defender||defender.country_code===owner.country_code||defender.ship_type!=="warship")return json(res,400,{error:"Cibles navales invalides : seuls les navires de guerre peuvent engager un combat"});
+        if(!owner||!attacker||!defender||defender.country_code===owner.country_code||!["warship","frigate","destroyer","submarine","carrier"].includes(defender.ship_type))return json(res,400,{error:"Cibles navales invalides : seuls les navires de guerre peuvent engager un combat"});
         const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
         if(relation?.relation!=="war")return json(res,409,{error:"Déclarez la guerre avant d'engager une bataille navale"});
         const escortCommitment=db.prepare("SELECT 1 FROM shipments WHERE status='in_transit' AND escort_fleet_id IN (?,?) LIMIT 1").get(attacker.id,defender.id);
