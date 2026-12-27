@@ -226,3 +226,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Extend military supply convoys to deliver food, ammunition (iron reserves), and fuel (oil reserves) into persistent province stockpiles; consume ammunition and fuel during land battle rounds, apply bounded combat penalties to undersupplied specialist units, record shortage events, and expose convoy controls and forward stock levels in Unity.
 
 - [x] Extend military logistics convoys to food, ammunition (iron) and fuel (oil), persist cargo types and forward stockpiles, expose cargo delivery and shortage events, and consume ammunition/fuel from nearby friendly depots during battles with combat penalties when supplies run low; add Unity dispatch controls and logistics stock display.
+
+- [x] Give forward supply stockpiles a base capacity of 500 per resource, expanded by 2,500 per intact local supply depot (up to 20 depots); cap convoy deliveries, record overflow, and prevent delivery when the destination province has changed hands.
