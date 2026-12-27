@@ -1617,6 +1617,8 @@ function getSnapshot() {
   const battleUrbanBuildingGarrisons=db.prepare("SELECT battle_id,building_id,garrison_id,country_code,unit_type,quantity,updated_at FROM battle_urban_building_garrisons").all();
   const relations=db.prepare("SELECT * FROM diplomacy WHERE status IN ('active','pending') ORDER BY created_at DESC").all();
 
+  const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
+  const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
   const warGoals = db.prepare("SELECT * FROM war_goals WHERE status!='cancelled' ORDER BY created_at DESC").all().map(goal => {
     const result = calculateWarGoalProgress(goal, { territories, units });
     if (goal.status === "active" && result.status === "achieved") {
@@ -1628,8 +1630,7 @@ function getSnapshot() {
       db.prepare("UPDATE war_goals SET progress=? WHERE id=? AND status='active'").run(result.progress, goal.id);
     }
     return { ...goal, progress: result.progress, status: result.status === "achieved" ? "achieved" : goal.status, remaining_enemy_units: result.remaining_enemy_units };
-  });  const tradeOffers=db.prepare("SELECT * FROM trades ORDER BY created_at DESC LIMIT 100").all();
-  const territories=db.prepare("SELECT * FROM territory_control ORDER BY territory_id").all();
+  });
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
