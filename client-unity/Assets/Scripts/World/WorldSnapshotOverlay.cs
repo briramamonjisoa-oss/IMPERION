@@ -18,6 +18,7 @@ namespace Imperion.Client
             public MilitaryFormation[] formations;
             public MilitaryGeneral[] generals;
             public MilitaryDivision[] divisions;
+            public MilitaryDivisionGeneral[] divisionGenerals;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -219,6 +220,18 @@ namespace Imperion.Client
             public int total_soldiers;
         }
 
+        [Serializable] private sealed class MilitaryDivisionGeneral
+        {
+            public string id;
+            public string division_id;
+            public string country_code;
+            public string name;
+            public string specialty;
+            public int level;
+            public int experience;
+            public int command_rating;
+        }
+
         [Serializable] private sealed class MilitaryGeneral
         {
             public string id;
@@ -366,11 +379,14 @@ namespace Imperion.Client
         private string formationNameInput = "Nouveau corps";
         private string generalNameInput = "Nouveau général";
         private string divisionNameInput = "Nouvelle division";
+        private string divisionGeneralNameInput = "Général de division";
+        private int divisionGeneralSpecialtyIndex;
         private string selectedDivisionName;
         private string selectedDivisionId;
         private int generalSpecialtyIndex;
         private MilitaryGeneral[] currentGenerals = Array.Empty<MilitaryGeneral>();
         private MilitaryDivision[] currentDivisions = Array.Empty<MilitaryDivision>();
+        private MilitaryDivisionGeneral[] currentDivisionGenerals = Array.Empty<MilitaryDivisionGeneral>();
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
@@ -513,6 +529,7 @@ namespace Imperion.Client
             currentFormations = snapshot.formations ?? Array.Empty<MilitaryFormation>();
             currentGenerals = snapshot.generals ?? Array.Empty<MilitaryGeneral>();
             currentDivisions = snapshot.divisions ?? Array.Empty<MilitaryDivision>();
+            currentDivisionGenerals = snapshot.divisionGenerals ?? Array.Empty<MilitaryDivisionGeneral>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -1052,6 +1069,27 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private async Task AppointDivisionGeneralAsync()
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedDivisionId) || !countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant()) return;
+            string name = (divisionGeneralNameInput ?? "").Trim();
+            if (name.Length < 3) { statusMessage = "Le nom du général de division doit contenir au moins trois caractères."; return; }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.AppointDivisionGeneralAsync(selectedDivisionId, name, GeneralSpecialtyCodeFor(divisionGeneralSpecialtyIndex));
+                statusMessage = response.Contains("ok") ? "Le général " + name + " prend le commandement de la division." : "Nomination impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de nomination : " + error.Message; }
+            finally { sendingOrder = false; }
+        }
+
+        private string GeneralSpecialtyCodeFor(int index)
+        {
+            switch (index) { case 1: return "assault"; case 2: return "defense"; case 3: return "logistics"; default: return "command"; }
         }
 
         private async Task CreateDivisionAsync(string candidateFormationId)
@@ -2094,6 +2132,21 @@ namespace Imperion.Client
                             {
                                 GUILayout.Label(division.formation_count + " corps · " + division.group_count +
                                     " groupes · " + division.total_soldiers + " soldats");
+                                MilitaryDivisionGeneral divisionGeneral = null;
+                                foreach (MilitaryDivisionGeneral general in currentDivisionGenerals)
+                                    if (general != null && general.division_id == selectedDivisionId) { divisionGeneral = general; break; }
+                                if (divisionGeneral != null)
+                                {
+                                    GUILayout.Label("Général de division : " + divisionGeneral.name + " · Niveau " + divisionGeneral.level);
+                                    GUILayout.Label("Spécialité : " + GeneralSpecialtyLabel(divisionGeneral.specialty) + " · Commandement " + divisionGeneral.command_rating + "/5 · " + divisionGeneral.experience + " XP");
+                                }
+                                else
+                                {
+                                    GUILayout.Label("Aucun général de division nommé.");
+                                    divisionGeneralNameInput = GUILayout.TextField(divisionGeneralNameInput, 40);
+                                    divisionGeneralSpecialtyIndex = GUILayout.SelectionGrid(divisionGeneralSpecialtyIndex, new[] { "Commandement", "Assaut", "Défense", "Logistique" }, 2);
+                                    if (GUILayout.Button("Nommer le général de division") && !sendingOrder) _ = AppointDivisionGeneralAsync();
+                                }
                                 break;
                             }
                     }
