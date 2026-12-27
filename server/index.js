@@ -593,7 +593,8 @@ const UNITS = {
   knight: { label: "Chevalier", cost: { food: 120, iron: 35, gold: 70 }, population: 3, duration: 75, requiredTech: "feudal_organization" },
   trebuchet: { label: "Trébuchet", cost: { food: 100, wood: 180, iron: 60, gold: 90 }, population: 3, duration: 110, requiredTech: "mechanical_engineering" },
   musket: { label: "Infanterie au mousquet", cost: { food: 90, wood: 35, iron: 70, gold: 55 }, population: 2, duration: 85, requiredTech: "industrial_chemistry" },
-  tank: { label: "Char de combat", cost: { food: 120, iron: 180, oil: 100, gold: 120 }, population: 4, duration: 150, requiredTech: "motorization" }
+  tank: { label: "Char de combat", cost: { food: 120, iron: 180, oil: 100, gold: 120 }, population: 4, duration: 150, requiredTech: "motorization" },
+  artillery: { label: "Artillerie de campagne", cost: { food: 100, wood: 70, iron: 160, coal: 80, gold: 100 }, population: 3, duration: 135, requiredTech: "industrial_chemistry" }
 };
 function ensureEconomy(code, timestamp = Date.now()) {
   db.prepare("INSERT OR IGNORE INTO country_economy(country_code,last_tick_at) VALUES(?,?)").run(code,timestamp);
@@ -984,6 +985,8 @@ function advanceAI(timestamp) {
       advancedMilitaryCandidates.push("tank");
     if (personality === "industrial" && aiCompletedTechIds.includes("industrial_chemistry") && canAffordUnit("musket"))
       advancedMilitaryCandidates.push("musket");
+    if (atWar && ["industrial","military"].includes(personality) && aiCompletedTechIds.includes("industrial_chemistry") && canAffordUnit("artillery") && (armyCounts.artillery||0)<3)
+      advancedMilitaryCandidates.push("artillery");
     const preferredUnit=advancedMilitaryCandidates[0] || (
       atWar&&enemyFortified&&aiCompletedTechIds.includes("iron_working")&&canAffordUnit("siege")&&(armyCounts.siege||0)<2?"siege":
       atWar&&personality==="military"&&economy.gold>=100?"cavalry":
@@ -1489,7 +1492,7 @@ function advanceWorld() {
     }
     const lastRound=db.prepare("SELECT MAX(created_at) AS t FROM events WHERE type='battle.round' AND json_extract(payload,'$.battleId')=?").get(battle.id)?.t||battle.started_at;
     if(timestamp-lastRound<10_000)continue;
-    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16};
+    const power={villager:1,infantry:5,archer:4,cavalry:7,scout:2,siege:9,knight:10,trebuchet:12,musket:8,tank:16,artillery:14};
     const attackerOrder=db.prepare("SELECT order_type FROM unit_orders WHERE group_id=? AND status='moving'").get(attacker.id);
     const attackerMorale=Math.max(0,Math.min(100,Number(attacker.morale??100)));
     const defenderMorale=Math.max(0,Math.min(100,Number(defender?.morale??100)));
@@ -2603,7 +2606,7 @@ const server = http.createServer((req, res) => {
         if(!owner||!battle||!group||group.country_code!==owner.country_code||
           ![battle.attacker_group_id,battle.defender_group_id].includes(group.id))
           return json(res,403,{error:"Groupe ou bataille non autorisé"});
-        const allowedActions={infantry:["attack","defend","hold","brace","retreat"],archer:["attack","defend","hold","volley","retreat"],cavalry:["attack","defend","hold","charge","retreat"],siege:["attack","defend","hold","bombard","retreat"],scout:["attack","defend","hold","retreat"],knight:["attack","defend","hold","charge","retreat"],trebuchet:["attack","defend","hold","bombard","retreat"],musket:["attack","defend","hold","volley","retreat"],tank:["attack","defend","hold","bombard","retreat"]};
+        const allowedActions={infantry:["attack","defend","hold","brace","retreat"],archer:["attack","defend","hold","volley","retreat"],cavalry:["attack","defend","hold","charge","retreat"],siege:["attack","defend","hold","bombard","retreat"],scout:["attack","defend","hold","retreat"],knight:["attack","defend","hold","charge","retreat"],trebuchet:["attack","defend","hold","bombard","retreat"],musket:["attack","defend","hold","volley","retreat"],tank:["attack","defend","hold","bombard","retreat"],artillery:["attack","defend","hold","bombard","retreat"]};
         if(["ladder","breach"].includes(action)){
           if(group.id!==battle.attacker_group_id)return json(res,403,{error:"Seul le groupe attaquant peut lancer un assaut urbain"});
           const valid=(action==="ladder"&&group.unit_type==="infantry")||(action==="breach"&&["siege","trebuchet"].includes(group.unit_type));
