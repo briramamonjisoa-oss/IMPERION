@@ -1732,6 +1732,9 @@ function advanceWorld() {
     db.transaction(()=>{
       db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(attackerLoss,attackerMoraleAfter,attacker.id);
       if(defender)db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?),morale=? WHERE id=?").run(defenderLoss,defenderMoraleAfter,defender.id);
+      const awardGeneralExperience=db.prepare("UPDATE military_generals SET experience=experience+10,level=MIN(10,1+CAST((experience+10)/100 AS INTEGER)),command_rating=MIN(5,1+CAST((experience+10)/250 AS INTEGER)) WHERE formation_id=(SELECT formation_id FROM military_formation_members WHERE group_id=?)");
+      awardGeneralExperience.run(attacker.id);
+      if(defender)awardGeneralExperience.run(defender.id);
       db.prepare("UPDATE battles SET attacker_losses=attacker_losses+?,defender_losses=defender_losses+? WHERE id=?").run(attackerLoss,defenderLoss,battle.id);
       const siegeMultiplier=["siege","trebuchet"].includes(attacker.unit_type)?(attackerSpecial==="bombard"?3.2:2.2):attackerSpecial==="bombard"?2.4:.35;
       const structureDamage=[];
