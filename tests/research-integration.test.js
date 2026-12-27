@@ -218,3 +218,11 @@ test("industrial chemistry unlocks field artillery for players and AI armies", (
   assert.match(unityHud, /RecruitUnitAsync\("artillery", 1\)/);
   assert.match(unityHud, /selectedGroupType == "artillery"/);
 });
+
+
+test("AI campaign target selection values cities and strategic infrastructure", () => {
+  assert.match(server, /const strategicValue=/);
+  assert.match(server, /factory","steelworks","power_plant","university","airbase","shipyard","oil_well","data_center/);
+  assert.match(server, /strategicValue:item\.strategicValue/);
+  assert.match(server, /artillery:14/);
+});
