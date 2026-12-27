@@ -16,6 +16,7 @@ namespace Imperion.Client
     public sealed class ImperionApiClient : MonoBehaviour
     {
         public event Action<string> WorldSnapshotReceived;
+        public event Action<string> ServerUrlChanged;
         [SerializeField, Min(1f)] private float worldPollIntervalSeconds = 5f;
         private Coroutine worldPollingRoutine;
         private CancellationTokenSource webSocketCancellation;
@@ -30,6 +31,42 @@ namespace Imperion.Client
         public string ClaimedCountryCode { get; private set; }
         public string AccountEmail { get; private set; }
         public bool IsAuthenticated => !string.IsNullOrEmpty(SessionToken);
+
+        private void Awake()
+        {
+            string savedUrl = PlayerPrefs.GetString("imperion.server.url", string.Empty);
+            if (!string.IsNullOrEmpty(savedUrl))
+                baseUrl = savedUrl.TrimEnd('/');
+        }
+
+        public string ConfigureServerUrl(string candidate)
+        {
+            string value = (candidate ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(value))
+                return "Adresse du serveur manquante.";
+
+            if (!value.Contains("://"))
+                value = "http://" + value;
+
+            if (!Uri.TryCreate(value, UriKind.Absolute, out Uri parsed) ||
+                (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) ||
+                string.IsNullOrEmpty(parsed.Host) || !string.IsNullOrEmpty(parsed.Query) ||
+                !string.IsNullOrEmpty(parsed.Fragment))
+                return "Adresse invalide. Utilisez http://adresse:8787 ou https://serveur.";
+
+            string normalized = parsed.GetLeftPart(UriPartial.Authority).TrimEnd('/') +
+                parsed.AbsolutePath.TrimEnd('/');
+            if (normalized == BaseUrl)
+                return "Ce serveur est déjà configuré.";
+
+            StopWorldPolling();
+            ClearStoredSession();
+            baseUrl = normalized;
+            PlayerPrefs.SetString("imperion.server.url", baseUrl);
+            PlayerPrefs.Save();
+            ServerUrlChanged?.Invoke(BaseUrl);
+            return string.Empty;
+        }
 
         [Serializable]
         private sealed class SessionResponse
