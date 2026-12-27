@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
-using UnityEngine.Networking;
 
 namespace Imperion.Client
 {
@@ -143,9 +142,6 @@ namespace Imperion.Client
             public string status;
         }
 
-        [Header("World sync")]
-        [SerializeField] private string worldEndpoint = "http://127.0.0.1:8787/api/world";
-        [SerializeField, Min(2f)] private float refreshSeconds = 5f;
         [SerializeField] private float mapScale = 0.1f;
         [SerializeField] private float markerSize = 0.22f;
 
