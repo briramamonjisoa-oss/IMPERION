@@ -90,3 +90,33 @@ test("Unity province management exposes the eight technology-gated industry buil
   for (const type of ["workshop", "printing_house", "university", "factory", "steelworks", "power_plant", "data_center", "advanced_materials_plant"])
     assert.match(unityTerritoryHud, new RegExp('BuildStructureAsync\\("' + type + '"\\)'));
 });
+
+test("later-era military units are gated by research and have distinct strategic power", () => {
+  const unitLines = server.split("\\n");
+  const units = [
+    ["knight", "feudal_organization"],
+    ["trebuchet", "mechanical_engineering"],
+    ["musket", "industrial_chemistry"],
+    ["tank", "motorization"]
+  ];
+  for (const [type, technology] of units) {
+    const line = unitLines.find(entry => entry.includes(type + ": {"));
+    assert.ok(line, "Missing unit spec: " + type);
+    assert.ok(line.includes('requiredTech: "' + technology + '"'), type + " must require " + technology);
+  }
+  assert.match(server, /knight:10/);
+  assert.match(server, /trebuchet:12/);
+  assert.match(server, /musket:8/);
+  assert.match(server, /tank:16/);
+  assert.match(server, /\["siege","trebuchet"\]\.includes\(assaultGroup\.unit_type\)/);
+  assert.match(server, /advancedMilitaryCandidates/);
+});
+
+test("Unity exposes later-era military recruitment and combat orders", () => {
+  for (const type of ["knight", "trebuchet", "musket", "tank"])
+    assert.match(unityHud, new RegExp('RecruitUnitAsync\\("' + type + '"'));
+  assert.match(unityHud, /selectedGroupType == "knight"/);
+  assert.match(unityHud, /selectedGroupType == "trebuchet"/);
+  assert.match(unityHud, /selectedGroupType == "musket"/);
+  assert.match(unityHud, /selectedGroupType == "tank"/);
+});
