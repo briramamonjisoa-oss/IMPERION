@@ -196,8 +196,35 @@ namespace Imperion.Client
 
         private void Start()
         {
-            StartCoroutine(RefreshWorld());
+            api.WorldSnapshotReceived += HandleWorldSnapshot;
+            api.StartWorldPolling();
             _ = EnsureGuestSessionAsync();
+        }
+
+        private void HandleWorldSnapshot(string json)
+        {
+            if (string.IsNullOrEmpty(json))
+                return;
+
+            SnapshotEnvelope envelope = JsonUtility.FromJson<SnapshotEnvelope>(json);
+            Snapshot snapshot = envelope != null && envelope.snapshot != null
+                ? envelope.snapshot
+                : JsonUtility.FromJson<Snapshot>(json);
+            if (snapshot != null)
+                ApplySnapshot(snapshot);
+        }
+
+        [Serializable]
+        private sealed class SnapshotEnvelope
+        {
+            public string type;
+            public Snapshot snapshot;
+        }
+
+        private void OnDestroy()
+        {
+            if (api != null)
+                api.WorldSnapshotReceived -= HandleWorldSnapshot;
         }
 
         private async Task EnsureGuestSessionAsync()
@@ -212,29 +239,6 @@ namespace Imperion.Client
             catch (Exception exception)
             {
                 Debug.LogWarning("IMPERION guest session unavailable: " + exception.Message);
-            }
-        }
-
-        private IEnumerator RefreshWorld()
-        {
-            while (true)
-            {
-                using (UnityWebRequest request = UnityWebRequest.Get(worldEndpoint))
-                {
-                    yield return request.SendWebRequest();
-                    if (request.result == UnityWebRequest.Result.Success)
-                    {
-                        Snapshot snapshot = JsonUtility.FromJson<Snapshot>(request.downloadHandler.text);
-                        if (snapshot != null)
-                            ApplySnapshot(snapshot);
-                    }
-                    else
-                    {
-                        Debug.LogWarning("IMPERION world overlay sync failed: " + request.error);
-                    }
-                }
-
-                yield return new WaitForSecondsRealtime(refreshSeconds);
             }
         }
 
