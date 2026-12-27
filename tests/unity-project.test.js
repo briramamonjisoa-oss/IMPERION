@@ -86,6 +86,8 @@ test("army splitting is server-authoritative, preserves morale and blocks unsafe
   assert.match(server, /unit_orders WHERE group_id=\? AND status='moving'/);
   assert.match(server, /worker_orders WHERE group_id=\? AND status='gathering'/);
   assert.ok(server.includes("military_convoy.delivered"));
+  assert.ok(server.includes("military_convoy.destination_lost"));
+  assert.ok(server.includes("military_convoy.overflow"));
   assert.match(server, /group\.morale,timestamp/);
   assert.match(server, /unit\.group_split/);
   assert.match(api, /SplitUnitGroupAsync/);
@@ -339,8 +341,8 @@ test("military convoys carry food, ammunition and fuel into forward stockpiles a
   assert.match(server, /cargo_type TEXT NOT NULL DEFAULT 'food'/);
   assert.match(server, /ammunition INTEGER NOT NULL DEFAULT 0/);
   assert.match(server, /fuel INTEGER NOT NULL DEFAULT 0/);
-  assert.match(server, /cargo\.stock==="ammunition"\?convoy\.amount:0/);
-  assert.match(server, /cargo\.stock==="fuel"\?convoy\.amount:0/);
+  assert.ok(server.includes("calculateCargoDelivery(current?.stock||0,convoy.amount,depots)"));
+  assert.ok(server.includes("building_type='supply_depot' AND durability>0"));
   assert.ok(server.includes("military_convoy.delivered"));
   assert.match(server, /calculateCombatLogistics\(group\.unit_type,group\.quantity/);
   assert.match(server, /distance<=300/);
