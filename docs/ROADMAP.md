@@ -106,7 +106,10 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add trade offers, escrow, acceptance/rejection, and AI trade decisions.
 - [x] Add alliances, non-aggression pacts, and war declarations (AI behavior remains basic).
 - [x] Add initial territory control and province conquest rules (needs balancing and broader tests).
-- [ ] Add visibility, reconnaissance, and terrain advantages.
+- [x] Add server-authoritative reconnaissance filtering for the authenticated Unity client: friendly units and fleets remain visible, enemy forces are revealed only within unit/fleet vision ranges, and private economy, recruitment, garrison, and tactical data are filtered to the player's country or currently visible battles.
+- [x] Apply high-ground combat modifiers when a verified elevation grid is configured: an elevation difference of at least 80 metres gives the higher force a 15% combat-power bonus and 10% casualty reduction. Missing elevation data leaves combat neutral rather than inventing terrain.
+- [ ] Expand reconnaissance with persistent intelligence reports, line-of-sight/obstruction rules, detection decay, and verified land-cover/forest data.
+- [ ] Expand terrain combat with verified elevation coverage, slopes, forests, rivers, bridges, and defensive positions.
 - [ ] Make offline progress bounded and safe after long absences.
 - [ ] Add monitoring, backups, and recovery procedures.
 
