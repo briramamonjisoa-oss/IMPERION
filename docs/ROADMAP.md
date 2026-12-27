@@ -175,6 +175,7 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add buildable military supply depots that reduce national army food demand by 10% each, capped at 30%, with construction costs, server-side accounting, and a Unity province control.
 - [x] Add forward military bases as buildable defensive logistics structures with dedicated construction costs, 30 defense points, one tower-damage point per battle round, and Unity province controls.
 - [x] Resolve captured-city occupation with population displacement, prosperity damage, explicit city-capture events, and a national happiness penalty when the defender's founding capital falls.
+- [x] Identify each country's founding capital in world snapshots and mark it clearly in the Unity province information panel.
 - [x] Add authenticated food convoys from owned cities to controlled provinces, persistent forward food stocks, automatic stock consumption by army supply, wartime interception by enemy field groups, and Unity province dispatch controls.
 - [x] Allow a nearby owned land unit group to escort a military food convoy, move with its route, prevent weaker enemy groups from intercepting it, and keep the escort unavailable for other orders until the convoy resolves.
 - [x] Render active military convoys as moving map markers in the Unity client using authoritative dispatch and arrival timestamps.
