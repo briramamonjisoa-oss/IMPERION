@@ -160,11 +160,11 @@ namespace Imperion.Client
             return SendAsync(UnityWebRequest.kHttpVerbGET, "/api/countries", null, false);
         }
 
-        public Task<string> ProposePeaceAsync(string targetCountry)
+        public Task<string> ProposePeaceAsync(string targetCountry, int reparationsGold)
         {
             EnsureSession();
             return SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/diplomacy",
-                JsonUtility.ToJson(new DiplomacyRequest { targetCountry = targetCountry, relation = "peace" }), true);
+                JsonUtility.ToJson(new DiplomacyRequest { targetCountry = targetCountry, relation = "peace", reparationsGold = reparationsGold }), true);
         }
 
         public Task<string> ResolveDiplomacyAsync(string proposalId, bool accept)
@@ -539,7 +539,7 @@ namespace Imperion.Client
         [Serializable] private sealed class NavalInterceptRequest { public string attackerFleetId; public string defenderFleetId; }
         [Serializable] private sealed class NavalBattleCommandRequest { public string battleId; public string fleetId; public string stance; }
         [Serializable] private sealed class WarGoalRequest { public string targetCountry; public string goalType; public string targetTerritoryId; }
-        [Serializable] private sealed class DiplomacyRequest { public string targetCountry; public string relation; }
+        [Serializable] private sealed class DiplomacyRequest { public string targetCountry; public string relation; public int reparationsGold; }
         [Serializable] private sealed class DiplomacyResolutionRequest { public string proposalId; public bool accept; }
     }
 }
