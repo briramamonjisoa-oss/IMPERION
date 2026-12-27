@@ -245,3 +245,14 @@ test("army food supply is persistent, consumes country food and affects marching
   assert.match(server, /const moraleFactor=Math\.max\(0\.5/);
   assert.match(server, /country_economy SET food=MAX\(0,food-\?\)/);
 });
+
+
+test("military supply status is visible only to its owning country and rendered in Unity", () => {
+  const reconnaissance = fs.readFileSync(path.join(root, "server/reconnaissance.js"), "utf8");
+  assert.match(server, /militarySupply=db\.prepare\("SELECT country_code,last_tick_at,supplied FROM military_supply/);
+  assert.match(server, /economies, militarySupply, populations/);
+  assert.match(reconnaissance, /militarySupply: \(snapshot\.militarySupply \|\| \[\]\)\.filter\(row => row\.country_code === countryCode\)/);
+  assert.match(unityHud, /public MilitarySupply\[\] militarySupply/);
+  assert.match(unityHud, /Ravitaillement militaire : assuré/);
+  assert.match(unityHud, /Ravitaillement militaire insuffisant/);
+});
