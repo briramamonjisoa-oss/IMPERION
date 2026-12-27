@@ -41,7 +41,7 @@ namespace Imperion.Client
             public UnitOrder[] orders;
             public WorkerOrder[] workerOrders;
         }
-        [Serializable] private sealed class City { public string id; public string country_code; public string territory_id; public string name; public int population; public int level; public int prosperity; public string era; public int is_capital; }
+        [Serializable] private sealed class City { public string id; public string country_code; public string territory_id; public string name; public int population; public int level; public int prosperity; public string era; public int is_capital; public int occupation_unrest; }
         [Serializable] private sealed class Garrison { public string territory_id; public string owner_country; public string unit_type; public int quantity; }
         [Serializable] private sealed class Structure { public string territory_id; public string country_code; public string building_type; public int level; public int durability; }
         [Serializable] private sealed class Battle { public string territory_id; public string attacker_country; public string defender_country; public string attacker_group_id; public string defender_group_id; public string status; }
@@ -317,7 +317,7 @@ namespace Imperion.Client
                 if (selectedEscortGroupIndex >= availableEscortGroups.Count + 1) selectedEscortGroupIndex = 0;
                 int cityCount = 0, population = 0, garrisonCount = 0, troopCount = 0, buildingCount = 0, activeBattles = 0, defenseScore = 0, towerDamage = 0;
                 if (snapshot.cities != null) foreach (City city in snapshot.cities)
-                    if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add((city.is_capital == 1 ? "CAPITALE : " : "Ville : ") + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level + " · prospérité " + city.prosperity + "% · " + city.era); }
+                    if (city != null && city.territory_id == feature.id) { cityCount++; population += city.population; lines.Add((city.is_capital == 1 ? "CAPITALE : " : "Ville : ") + city.name + " · population " + city.population.ToString("N0") + " · niveau " + city.level + " · prospérité " + city.prosperity + "% · " + city.era); if (city.occupation_unrest > 0) lines.Add("Occupation · troubles " + city.occupation_unrest + "% · stabilité à renforcer par une garnison."); }
                 if (snapshot.garrisons != null) foreach (Garrison garrison in snapshot.garrisons)
                     if (garrison != null && garrison.territory_id == feature.id) { garrisonCount++; troopCount += garrison.quantity; selectedGarrisons.Add(garrison); lines.Add("Garnison " + garrison.owner_country + " : " + garrison.unit_type + " ×" + garrison.quantity); }
                 if (snapshot.structures != null) foreach (Structure building in snapshot.structures)
