@@ -432,6 +432,8 @@ namespace Imperion.Client
 
         private void OnDestroy()
         {
+            if (api != null) api.ServerUrlChanged -= HandleServerUrlChanged;
+            if (territoryRefreshRoutine != null) StopCoroutine(territoryRefreshRoutine);
             if (lineRoot != null) Destroy(lineRoot.gameObject);
             if (lineMaterial != null) Destroy(lineMaterial);
         }
