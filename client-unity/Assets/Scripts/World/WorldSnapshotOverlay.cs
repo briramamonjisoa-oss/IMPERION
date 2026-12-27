@@ -25,6 +25,8 @@ namespace Imperion.Client
             public Economy[] economies;
             public Construction[] construction;
             public Recruitment[] recruitment;
+            public Research[] research;
+            public Technology[] technologyTree;
             public ConstructionWorker[] constructionWorkers;
             public Population[] populations;
             public City[] cities;
@@ -105,6 +107,39 @@ namespace Imperion.Client
             public int quantity;
             public bool completed;
             public long completes_at;
+        }
+
+        [Serializable] private sealed class Research
+        {
+            public string id;
+            public string country_code;
+            public string tech_id;
+            public long started_at;
+            public long completes_at;
+            public bool completed;
+        }
+
+        [Serializable] private sealed class Technology
+        {
+            public string id;
+            public string name;
+            public string era;
+            public string description;
+            public int durationSeconds;
+            public string[] prerequisites;
+            public string[] unlocks;
+            public ResourceCost cost;
+        }
+
+        [Serializable] private sealed class ResourceCost
+        {
+            public int food;
+            public int wood;
+            public int stone;
+            public int gold;
+            public int iron;
+            public int coal;
+            public int oil;
         }
 
         [Serializable] private sealed class Population
@@ -278,6 +313,9 @@ namespace Imperion.Client
         private string accountPasswordInput = "";
         private string accountStatus = "";
         private bool accountBusy;
+        private bool researchBusy;
+        private Research[] currentResearch;
+        private Technology[] availableTechnologies;
 
         private void Awake()
         {
@@ -357,6 +395,8 @@ namespace Imperion.Client
         private void ApplySnapshot(Snapshot snapshot)
         {
             currentNavalBattles = snapshot.navalBattles;
+            currentResearch = snapshot.research;
+            availableTechnologies = snapshot.technologyTree;
             currentBattleCityEntries = snapshot.battleCityEntries;
             currentBattleUrbanPositions = snapshot.battleUrbanPositions;
             currentBattleUrbanDistricts = snapshot.battleUrbanDistricts;
@@ -1034,6 +1074,83 @@ namespace Imperion.Client
             _ = EnsureGuestSessionAsync();
         }
 
+        private void DrawResearchControls()
+        {
+            if (availableTechnologies == null || availableTechnologies.Length == 0)
+                return;
+
+            var completed = new HashSet<string>();
+            Research active = null;
+            if (currentResearch != null)
+            {
+                foreach (Research item in currentResearch)
+                {
+                    if (item == null || item.country_code != countryCode.Trim().ToUpperInvariant())
+                        continue;
+                    if (item.completed) completed.Add(item.tech_id);
+                    else if (active == null || item.completes_at < active.completes_at) active = item;
+                }
+            }
+
+            GUILayout.Space(6f);
+            GUILayout.Label("RECHERCHE TECHNOLOGIQUE · " + CurrentEraName(completed));
+            if (active != null)
+            {
+                Technology activeTech = Array.Find(availableTechnologies, tech => tech.id == active.tech_id);
+                long remaining = Math.Max(0L, active.completes_at - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                GUILayout.Label("En cours : " + (activeTech != null ? activeTech.name : active.tech_id) +
+                    " · " + Mathf.CeilToInt(remaining / 60000f) + " min restantes");
+            }
+            bool canStart = active == null && !researchBusy;
+            foreach (Technology tech in availableTechnologies)
+            {
+                if (tech == null || completed.Contains(tech.id))
+                    continue;
+                bool unlocked = tech.prerequisites == null || Array.TrueForAll(tech.prerequisites, completed.Contains);
+                if (!unlocked)
+                    continue;
+                string cost = tech.cost == null ? "" :
+                    " · Nourriture " + tech.cost.food + " · Bois " + tech.cost.wood +
+                    " · Pierre " + tech.cost.stone + " · Fer " + tech.cost.iron +
+                    " · Charbon " + tech.cost.coal + " · Pétrole " + tech.cost.oil + " · Or " + tech.cost.gold;
+                GUILayout.Label(tech.era + " · " + tech.name);
+                GUILayout.Label(tech.description);
+                GUILayout.Label("Durée : " + Mathf.CeilToInt(tech.durationSeconds / 60f) + " min" + cost);
+                GUI.enabled = canStart;
+                if (GUILayout.Button(researchBusy ? "Lancement…" : "Lancer la recherche"))
+                    _ = StartResearchAsync(tech.id);
+                GUI.enabled = true;
+            }
+        }
+
+        private string CurrentEraName(HashSet<string> completed)
+        {
+            string era = "Antiquité";
+            if (availableTechnologies == null) return era;
+            foreach (Technology tech in availableTechnologies)
+                if (tech != null && completed.Contains(tech.id))
+                    era = tech.era;
+            return era;
+        }
+
+        private async Task StartResearchAsync(string techId)
+        {
+            researchBusy = true;
+            try
+            {
+                await api.StartResearchAsync(techId);
+                accountStatus = "Recherche lancée : " + techId + ".";
+            }
+            catch (Exception exception)
+            {
+                accountStatus = exception.Message;
+            }
+            finally
+            {
+                researchBusy = false;
+            }
+        }
+
         private void DrawServerConnectionControls()
         {
             GUILayout.Label("CONNEXION MULTIJOUEUR");
@@ -1209,6 +1326,7 @@ namespace Imperion.Client
                         " / " + playerPopulation.housing_capacity.ToString("N0") + " places");
                     GUILayout.Label("Bonheur : " + playerPopulation.happiness + "% · Villes : " + playerCities.Count);
                 }
+                DrawResearchControls();
                 if (currentReconnaissance != null)
                     GUILayout.Label("RECONNAISSANCE · Ennemis repérés : " +
                         currentReconnaissance.visibleEnemyUnitCount + " armées · " +
