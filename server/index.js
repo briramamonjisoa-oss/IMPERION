@@ -2630,6 +2630,9 @@ const server = http.createServer((req, res) => {
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner?.country_code);
         const shipType=String(input.shipType||"merchant_ship"),quantity=Number(input.quantity);
+        const protectorate = owner ? db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1").get(owner.country_code,Date.now()) : null;
+        if (protectorate && shipType === "warship")
+          return json(res,403,{error:"Votre pays est sous protectorat : la construction de navires de guerre est suspendue jusqu'à la fin du traité."});
         const specs={merchant_ship:{wood:120,iron:20,gold:25},warship:{wood:180,iron:60,gold:50}};
         const cost=specs[shipType];
         if(!owner||!city||!cost||!Number.isInteger(quantity)||quantity<1||quantity>5)return json(res,400,{error:"Construction de flotte invalide"});
