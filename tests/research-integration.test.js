@@ -310,3 +310,11 @@ test("military convoy escorts are assigned, move with the convoy and screen weak
   assert.match(unityTerritoryHud, /Escorte terrestre/);
   assert.match(unityTerritoryHud, /escorte affectée/);
 });
+
+test("Unity convoy escort picker excludes moving, working, battling and already assigned groups", () => {
+  assert.match(unityTerritoryHud, /public UnitOrder\[\] orders/);
+  assert.match(unityTerritoryHud, /public WorkerOrder\[\] workerOrders/);
+  assert.match(unityTerritoryHud, /attacker_group_id/);
+  assert.match(unityTerritoryHud, /convoy\.escort_group_id == group\.id/);
+  assert.match(unityTerritoryHud, /if \(!busy\) availableEscortGroups\.Add\(group\)/);
+});
