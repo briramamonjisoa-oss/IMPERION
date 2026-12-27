@@ -20,7 +20,8 @@ const UNIT_POWER = Object.freeze({
   knight: 10,
   trebuchet: 12,
   musket: 8,
-  tank: 16
+  tank: 16,
+  artillery: 14
 });
 
 function calculateTerritoryDefenseScore(garrisons = [], buildings = []) {
@@ -72,8 +73,8 @@ function selectAIBattleReinforcement(engagedGroup, supportGroups = [], maximumDi
   return candidates.length ? candidates[0].group : null;
 }
 
-function scoreAIAttackTarget({ distance = 0, defenseScore = 0, isCapital = false } = {}) {
-  return Number(distance || 0) + Number(defenseScore || 0) * 0.12 - (isCapital ? 4 : 0);
+function scoreAIAttackTarget({ distance = 0, defenseScore = 0, isCapital = false, strategicValue = 0 } = {}) {
+  return Number(distance || 0) + Number(defenseScore || 0) * 0.12 - (isCapital ? 4 : 0) - Math.max(0, Number(strategicValue) || 0);
 }
 
 module.exports = {
