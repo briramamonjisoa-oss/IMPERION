@@ -2024,6 +2024,8 @@ function getSnapshot() {
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
+  const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,dispatched_at,arrives_at,status,resolved_at FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
+  const territorySupply=db.prepare("SELECT territory_id,country_code,food,updated_at FROM territory_supply ORDER BY territory_id").all();
   const airWings=db.prepare("SELECT * FROM air_wings ORDER BY created_at DESC").all();
   const airOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' ORDER BY started_at").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
@@ -2033,7 +2035,7 @@ function getSnapshot() {
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, militarySupply, populations, units, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, militarySupply, populations, units, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, militaryConvoys, territorySupply, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3156,6 +3158,40 @@ const server = http.createServer((req, res) => {
         })();
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,shipmentId:id,duration,distance,transport:"ship",escortFleetId:escort?.id||null,escortQuantity:escort?input.escortQuantity:0,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+  if(req.method==="POST"&&url.pathname==="/api/military-convoy"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const origin=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.originCityId,owner?.country_code);
+        const destinationId=String(input.destinationTerritoryId||"");
+        const destination=db.prepare("SELECT * FROM territory_control WHERE territory_id=? AND owner_country=?").get(destinationId,owner?.country_code);
+        const amount=Number(input.amount);
+        if(!owner||!origin||!destination||!Number.isInteger(amount)||amount<10||amount>100000)
+          return json(res,400,{error:"Convoi invalide : choisissez une ville de départ, une province alliée et une cargaison de 10 à 100 000 unités."});
+        const start=provinceCenter(origin.territory_id),end=provinceCenter(destinationId);
+        if(!start||!end)return json(res,400,{error:"Coordonnées de route indisponibles pour cette province."});
+        if(origin.territory_id===destinationId)return json(res,400,{error:"Le convoi doit rejoindre une autre province."});
+        ensureEconomy(owner.country_code);
+        const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(owner.country_code);
+        if(!economy||economy.food<amount)return json(res,409,{error:"Réserves alimentaires insuffisantes pour charger ce convoi."});
+        const distance=distanceKm(start,end);
+        const duration=Math.max(60,Math.ceil(distance*8));
+        const now=Date.now(),id=crypto.randomUUID();
+        db.transaction(()=>{
+          db.prepare("UPDATE country_economy SET food=food-? WHERE country_code=?").run(amount,owner.country_code);
+          db.prepare("INSERT INTO military_convoys(id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+            .run(id,owner.country_code,origin.id,destinationId,amount,start.x,start.y,end.x,end.y,now,now+duration*1000);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.dispatched',?,?)")
+            .run(JSON.stringify({convoyId:id,countryCode:owner.country_code,originCityId:origin.id,destinationTerritoryId:destinationId,amount,distanceKm:Math.round(distance),durationSeconds:duration}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,convoyId:id,distanceKm:Math.round(distance),durationSeconds:duration,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
     });return;
   }
