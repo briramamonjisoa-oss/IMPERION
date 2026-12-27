@@ -92,7 +92,7 @@ test("Unity province management exposes the eight technology-gated industry buil
 });
 
 test("later-era military units are gated by research and have distinct strategic power", () => {
-  const unitLines = server.split("\\n");
+  const unitLines = server.split("\n");
   const units = [
     ["knight", "feudal_organization"],
     ["trebuchet", "mechanical_engineering"],
