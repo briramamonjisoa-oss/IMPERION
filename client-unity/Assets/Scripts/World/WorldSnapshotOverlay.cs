@@ -19,6 +19,8 @@ namespace Imperion.Client
             public MilitaryGeneral[] generals;
             public MilitaryDivision[] divisions;
             public MilitaryDivisionGeneral[] divisionGenerals;
+            public MilitaryArmy[] armies;
+            public MilitaryArmyGeneral[] armyGenerals;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -194,6 +196,8 @@ namespace Imperion.Client
             public string formation_type;
             public string division_id;
             public string division_name;
+            public string army_id;
+            public string army_name;
         }
 
         [Serializable] private sealed class MilitaryFormation
@@ -218,6 +222,35 @@ namespace Imperion.Client
             public int formation_count;
             public int group_count;
             public int total_soldiers;
+            public float center_x;
+            public float center_y;
+            public string army_id;
+            public string army_name;
+        }
+
+        [Serializable] private sealed class MilitaryArmy
+        {
+            public string id;
+            public string country_code;
+            public string name;
+            public int division_count;
+            public int formation_count;
+            public int group_count;
+            public int total_soldiers;
+            public float center_x;
+            public float center_y;
+        }
+
+        [Serializable] private sealed class MilitaryArmyGeneral
+        {
+            public string id;
+            public string army_id;
+            public string country_code;
+            public string name;
+            public string specialty;
+            public int level;
+            public int experience;
+            public int command_rating;
         }
 
         [Serializable] private sealed class MilitaryDivisionGeneral
@@ -380,13 +413,20 @@ namespace Imperion.Client
         private string generalNameInput = "Nouveau général";
         private string divisionNameInput = "Nouvelle division";
         private string divisionGeneralNameInput = "Général de division";
+        private string armyNameInput = "Nouvelle armée";
+        private string armyGeneralNameInput = "Général en chef";
+        private int armyGeneralSpecialtyIndex;
         private int divisionGeneralSpecialtyIndex;
         private string selectedDivisionName;
         private string selectedDivisionId;
+        private string selectedArmyId;
+        private string selectedArmyName;
         private int generalSpecialtyIndex;
         private MilitaryGeneral[] currentGenerals = Array.Empty<MilitaryGeneral>();
         private MilitaryDivision[] currentDivisions = Array.Empty<MilitaryDivision>();
         private MilitaryDivisionGeneral[] currentDivisionGenerals = Array.Empty<MilitaryDivisionGeneral>();
+        private MilitaryArmy[] currentArmies = Array.Empty<MilitaryArmy>();
+        private MilitaryArmyGeneral[] currentArmyGenerals = Array.Empty<MilitaryArmyGeneral>();
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
@@ -530,6 +570,8 @@ namespace Imperion.Client
             currentGenerals = snapshot.generals ?? Array.Empty<MilitaryGeneral>();
             currentDivisions = snapshot.divisions ?? Array.Empty<MilitaryDivision>();
             currentDivisionGenerals = snapshot.divisionGenerals ?? Array.Empty<MilitaryDivisionGeneral>();
+            currentArmies = snapshot.armies ?? Array.Empty<MilitaryArmy>();
+            currentArmyGenerals = snapshot.armyGenerals ?? Array.Empty<MilitaryArmyGeneral>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -541,6 +583,8 @@ namespace Imperion.Client
                         selectedFormationId = selected.formation_id;
                         selectedDivisionId = selected.division_id;
                         selectedDivisionName = selected.division_name;
+                        selectedArmyId = selected.army_id;
+                        selectedArmyName = selected.army_name;
                         break;
                     }
             if (snapshot.units != null)
@@ -870,6 +914,8 @@ namespace Imperion.Client
                                     selectedFormationId = selected.formation_id;
                                     selectedDivisionId = selected.division_id;
                                     selectedDivisionName = selected.division_name;
+                                    selectedArmyId = selected.army_id;
+                                    selectedArmyName = selected.army_name;
                                     selectedGroupCountry = selected.country_code;
                                     selectedGroupType = selected.unit_type;
                                     break;
@@ -894,7 +940,9 @@ namespace Imperion.Client
                 if (mapPlane.Raycast(destinationRay, out float distance))
                 {
                     Vector3 destination = destinationRay.GetPoint(distance);
-                    if (!string.IsNullOrEmpty(selectedFormationId))
+                    if (!string.IsNullOrEmpty(selectedArmyId))
+                        _ = SendArmyMoveOrderAsync(selectedArmyId, destination.x / mapScale, destination.y / mapScale);
+                    else if (!string.IsNullOrEmpty(selectedFormationId))
                         _ = SendFormationMoveOrderAsync(selectedFormationId, destination.x / mapScale, destination.y / mapScale);
                     else
                         _ = SendMoveOrderAsync(selectedGroupId, destination.x / mapScale, destination.y / mapScale);
