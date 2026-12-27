@@ -296,3 +296,17 @@ test("forward military bases are buildable defensive logistics structures", () =
   assert.match(server, /forward_base: \{ label: "Base militaire avancée"[^\n]*defense: 30, towerDamage: 1/);
   assert.match(unityTerritoryHud, /BuildStructureAsync\("forward_base"\)/);
 });
+
+test("military convoy escorts are assigned, move with the convoy and screen weaker interceptors", () => {
+  const convoy = fs.readFileSync(path.join(root, "server/military-convoy.js"), "utf8");
+  assert.match(server, /escort_group_id TEXT/);
+  assert.match(server, /ALTER TABLE military_convoys ADD COLUMN escort_group_id TEXT/);
+  assert.match(server, /input\.escortGroupId/);
+  assert.match(server, /UPDATE unit_groups SET x=\?,y=\? WHERE id=\?/);
+  assert.match(server, /canEscortRepel\(escort\.unit_type,escort\.quantity,enemy\.unit_type,enemy\.quantity\)/);
+  assert.match(server, /Ce groupe escorte actuellement un convoi/);
+  assert.match(convoy, /function canEscortRepel/);
+  assert.match(unityApi, /escortGroupId = escortGroupId/);
+  assert.match(unityTerritoryHud, /Escorte terrestre/);
+  assert.match(unityTerritoryHud, /escorte affectée/);
+});
