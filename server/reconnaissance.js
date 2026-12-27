@@ -96,6 +96,8 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     generals: (snapshot.generals || []).filter(general => general.country_code === countryCode),
     divisions: (snapshot.divisions || []).filter(division => division.country_code === countryCode),
     divisionGenerals: (snapshot.divisionGenerals || []).filter(general => general.country_code === countryCode),
+    armies: (snapshot.armies || []).filter(army => army.country_code === countryCode),
+    armyGenerals: (snapshot.armyGenerals || []).filter(general => general.country_code === countryCode),
     orders: (snapshot.orders || []).filter(order => ownUnitIds.has(order.group_id)),
     battles: visibleBattles,
     battleSpecialOrders: (snapshot.battleSpecialOrders || []).filter(row => battleIds.has(row.battle_id)),
