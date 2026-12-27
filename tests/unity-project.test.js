@@ -341,7 +341,7 @@ test("military convoys carry food, ammunition and fuel into forward stockpiles a
   assert.match(server, /fuel INTEGER NOT NULL DEFAULT 0/);
   assert.match(server, /cargo\.stock==="ammunition"\?convoy\.amount:0/);
   assert.match(server, /cargo\.stock==="fuel"\?convoy\.amount:0/);
-  assert.match(server, /military_convoy\\.delivered/);
+  assert.ok(server.includes("military_convoy.delivered"));
   assert.match(server, /calculateCombatLogistics\(group\.unit_type,group\.quantity/);
   assert.match(server, /distance<=300/);
   assert.match(server, /military\.ammunition_shortage/);
