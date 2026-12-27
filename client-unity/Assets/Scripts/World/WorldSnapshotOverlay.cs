@@ -323,6 +323,7 @@ namespace Imperion.Client
         private bool selectedGroupInBattle;
         private bool selectedGroupIsBattleAttacker;
         private string selectedOrderStatus = "Aucun ordre de déplacement actif.";
+        private string selectedOrderDetails = "";
         private bool selectedOrderActive;
         private bool sendingOrder;
         private bool claimingCountry;
@@ -525,6 +526,7 @@ namespace Imperion.Client
                 selectedGroupType = null;
                 selectedGroupQuantity = 0;
                 selectedOrderStatus = "Aucun groupe sélectionné.";
+                selectedOrderDetails = "";
                 selectedGroupInBattle = false;
                 selectedGroupIsBattleAttacker = false;
             }
@@ -595,6 +597,9 @@ namespace Imperion.Client
 
         private void ApplyMovementOrders(UnitOrder[] orders)
         {
+            selectedOrderActive = false;
+            selectedOrderDetails = "";
+            if (!string.IsNullOrEmpty(selectedGroupId)) selectedOrderStatus = "Aucun ordre de déplacement actif.";
             HashSet<string> active = new HashSet<string>();
             if (orders != null)
             {
@@ -608,6 +613,7 @@ namespace Imperion.Client
                     {
                         selectedOrderActive = true;
                         selectedOrderStatus = "Déplacement en cours · route affichée sur la carte.";
+                        selectedOrderDetails = "Ordre : " + (string.IsNullOrEmpty(order.order_type) ? "déplacement" : order.order_type) + " · destination " + order.target_x.ToString("F2") + ", " + order.target_y.ToString("F2");
                     }
                     string wrapped = "{\"points\":" + order.path_json + "}";
                     RouteWrapper route;
@@ -1752,6 +1758,7 @@ namespace Imperion.Client
                 GUILayout.Label("UNITÉ SÉLECTIONNÉE");
                 GUILayout.Label(selectedGroupCountry + " · " + selectedGroupType + " · " + selectedGroupQuantity + " soldats");
                 GUILayout.Label(selectedOrderStatus);
+                if (selectedOrderActive && !string.IsNullOrEmpty(selectedOrderDetails)) GUILayout.Label(selectedOrderDetails);
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
                     ? "Prête à recevoir un ordre."
                     : "Unité étrangère : commande indisponible.");
