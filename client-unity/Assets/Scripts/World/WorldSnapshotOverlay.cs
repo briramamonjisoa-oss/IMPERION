@@ -16,6 +16,7 @@ namespace Imperion.Client
         {
             public UnitGroup[] units;
             public MilitaryFormation[] formations;
+            public MilitaryGeneral[] generals;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -201,6 +202,18 @@ namespace Imperion.Client
             public int total_soldiers;
         }
 
+        [Serializable] private sealed class MilitaryGeneral
+        {
+            public string id;
+            public string formation_id;
+            public string country_code;
+            public string name;
+            public string specialty;
+            public int level;
+            public int experience;
+            public int command_rating;
+        }
+
         [Serializable] private sealed class UnitOrder
         {
             public string id;
@@ -334,6 +347,9 @@ namespace Imperion.Client
         private string selectedFormationName;
         private string selectedFormationId;
         private string formationNameInput = "Nouveau corps";
+        private string generalNameInput = "Nouveau général";
+        private int generalSpecialtyIndex;
+        private MilitaryGeneral[] currentGenerals = Array.Empty<MilitaryGeneral>();
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
@@ -474,6 +490,7 @@ namespace Imperion.Client
             HashSet<string> active = new HashSet<string>();
             currentUnitGroups = snapshot.units ?? Array.Empty<UnitGroup>();
             currentFormations = snapshot.formations ?? Array.Empty<MilitaryFormation>();
+            currentGenerals = snapshot.generals ?? Array.Empty<MilitaryGeneral>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -1009,6 +1026,51 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private string GeneralSpecialtyCode()
+        {
+            switch (generalSpecialtyIndex)
+            {
+                case 1: return "assault";
+                case 2: return "defense";
+                case 3: return "logistics";
+                default: return "command";
+            }
+        }
+
+        private string GeneralSpecialtyLabel(string specialty)
+        {
+            switch (specialty)
+            {
+                case "assault": return "Assaut";
+                case "defense": return "Défense";
+                case "logistics": return "Logistique";
+                default: return "Commandement";
+            }
+        }
+
+        private async Task AppointGeneralToSelectedFormationAsync()
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedFormationId) || !countryClaimed ||
+                selectedGroupCountry != countryCode.Trim().ToUpperInvariant()) return;
+            string name = (generalNameInput ?? "").Trim();
+            if (name.Length < 3)
+            {
+                statusMessage = "Le nom du général doit contenir au moins trois caractères.";
+                return;
+            }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.AppointGeneralAsync(selectedFormationId, name, GeneralSpecialtyCode());
+                statusMessage = response.Contains("\"ok\":true")
+                    ? "Le général " + name + " prend le commandement du corps."
+                    : "Nomination impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de nomination : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task CreateFormationAsync(string candidateGroupId)
@@ -1944,6 +2006,31 @@ namespace Imperion.Client
                         if (shownFormationCandidates >= 6) break;
                     }
                     if (shownFormationCandidates == 0) GUILayout.Label("Aucun groupe compatible à proximité.");
+                }
+                if (!string.IsNullOrEmpty(selectedFormationId) &&
+                    countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant())
+                {
+                    MilitaryGeneral assignedGeneral = null;
+                    foreach (MilitaryGeneral general in currentGenerals)
+                        if (general != null && general.formation_id == selectedFormationId) { assignedGeneral = general; break; }
+                    GUILayout.Space(4f);
+                    GUILayout.Label("COMMANDEMENT DU CORPS");
+                    if (assignedGeneral != null)
+                    {
+                        GUILayout.Label("Général " + assignedGeneral.name + " · Niveau " + assignedGeneral.level);
+                        GUILayout.Label("Spécialité : " + GeneralSpecialtyLabel(assignedGeneral.specialty) +
+                            " · Commandement " + assignedGeneral.command_rating + "/5");
+                        GUILayout.Label("Expérience : " + assignedGeneral.experience + " XP");
+                    }
+                    else
+                    {
+                        GUILayout.Label("Aucun général nommé.");
+                        generalNameInput = GUILayout.TextField(generalNameInput, 40);
+                        generalSpecialtyIndex = GUILayout.SelectionGrid(generalSpecialtyIndex,
+                            new[] { "Commandement", "Assaut", "Défense", "Logistique" }, 2);
+                        if (GUILayout.Button("Nommer ce général") && !sendingOrder)
+                            _ = AppointGeneralToSelectedFormationAsync();
+                    }
                 }
                 if (selectedOrderActive && !string.IsNullOrEmpty(selectedOrderDetails)) GUILayout.Label(selectedOrderDetails);
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
