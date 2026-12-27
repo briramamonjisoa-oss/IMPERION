@@ -40,19 +40,17 @@ namespace Imperion.Client
             public UnitGroup[] units;
             public UnitOrder[] orders;
             public WorkerOrder[] workerOrders;
-            public BattleGroup[] battleGroups;
         }
         [Serializable] private sealed class City { public string id; public string country_code; public string territory_id; public string name; public int population; public int level; public int prosperity; public string era; }
         [Serializable] private sealed class Garrison { public string territory_id; public string owner_country; public string unit_type; public int quantity; }
         [Serializable] private sealed class Structure { public string territory_id; public string country_code; public string building_type; public int level; public int durability; }
-        [Serializable] private sealed class Battle { public string territory_id; public string attacker_country; public string defender_country; public string status; }
+        [Serializable] private sealed class Battle { public string territory_id; public string attacker_country; public string defender_country; public string attacker_group_id; public string defender_group_id; public string status; }
         [Serializable] private sealed class Construction { public string id; public string country_code; public string building_type; public string territory_id; public bool completed; public float progress; }
         [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public string destination_territory_id; public int amount; public string status; public long arrives_at; public string escort_group_id; }
         [Serializable] private sealed class TerritorySupply { public string territory_id; public string country_code; public int food; }
         [Serializable] private sealed class UnitGroup { public string id; public string country_code; public string unit_type; public int quantity; public float x; public float y; }
         [Serializable] private sealed class UnitOrder { public string group_id; public string status; }
         [Serializable] private sealed class WorkerOrder { public string group_id; public string status; }
-        [Serializable] private sealed class BattleGroup { public string attacker_group_id; public string defender_group_id; public string status; }
 
         [Header("Data")]
         [SerializeField] private string endpoint = "http://127.0.0.1:8787/api/map/territories";
@@ -310,7 +308,7 @@ namespace Imperion.Client
                         if (order != null && order.group_id == group.id && order.status == "moving") { busy = true; break; }
                     if (!busy && snapshot.workerOrders != null) foreach (WorkerOrder order in snapshot.workerOrders)
                         if (order != null && order.group_id == group.id) { busy = true; break; }
-                    if (!busy && snapshot.battles != null) foreach (BattleGroup battle in snapshot.battles)
+                    if (!busy && snapshot.battles != null) foreach (Battle battle in snapshot.battles)
                         if (battle != null && battle.status == "active" && (battle.attacker_group_id == group.id || battle.defender_group_id == group.id)) { busy = true; break; }
                     if (!busy && snapshot.militaryConvoys != null) foreach (MilitaryConvoy convoy in snapshot.militaryConvoys)
                         if (convoy != null && convoy.status == "in_transit" && convoy.escort_group_id == group.id) { busy = true; break; }
