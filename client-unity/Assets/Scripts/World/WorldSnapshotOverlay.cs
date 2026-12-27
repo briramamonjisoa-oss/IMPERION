@@ -315,6 +315,8 @@ namespace Imperion.Client
         private string warTargetTerritoryId = "";
         private string selectedGroupType;
         private int selectedGroupQuantity;
+        private float selectedGroupX;
+        private float selectedGroupY;
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private string splitQuantityInput = "5";
         private string selectedBattleId;
@@ -453,6 +455,15 @@ namespace Imperion.Client
             selectedGroupIsBattleAttacker = false;
             HashSet<string> active = new HashSet<string>();
             currentUnitGroups = snapshot.units ?? Array.Empty<UnitGroup>();
+            if (!string.IsNullOrEmpty(selectedGroupId))
+                foreach (UnitGroup selected in currentUnitGroups)
+                    if (selected != null && selected.id == selectedGroupId)
+                    {
+                        selectedGroupX = selected.x;
+                        selectedGroupY = selected.y;
+                        selectedGroupQuantity = selected.quantity;
+                        break;
+                    }
             if (snapshot.units != null)
             {
                 foreach (UnitGroup group in snapshot.units)
@@ -770,6 +781,16 @@ namespace Imperion.Client
                         if (marker.Value == hit.collider.gameObject && marker.Key.StartsWith("army:", StringComparison.Ordinal))
                         {
                             selectedGroupId = marker.Key.Substring(5);
+                            foreach (UnitGroup selected in currentUnitGroups)
+                                if (selected != null && selected.id == selectedGroupId)
+                                {
+                                    selectedGroupX = selected.x;
+                                    selectedGroupY = selected.y;
+                                    selectedGroupQuantity = selected.quantity;
+                                    selectedGroupCountry = selected.country_code;
+                                    selectedGroupType = selected.unit_type;
+                                    break;
+                                }
                             string[] label = hit.collider.gameObject.name.Split(' ');
                             selectedGroupCountry = label.Length > 2 ? label[2] : "";
                             selectedGroupType = label.Length > 3 ? label[3] : "unité";
