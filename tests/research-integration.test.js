@@ -282,3 +282,11 @@ test("military convoys are authenticated, deliver forward food stocks and can be
   assert.match(reconnaissance, /territorySupply: \(snapshot\.territorySupply \|\| \[\]\)\.filter\(row => row\.country_code === countryCode\)/);
   assert.match(unityTerritoryHud, /Authorization", "Bearer " \+ api\.SessionToken/);
 });
+
+test("active military convoys are interpolated and rendered on the Unity world map", () => {
+  assert.match(server, /start_x,end_x/);
+  assert.match(unityHud, /public MilitaryConvoy\[\] militaryConvoys/);
+  assert.match(unityHud, /DateTimeOffset\.UtcNow\.ToUnixTimeMilliseconds/);
+  assert.match(unityHud, /UpdateConvoyMarker\(key, x, y, convoy\.amount\)/);
+  assert.match(unityHud, /IMPERION Supply Convoy/);
+});
