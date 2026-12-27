@@ -340,6 +340,7 @@ namespace Imperion.Client
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Port") && !releasingGarrison) _ = BuildStructureAsync("port");
                 if (GUILayout.Button("Chantier naval") && !releasingGarrison) _ = BuildStructureAsync("shipyard");
+                if (GUILayout.Button("Base aérienne") && !releasingGarrison) _ = BuildStructureAsync("airbase");
                 GUILayout.EndHorizontal();
                 GUILayout.Label("INDUSTRIE ET SAVOIR · TECHNOLOGIES REQUISES");
                 GUILayout.BeginHorizontal();
