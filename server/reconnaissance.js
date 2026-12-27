@@ -117,6 +117,7 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     intelligenceReports: (snapshot.intelligenceReports || []).filter(report =>
       report.country_code === countryCode
     ),
+    warGoals: (snapshot.warGoals || []).filter(goal => goal.country_code === countryCode),
     reconnaissance: {
       unitVision: UNIT_VISION_KM,
       fleetVision: FLEET_VISION_KM,
