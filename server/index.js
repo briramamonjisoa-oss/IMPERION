@@ -1362,7 +1362,7 @@ function advanceWorld() {
     const attackerMorale=Math.max(0,Math.min(100,Number(attacker.morale??100)));
     const defenderMorale=Math.max(0,Math.min(100,Number(defender?.morale??100)));
     const moraleFactor=value=>.55+(value/100)*.45;
-    const attackerTypeBonus=attacker.unit_type==='archer'?1.12:attacker.unit_type==='cavalry'&&attackerOrder?.order_type==='move'?1.35:1;
+    const attackerTypeBonus=attacker.unit_type==='archer'||attacker.unit_type==='musket'?1.12:(attacker.unit_type==='cavalry'||attacker.unit_type==='knight')&&attackerOrder?.order_type==='move'?1.35:1;
     const defenderTypeBonus=defender?.unit_type==='archer'?1.08:1;
     const attackerTactic=db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(attacker.id,battle.id)?.order_type||"attack";
     const defenderTactic=defender?db.prepare("SELECT order_type FROM battle_group_orders WHERE group_id=? AND battle_id=?").get(defender.id,battle.id)?.order_type||"defend":"defend";
