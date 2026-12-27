@@ -49,6 +49,7 @@ test("AI coordinates enough groups against a stronger enemy without excessive ov
 test("AI chooses siege breach or infantry ladders only against intact fortifications", () => {
   const walls = [{ building_type: "stone_wall", durability: 100 }];
   assert.equal(selectAISiegeAssault("siege", walls), "breach");
+  assert.equal(selectAISiegeAssault("trebuchet", walls), "breach");
   assert.equal(selectAISiegeAssault("infantry", walls), "ladder");
   assert.equal(selectAISiegeAssault("archer", walls), null);
   assert.equal(selectAISiegeAssault("siege", [{ type: "fortress", durability: 0 }]), null);
@@ -73,4 +74,16 @@ test("AI does not select distant or incompatible battle reinforcements", () => {
     { id: "distant", unit_type: "siege", quantity: 1, x: 4, y: 4 }
   ]), null);
   assert.equal(selectAIBattleReinforcement(null, []), null);
+});
+
+test("AI strategic strength includes units from later military eras", () => {
+  const { UNIT_POWER, calculateTerritoryDefenseScore } = require("../server/ai-war-strategy");
+  assert.equal(UNIT_POWER.knight, 10);
+  assert.equal(UNIT_POWER.trebuchet, 12);
+  assert.equal(UNIT_POWER.musket, 8);
+  assert.equal(UNIT_POWER.tank, 16);
+  assert.equal(calculateTerritoryDefenseScore([
+    { unit_type: "knight", quantity: 2 },
+    { unit_type: "tank", quantity: 1 }
+  ]), 36);
 });
