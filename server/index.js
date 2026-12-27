@@ -2726,6 +2726,8 @@ const server = http.createServer((req, res) => {
         const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.battleId);
         const group=db.prepare("SELECT * FROM unit_groups WHERE id=?").get(input.groupId);
         const action=String(input.action||"");
+        if(group&&db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+          return json(res,409,{error:"Cette unité escorte un convoi et ne peut pas recevoir d’ordre de combat."});
         if(!owner||!battle||!group||group.country_code!==owner.country_code||
           ![battle.attacker_group_id,battle.defender_group_id].includes(group.id))
           return json(res,403,{error:"Groupe ou bataille non autorisé"});
