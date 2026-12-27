@@ -230,3 +230,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Give forward supply stockpiles a base capacity of 500 per resource, expanded by 2,500 per intact local supply depot (up to 20 depots); cap convoy deliveries, record overflow, and prevent delivery when the destination province has changed hands.
 
 - [x] Resolve convoy interception against the combined combat power of all nearby enemy groups; an escort protects the convoy when its strength meets or exceeds the combined threat, otherwise the strongest hostile group is recorded as the interceptor.
+
+- [x] Route battlefield ammunition and fuel from forward stockpiles over the geographic land router; supply lines are limited to 300 km and are interdicted when an enemy army approaches within 25 km of the route, generating a military supply-line event and removing the affected stockpile from combat supply selection.
