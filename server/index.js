@@ -412,7 +412,9 @@ if(!buildingColumns.includes("territory_id"))db.exec("ALTER TABLE buildings ADD 
 if(!buildingColumns.includes("durability"))db.exec("ALTER TABLE buildings ADD COLUMN durability INTEGER NOT NULL DEFAULT 100");
 const battleColumns = db.prepare("PRAGMA table_info(battles)").all().map(column => column.name);
 if (!battleColumns.includes("territory_id")) db.exec("ALTER TABLE battles ADD COLUMN territory_id TEXT");
-db.exec("CREATE TABLE IF NOT EXISTS military_supply (country_code TEXT PRIMARY KEY,last_tick_at INTEGER NOT NULL,supplied INTEGER NOT NULL DEFAULT 1)");
+db.exec("CREATE TABLE IF NOT EXISTS military_supply (country_code TEXT PRIMARY KEY,last_tick_at INTEGER NOT NULL,supplied INTEGER NOT NULL DEFAULT 1,food_remainder REAL NOT NULL DEFAULT 0)");
+const militarySupplyColumns=db.prepare("PRAGMA table_info(military_supply)").all().map(column=>column.name);
+if(!militarySupplyColumns.includes("food_remainder"))db.exec("ALTER TABLE military_supply ADD COLUMN food_remainder REAL NOT NULL DEFAULT 0");
 const navalOrderColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
 if(!navalOrderColumns.includes("from_city_id"))db.exec("ALTER TABLE naval_orders ADD COLUMN from_city_id TEXT NOT NULL DEFAULT ''");
 const navalPathColumns=db.prepare("PRAGMA table_info(naval_orders)").all().map(column=>column.name);
@@ -1185,11 +1187,11 @@ function advanceWorld() {
     const groups=db.prepare("SELECT id,quantity,morale FROM unit_groups WHERE country_code=? AND quantity>0").all(countryCode);
     const totalSoldiers=groups.reduce((sum,group)=>sum+group.quantity,0);
     const economy=db.prepare("SELECT food FROM country_economy WHERE country_code=?").get(countryCode);
-    const supply=calculateMilitarySupply(totalSoldiers,economy?.food||0,elapsedMs/60_000);
+    const supply=calculateMilitarySupply(totalSoldiers,economy?.food||0,elapsedMs/60_000,account.food_remainder||0);
     db.transaction(()=>{
       db.prepare("UPDATE country_economy SET food=MAX(0,food-?) WHERE country_code=?").run(supply.consumedFood,countryCode);
       for(const group of groups){const morale=calculateSupplyMorale(group.morale,supply.coverage);db.prepare("UPDATE unit_groups SET morale=? WHERE id=?").run(morale,group.id);}
-      db.prepare("UPDATE military_supply SET last_tick_at=?,supplied=? WHERE country_code=?").run(timestamp,supply.supplied?1:0,countryCode);
+      db.prepare("UPDATE military_supply SET last_tick_at=?,supplied=?,food_remainder=? WHERE country_code=?").run(timestamp,supply.supplied?1:0,supply.foodRemainder,countryCode);
       if(Boolean(account.supplied)!==supply.supplied){
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(supply.supplied?"military.supply_restored":"military.supply_shortage",JSON.stringify({countryCode,totalSoldiers,requiredFood:supply.requiredFood,consumedFood:supply.consumedFood,coverage:supply.coverage}),timestamp);
       }
