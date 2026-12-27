@@ -1953,12 +1953,12 @@ const server = http.createServer((req, res) => {
           return json(res,400,{error:"Demande diplomatique invalide"});
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
         const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
+        const id=crypto.randomUUID(),createdAt=Date.now();
         const activePeace = db.prepare("SELECT expires_at FROM diplomacy WHERE status='active' AND relation='peace' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
           .get(owner.country_code,target,target,owner.country_code,createdAt);
         if(input.relation==="war" && activePeace)
           return json(res,409,{error:"Un traité de paix est encore en vigueur. La guerre ne peut pas reprendre avant son expiration."});
         if(!ai&&!targetPlayer)return json(res,409,{error:"Ce pays n'est actuellement contrôlé par aucun joueur ni aucune IA"});
-        const id=crypto.randomUUID(),createdAt=Date.now();
         if(input.relation==="peace") {
           const activeWar = db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
             .get(owner.country_code,target,target,owner.country_code);
