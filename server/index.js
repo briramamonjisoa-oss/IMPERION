@@ -2715,20 +2715,38 @@ const server = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server, path: "/ws" });
+// Dedicated authenticated stream for native game clients. The legacy /ws endpoint
+// remains available to the browser prototype during the transition.
+const playerWss = new WebSocketServer({
+  server,
+  path: "/ws/player",
+  verifyClient: (info, done) => {
+    const playerId = authenticatedPlayerId(info.req);
+    done(Boolean(playerId), playerId ? 200 : 401, playerId ? "OK" : "Authentication required");
+  }
+});
+
 function broadcast(message) {
   const data = JSON.stringify(message);
-  for (const client of wss.clients) if (client.readyState === WebSocket.OPEN) client.send(data);
+  for (const socketServer of [wss, playerWss]) {
+    for (const client of socketServer.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(data);
+    }
+  }
 }
-wss.on("connection", socket => {
+
+function handleWorldSocket(socket) {
   socket.send(JSON.stringify({ type: "world:snapshot", snapshot: advanceWorld() }));
   socket.on("message", raw => {
-    // Read-only heartbeat for this first milestone. Mutating commands use validated HTTP routes.
     try {
       const message = JSON.parse(raw.toString());
       if (message.type === "ping") socket.send(JSON.stringify({ type: "pong", serverTime: Date.now() }));
     } catch { socket.close(1003, "Invalid message"); }
   });
-});
+}
+
+wss.on("connection", handleWorldSocket);
+playerWss.on("connection", handleWorldSocket);
 
 setInterval(() => {
   const snapshot = advanceWorld();
