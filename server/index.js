@@ -1958,6 +1958,13 @@ const server = http.createServer((req, res) => {
         const reparationsGold = input.relation === "peace" ? Number(input.reparationsGold ?? 0) : 0;
         if (!Number.isInteger(reparationsGold) || reparationsGold < 0 || reparationsGold > 10000)
           return json(res,400,{error:"Les réparations doivent être un montant entier entre 0 et 10 000 pièces d'or."});
+        const concessionTerritoryId = input.relation === "peace" ? String(input.concessionTerritoryId || "") : "";
+        if (concessionTerritoryId) {
+          if (concessionTerritoryId.length > 160) return json(res,400,{error:"Identifiant de territoire invalide."});
+          const concession = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(concessionTerritoryId);
+          if (!concession || concession.owner_country !== target)
+            return json(res,400,{error:"Le territoire proposé doit appartenir au pays destinataire."});
+        }
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
         const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
         const id=crypto.randomUUID(),createdAt=Date.now();
@@ -1972,8 +1979,8 @@ const server = http.createServer((req, res) => {
           if(!activeWar) return json(res,409,{error:"Une proposition de paix exige une guerre active."});
         }
         if(targetPlayer){
-          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold) VALUES(?,?,?,?, 'pending',?,?)")
-            .run(id,owner.country_code,target,input.relation,createdAt,reparationsGold);
+          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold,concession_territory_id) VALUES(?,?,?,?, 'pending',?,?,?)")
+            .run(id,owner.country_code,target,input.relation,createdAt,reparationsGold,concessionTerritoryId||null);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.proposed',?,?)")
             .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation}),createdAt);
           const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
@@ -2002,6 +2009,18 @@ const server = http.createServer((req, res) => {
           return json(res,409,{error:"Le gouvernement de "+target+" a refusé cette proposition diplomatique.",rejected:true,snapshot});
         }
         const settleAIProposal = db.transaction(() => {
+          if (concessionTerritoryId) {
+            const transfer = db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
+              .run(owner.country_code,createdAt,concessionTerritoryId,target);
+            if (transfer.changes !== 1) return false;
+            db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-15) WHERE territory_id=? AND country_code=?")
+              .run(owner.country_code,concessionTerritoryId,target);
+            db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-20) WHERE territory_id=? AND country_code=?")
+              .run(owner.country_code,concessionTerritoryId,target);
+            db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(concessionTerritoryId,target);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.ceded',?,?)")
+              .run(JSON.stringify({territoryId:concessionTerritoryId,from:target,to:owner.country_code,peaceTreatyId:id}),createdAt);
+          }
           if (input.relation === "peace" && reparationsGold > 0) {
             const debit = db.prepare("UPDATE country_economy SET gold=gold-? WHERE country_code=? AND gold>=?")
               .run(reparationsGold,target,reparationsGold);
@@ -2012,8 +2031,8 @@ const server = http.createServer((req, res) => {
           db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
             .run(owner.country_code,target,target,owner.country_code);
           const treatyExpiry = input.relation === "peace" ? peaceTreatyExpiry(createdAt) : null;
-          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at,reparations_gold) VALUES(?,?,?,?, 'active',?,?,?)")
-            .run(id,owner.country_code,target,input.relation,createdAt,treatyExpiry,reparationsGold);
+          db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at,reparations_gold,concession_territory_id) VALUES(?,?,?,?, 'active',?,?,?,?)")
+            .run(id,owner.country_code,target,input.relation,createdAt,treatyExpiry,reparationsGold,concessionTerritoryId||null);
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_accepted',?,?)")
             .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation,personality,reparationsGold}),createdAt);
           return true;
