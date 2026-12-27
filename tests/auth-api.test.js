@@ -169,7 +169,6 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     });
   });
   assert.equal(authenticatedSnapshot.type, "world:snapshot");
-  authenticatedPlayerSocket.close();
 
   // The world feed must publish a committed territory claim to connected clients.
   const WebSocket = require("ws");
@@ -242,6 +241,14 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
 
   const logout = await post("/api/auth/logout", {}, account.token);
   assert.equal(logout.status, 200);
+  const revokedSocketCode = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Authenticated player socket stayed open after logout")), 5000);
+    authenticatedPlayerSocket.once("close", code => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+  assert.equal(revokedSocketCode, 4001);
   const revokedClaim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(revokedClaim.status, 401);
 });
