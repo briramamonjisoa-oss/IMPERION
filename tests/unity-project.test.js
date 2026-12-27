@@ -177,3 +177,24 @@ test("corps generals are persistent, owner-private, gain battle experience and i
   assert.match(hud, /Nommer ce général/);
   assert.match(hud, /GeneralSpecialtyCode/);
 });
+
+
+test("military divisions persist two to six nearby corps and remain private to their owner", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_divisions/);
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_division_members/);
+  assert.match(server, /url\.pathname === "\/api\/division\/create"/);
+  assert.match(server, /ids\.length<2\|\|ids\.length>6/);
+  assert.match(server, /Math\.hypot\(center\.x-referenceCenter\.x,center\.y-referenceCenter\.y\)>2\.5/);
+  assert.match(server, /military\.division_created/);
+  assert.match(server, /military_division_members\.division_id/);
+  assert.match(reconnaissance, /divisions: \(snapshot\.divisions \|\| \[\]\)\.filter\(division => division\.country_code === countryCode\)/);
+  assert.match(api, /CreateMilitaryDivisionAsync/);
+  assert.match(api, /\/api\/division\/create/);
+  assert.match(hud, /FORMER UNE DIVISION/);
+  assert.match(hud, /CreateDivisionAsync/);
+  assert.match(hud, /selectedDivisionName/);
+});
