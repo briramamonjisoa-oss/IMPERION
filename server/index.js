@@ -1747,6 +1747,24 @@ function advanceWorld() {
     };
     const attackerFrontBonus=getFrontBonus(attacker.id,battle.attacker_country);
     const defenderFrontBonus=defender?getFrontBonus(defender.id,battle.defender_country):{attack:1,defense:1,casualty:1};
+    const consumeCombatLogistics=(group,countryCode)=>{
+      if(!group||!battle.territory_id)return {combatFactor:1,supplied:true,ammunitionConsumed:0,fuelConsumed:0,ammunitionCoverage:1,fuelCoverage:1};
+      const stock=db.prepare("SELECT ammunition,fuel FROM territory_supply WHERE territory_id=? AND country_code=?").get(battle.territory_id,countryCode);
+      const logistics=calculateCombatLogistics(group.unit_type,group.quantity,stock?.ammunition||0,stock?.fuel||0);
+      if(stock&&(logistics.ammunitionConsumed>0||logistics.fuelConsumed>0)){
+        db.prepare("UPDATE territory_supply SET ammunition=MAX(0,ammunition-?),fuel=MAX(0,fuel-?),updated_at=? WHERE territory_id=? AND country_code=?")
+          .run(logistics.ammunitionConsumed,logistics.fuelConsumed,timestamp,battle.territory_id,countryCode);
+      }
+      if(!logistics.supplied){
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)").run(
+          logistics.ammunitionCoverage<1?"military.ammunition_shortage":"military.fuel_shortage",
+          JSON.stringify({battleId:battle.id,groupId:group.id,countryCode,territoryId:battle.territory_id,ammunitionCoverage:logistics.ammunitionCoverage,fuelCoverage:logistics.fuelCoverage}),timestamp);
+      }
+      return logistics;
+    };
+    const attackerLogistics=consumeCombatLogistics(attacker,battle.attacker_country);
+    const defenderLogistics=defender?consumeCombatLogistics(defender,battle.defender_country):{combatFactor:1,supplied:true};
+
     const cityEntry=db.prepare("SELECT * FROM battle_city_entries WHERE battle_id=?").get(battle.id);
     if(cityEntry?.status==="crossing"){
       const progress=Math.min(100,Number(cityEntry.progress||0)+20);
@@ -1757,10 +1775,10 @@ function advanceWorld() {
     const attackerElevation=elevationSampler?elevationSampler.sample(attacker.x,attacker.y):null;
     const defenderElevation=elevationSampler&&defender?elevationSampler.sample(defender.x,defender.y):null;
     const terrainFactors=calculateElevationCombatFactors({attackerElevation,defenderElevation});
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*attackerGeneralBonus.attack*attackerFrontBonus.attack*cityEntryBonus*terrainFactors.attackerPowerFactor;
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*attackerGeneralBonus.attack*attackerFrontBonus.attack*attackerLogistics.combatFactor*cityEntryBonus*terrainFactors.attackerPowerFactor;
     const defenderCapital=db.prepare("SELECT id FROM cities WHERE country_code=? ORDER BY founded_at ASC,id ASC LIMIT 1").get(battle.defender_country);
     const capitalDefenseFactor=calculateCapitalDefenseFactor(!!defenderCapital&&defenderCapital.id===db.prepare("SELECT id FROM cities WHERE territory_id=? AND country_code=?").get(battle.territory_id,battle.defender_country)?.id);
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*defenderGeneralBonus.defense*defenderFrontBonus.defense*terrainFactors.defenderPowerFactor*capitalDefenseFactor:0;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*defenderGeneralBonus.defense*defenderFrontBonus.defense*defenderLogistics.combatFactor*terrainFactors.defenderPowerFactor*capitalDefenseFactor:0;
     const urbanDefenseOrders=defender?db.prepare("SELECT building_id FROM battle_urban_building_orders WHERE battle_id=? AND group_id=? AND country_code=? AND action='defend'").all(battle.id,defender.id,battle.defender_country):[];
     const activeUrbanDefense=urbanDefenseOrders.filter(order=>db.prepare("SELECT 1 FROM buildings WHERE id=? AND country_code=? AND durability>0").get(order.building_id,battle.defender_country));
     const urbanBuildingDefenseBonus=activeUrbanDefense.length>0?1.25:1;
