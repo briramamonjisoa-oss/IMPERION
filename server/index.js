@@ -1176,6 +1176,13 @@ function advanceWorld() {
     }else if(order.mission==="strike"&&order.target_type==="fleet"){
       target=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code<>?").get(order.target_id,order.country_code);
       if(target){losses=calculateAirStrikeCasualties(spec.power*wing.quantity*(wing.health/100),target.quantity);db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?) WHERE id=?").run(losses,target.id);}
+    }else if(order.mission==="strike"&&order.target_type==="battle"){
+      const battle=db.prepare("SELECT * FROM battles WHERE id=? AND status='active' AND (attacker_country=? OR defender_country=?)").get(order.target_id,order.country_code,order.country_code);
+      if(battle){
+        const enemyGroupId=battle.attacker_country===order.country_code?battle.defender_group_id:battle.attacker_group_id;
+        target=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code<>? AND quantity>0").get(enemyGroupId,order.country_code);
+        if(target){losses=calculateAirStrikeCasualties(spec.power*wing.quantity*(wing.health/100),target.quantity);db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(losses,target.id);}
+      }
     }else if(order.mission==="intercept"&&order.target_type==="airwing"){
       target=db.prepare("SELECT * FROM air_wings WHERE id=? AND country_code<>?").get(order.target_id,order.country_code);
       if(target){
@@ -2788,6 +2795,12 @@ const server = http.createServer((req, res) => {
         }else if(mission==="strike"&&targetType==="fleet"){
           target=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND quantity>0").get(input.targetId);
           if(target){targetCountry=target.country_code;const pos=fleetPosition(target);targetPosition=pos?{x:pos.lon,y:pos.lat}:null;}
+        }else if(mission==="strike"&&targetType==="battle"){
+          target=db.prepare("SELECT * FROM battles WHERE id=? AND status='active'").get(input.targetId);
+          if(target){
+            const enemyCountry=target.attacker_country===owner.country_code?target.defender_country:target.defender_country===owner.country_code?target.attacker_country:null;
+            if(enemyCountry){targetCountry=enemyCountry;targetPosition={x:target.x,y:target.y};}
+          }
         }else if(mission==="intercept"&&targetType==="airwing"){
           target=db.prepare("SELECT * FROM air_wings WHERE id=? AND quantity>0").get(input.targetId);
           if(target){targetCountry=target.country_code;const city=db.prepare("SELECT * FROM cities WHERE id=?").get(target.city_id);const center=city&&provinceCenter(city.territory_id);targetPosition=center?{x:center.x,y:center.y}:null;}
@@ -2891,7 +2904,7 @@ const server = http.createServer((req, res) => {
     req.on("end",()=>{try{
       const input=JSON.parse(body||"{}");
       const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
-      const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=? undefined").get(input.attackerFleetId,owner?.country_code);
+      const attacker=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code=?").get(input.attackerFleetId,owner?.country_code);
       const defender=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND ship_type IN ('warship','frigate','destroyer','submarine','carrier')").get(input.defenderFleetId);
       if(!owner||!attacker||!defender||defender.country_code===owner.country_code)return json(res,400,{error:"Flottes de guerre invalides"});
       const relation=db.prepare("SELECT relation FROM diplomacy WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) ORDER BY created_at DESC LIMIT 1").get(owner.country_code,defender.country_code,defender.country_code,owner.country_code);
