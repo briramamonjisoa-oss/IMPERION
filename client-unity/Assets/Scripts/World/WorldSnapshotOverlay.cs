@@ -1602,6 +1602,7 @@ namespace Imperion.Client
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Chars ×1")) _ = RecruitUnitAsync("tank", 1);
+                if (GUILayout.Button("Artillerie ×1")) _ = RecruitUnitAsync("artillery", 1);
                 GUILayout.EndHorizontal();
                 GUILayout.Space(5f);
                 GUILayout.Space(5f);
@@ -1732,7 +1733,7 @@ namespace Imperion.Client
                 if (selectedGroupType == "infantry" && GUILayout.Button("Se protéger")) _ = SendBattleCommandAsync("brace");
                 if ((selectedGroupType == "archer" || selectedGroupType == "musket") && GUILayout.Button("Salve")) _ = SendBattleCommandAsync("volley");
                 if ((selectedGroupType == "cavalry" || selectedGroupType == "knight") && GUILayout.Button("Charge")) _ = SendBattleCommandAsync("charge");
-                if ((selectedGroupType == "siege" || selectedGroupType == "trebuchet" || selectedGroupType == "tank") && GUILayout.Button("Bombarder")) _ = SendBattleCommandAsync("bombard");
+                if ((selectedGroupType == "siege" || selectedGroupType == "trebuchet" || selectedGroupType == "tank" || selectedGroupType == "artillery") && GUILayout.Button("Bombarder")) _ = SendBattleCommandAsync("bombard");
                 if (GUILayout.Button("Retraite")) _ = SendBattleCommandAsync("retreat");
                 GUILayout.EndHorizontal();
                 if (selectedGroupIsBattleAttacker)
