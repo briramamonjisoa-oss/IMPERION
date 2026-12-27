@@ -197,15 +197,15 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(claim.status, 201);
 
   const publicSnapshotForGoals = await (await fetch(baseUrl + "/api/world")).json();
-  const enemyProvince = (publicSnapshotForGoals.territories || []).find(item => item.owner_country && item.owner_country !== "FR");
+  const enemyProvince = (publicSnapshotForGoals.territories || []).find(item => item.owner_country === "DE");
   assert.ok(enemyProvince, "test world must contain an enemy-controlled province");
   const warDeclaration = await post("/api/diplomacy", {
-    targetCountry: enemyProvince.owner_country,
+    targetCountry: "DE",
     relation: "war"
   }, account.token);
   assert.equal(warDeclaration.status, 200);
   const warGoalResponse = await post("/api/war-goals", {
-    targetCountry: enemyProvince.owner_country,
+    targetCountry: "DE",
     goalType: "capture_territory",
     targetTerritoryId: enemyProvince.territory_id
   }, account.token);
@@ -214,7 +214,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     headers: { authorization: "Bearer " + account.token }
   })).json();
   assert.ok(warGoalSnapshot.warGoals.some(goal =>
-    goal.country_code === "FR" && goal.target_country === enemyProvince.owner_country &&
+    goal.country_code === "FR" && goal.target_country === "DE" &&
     goal.target_territory_id === enemyProvince.territory_id
   ));
 
