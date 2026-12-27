@@ -327,3 +327,13 @@ test("assigned convoy escorts cannot be diverted into battles or workforce order
   assert.match(server, /ne peut pas être affectée à un chantier/);
   assert.match(server, /ne peut pas recevoir d’autre ordre/);
 });
+
+test("capturing a city records its occupation impact and capturing the capital lowers national happiness", () => {
+  const occupation = fs.readFileSync(path.join(root, "server/city-occupation.js"), "utf8");
+  assert.match(server, /calculateCityCaptureImpact\(capturedCity\.population,capturedCity\.prosperity,isCapital\)/);
+  assert.match(server, /city\.captured/);
+  assert.match(server, /capital\.captured/);
+  assert.match(server, /UPDATE country_population SET happiness=MAX\(10,happiness-\?\)/);
+  assert.match(server, /ORDER BY founded_at ASC,id ASC LIMIT 1/);
+  assert.match(occupation, /nationalHappinessLoss: isCapital \? 12 : 0/);
+});
