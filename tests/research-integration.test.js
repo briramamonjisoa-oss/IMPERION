@@ -235,3 +235,13 @@ test("AI automatically stations a limited occupation force after conquering a pr
   assert.match(server, /unit_groups SET quantity=quantity-\?/);
   assert.match(server, /ON CONFLICT\(territory_id,unit_type\) DO UPDATE SET quantity=quantity\+excluded\.quantity/);
 });
+
+test("army food supply is persistent, consumes country food and affects marching speed", () => {
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_supply/);
+  assert.match(server, /calculateMilitarySupply\(totalSoldiers/);
+  assert.match(server, /military\.supply_shortage/);
+  assert.match(server, /military\.supply_restored/);
+  assert.match(server, /calculateSupplyMorale\(group\.morale,supply\.coverage\)/);
+  assert.match(server, /const moraleFactor=Math\.max\(0\.5/);
+  assert.match(server, /country_economy SET food=MAX\(0,food-\?\)/);
+});
