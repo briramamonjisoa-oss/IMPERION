@@ -22,7 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
-const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor } = require("./city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1954,6 +1954,42 @@ function advanceWorld() {
     db.prepare("UPDATE city_occupations SET unrest=?,last_tick_at=? WHERE city_id=?").run(unrest,occupation.last_tick_at+hours*3_600_000,city.id);
     if(unrest>=75&&occupation.unrest<75)
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.occupation_unrest',?,?)").run(JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,occupierCountry:occupation.occupier_country,formerCountry:occupation.former_country,unrest}),timestamp);
+    if(unrest>=90){
+      const uprising=resolveOccupationUprising({unrest,garrisonCount:garrison});
+      if(uprising.triggered){
+        const territory=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(city.territory_id);
+        if(territory?.owner_country===occupation.occupier_country){
+          let remainingLosses=uprising.garrisonLosses;
+          const garrisonRows=db.prepare("SELECT id,unit_type,quantity FROM garrisons WHERE territory_id=? AND owner_country=? ORDER BY quantity DESC").all(city.territory_id,occupation.occupier_country);
+          for(const row of garrisonRows){
+            if(remainingLosses<=0)break;
+            const losses=Math.min(row.quantity,remainingLosses);
+            const left=row.quantity-losses;
+            if(left>0)db.prepare("UPDATE garrisons SET quantity=? WHERE id=?").run(left,row.id);
+            else db.prepare("DELETE FROM garrisons WHERE id=?").run(row.id);
+            remainingLosses-=losses;
+          }
+          if(uprising.recaptured){
+            db.prepare("UPDATE territory_control SET previous_owner=owner_country,owner_country=?,updated_at=? WHERE territory_id=? AND owner_country=?")
+              .run(occupation.former_country,timestamp,city.territory_id,occupation.occupier_country);
+            db.prepare("UPDATE cities SET country_code=?,prosperity=MAX(0,prosperity-10) WHERE id=? AND country_code=?")
+              .run(occupation.former_country,city.id,occupation.occupier_country);
+            db.prepare("UPDATE buildings SET country_code=?,durability=MAX(10,durability-15) WHERE territory_id=? AND country_code=?")
+              .run(occupation.former_country,city.territory_id,occupation.occupier_country);
+            db.prepare("DELETE FROM garrisons WHERE territory_id=? AND owner_country=?").run(city.territory_id,occupation.occupier_country);
+            db.prepare("DELETE FROM city_occupations WHERE city_id=?").run(city.id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.resistance_uprising',?,?)")
+              .run(JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,formerCountry:occupation.former_country,occupierCountry:occupation.occupier_country,resistanceStrength:uprising.resistanceStrength,garrisonLosses:uprising.garrisonLosses}),timestamp);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('territory.reconquered',?,?)")
+              .run(JSON.stringify({territoryId:city.territory_id,cityId:city.id,cityName:city.name,from:occupation.occupier_country,to:occupation.former_country,reason:"resistance_uprising"}),timestamp);
+          }else{
+            db.prepare("UPDATE city_occupations SET unrest=?,last_tick_at=? WHERE city_id=?").run(uprising.remainingUnrest,timestamp,city.id);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.resistance_suppressed',?,?)")
+              .run(JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,occupierCountry:occupation.occupier_country,unrest:uprising.remainingUnrest,garrisonLosses:uprising.garrisonLosses,resistanceStrength:uprising.resistanceStrength}),timestamp);
+          }
+        }
+      }
+    }
   }
   const cities=db.prepare("SELECT * FROM cities").all();
   for(const city of cities){
