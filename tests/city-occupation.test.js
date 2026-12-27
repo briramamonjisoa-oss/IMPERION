@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor } = require("../server/city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising } = require("../server/city-occupation");
 
 test("city capture applies controlled displacement and prosperity damage", () => {
   assert.deepEqual(calculateCityCaptureImpact(1000, 70, false), {
@@ -41,4 +41,26 @@ test("occupation unrest reduces city growth and production without eliminating i
 test("a capital provides a fifteen percent defensive bonus", () => {
   assert.equal(calculateCapitalDefenseFactor(true), 1.15);
   assert.equal(calculateCapitalDefenseFactor(false), 1);
+});
+
+test("high unrest can reconquer a city when its occupation garrison is too weak", () => {
+  const result = resolveOccupationUprising({ unrest: 95, garrisonCount: 8 });
+  assert.equal(result.triggered, true);
+  assert.equal(result.recaptured, true);
+  assert.equal(result.garrisonLosses, 8);
+  assert.equal(result.remainingUnrest, 0);
+});
+
+test("a sufficiently strong garrison suppresses an uprising but suffers losses", () => {
+  const result = resolveOccupationUprising({ unrest: 95, garrisonCount: 50 });
+  assert.equal(result.triggered, true);
+  assert.equal(result.recaptured, false);
+  assert.ok(result.garrisonLosses > 0);
+  assert.ok(result.remainingUnrest < 95);
+});
+
+test("resistance cannot trigger below ninety unrest", () => {
+  const result = resolveOccupationUprising({ unrest: 89, garrisonCount: 0 });
+  assert.equal(result.triggered, false);
+  assert.equal(result.recaptured, false);
 });
