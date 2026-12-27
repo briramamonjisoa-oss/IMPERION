@@ -1185,6 +1185,26 @@ function advanceWorld() {
         db.prepare("UPDATE air_wings SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(losses,Math.min(35,losses*8),target.id);
         db.prepare("UPDATE air_wings SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(ownLosses,Math.min(35,ownLosses*8),wing.id);
       }
+    }else if(order.mission==="recon"){
+      const radiusKm=wing.aircraft_type==="drone"?500:350;
+      const expiresAt=timestamp+30*60*1000;
+      const upsertReport=db.prepare(`INSERT INTO intelligence_reports(country_code,target_type,target_id,observed_country,unit_type,quantity,x,y,first_seen_at,last_seen_at,expires_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(country_code,target_type,target_id) DO UPDATE SET
+          observed_country=excluded.observed_country,unit_type=excluded.unit_type,quantity=excluded.quantity,
+          x=excluded.x,y=excluded.y,last_seen_at=excluded.last_seen_at,expires_at=excluded.expires_at`);
+      const enemyUnits=db.prepare("SELECT * FROM unit_groups WHERE country_code<>? AND quantity>0").all(order.country_code);
+      for(const enemy of enemyUnits){
+        if(distanceKm({x:order.target_x,y:order.target_y},{x:enemy.x,y:enemy.y})<=radiusKm)
+          upsertReport.run(order.country_code,"land_unit",enemy.id,enemy.country_code,enemy.unit_type,enemy.quantity,enemy.x,enemy.y,timestamp,timestamp,expiresAt);
+      }
+      const enemyFleets=db.prepare("SELECT * FROM naval_fleets WHERE country_code<>? AND quantity>0").all(order.country_code);
+      for(const enemy of enemyFleets){
+        const position=fleetPosition(enemy,timestamp);
+        if(position&&distanceKm({x:order.target_x,y:order.target_y},{x:position.lon,y:position.lat})<=radiusKm)
+          upsertReport.run(order.country_code,"fleet",enemy.id,enemy.country_code,enemy.ship_type,enemy.quantity,position.lon,position.lat,timestamp,timestamp,expiresAt);
+      }
+      losses=0;
     }
     db.prepare("UPDATE air_orders SET status='completed' WHERE id=?").run(order.id);
     db.prepare("INSERT INTO events(type,payload,created_at) VALUES('air.mission_resolved',?,?)")
