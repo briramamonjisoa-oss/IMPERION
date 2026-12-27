@@ -1009,7 +1009,7 @@ function applyCapitulation(fromCountry, toCountry, now, proposalId) {
 }
 
 function advanceWorld() {
-  db.prepare("UPDATE diplomacy SET status='ended' WHERE relation='peace' AND status='active' AND expires_at IS NOT NULL AND expires_at<=?")
+  db.prepare("UPDATE diplomacy SET status='ended' WHERE relation IN ('peace','capitulation') AND status='active' AND expires_at IS NOT NULL AND expires_at<=?")
     .run(Date.now());
 
   const timestamp = Date.now();
@@ -2012,7 +2012,7 @@ const server = http.createServer((req, res) => {
         const input=JSON.parse(body||"{}");
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const target=String(input.targetCountry||"");
-        const allowed=["alliance","non_aggression","war","peace"];
+        const allowed=["alliance","non_aggression","war","peace","capitulation"];
         if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
           return json(res,400,{error:"Demande diplomatique invalide"});
         const reparationsGold = input.relation === "peace" ? Number(input.reparationsGold ?? 0) : 0;
@@ -2028,15 +2028,15 @@ const server = http.createServer((req, res) => {
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
         const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
         const id=crypto.randomUUID(),createdAt=Date.now();
-        const activePeace = db.prepare("SELECT expires_at FROM diplomacy WHERE status='active' AND relation='peace' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
+        const activePeace = db.prepare("SELECT expires_at FROM diplomacy WHERE status='active' AND relation IN ('peace','capitulation') AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
           .get(owner.country_code,target,target,owner.country_code,createdAt);
         if(input.relation==="war" && activePeace)
           return json(res,409,{error:"Un traité de paix est encore en vigueur. La guerre ne peut pas reprendre avant son expiration."});
         if(!ai&&!targetPlayer)return json(res,409,{error:"Ce pays n'est actuellement contrôlé par aucun joueur ni aucune IA"});
-        if(input.relation==="peace") {
+        if(input.relation==="peace" || input.relation==="capitulation") {
           const activeWar = db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
             .get(owner.country_code,target,target,owner.country_code);
-          if(!activeWar) return json(res,409,{error:"Une proposition de paix exige une guerre active."});
+          if(!activeWar) return json(res,409,{error:input.relation==="capitulation" ? "Une capitulation exige une guerre active." : "Une proposition de paix exige une guerre active."});
         }
         if(targetPlayer){
           db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold,concession_territory_id) VALUES(?,?,?,?, 'pending',?,?,?)")
@@ -2055,12 +2055,16 @@ const server = http.createServer((req, res) => {
         const requesterStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(owner.country_code).total;
         const defenderStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(target).total;
         const defenderGold = db.prepare("SELECT gold FROM country_economy WHERE country_code=?").get(target)?.gold ?? 0;
+        const requesterTerritories = db.prepare("SELECT COUNT(*) AS total FROM territory_control WHERE owner_country=?").get(owner.country_code).total;
+        const defenderTerritories = db.prepare("SELECT COUNT(*) AS total FROM territory_control WHERE owner_country=?").get(target).total;
         const accepted=input.relation==="war"||(
           input.relation==="non_aggression"&&!atWarWithSender&&personality!=="military"
         )||(
           input.relation==="alliance"&&!atWarWithSender&&(personality!=="military"||sharedEnemy)
         )||(
           input.relation==="peace"&&atWarWithSender&&reparationsGold<=defenderGold&&shouldAIGrantPeace({personality,requesterStrength,defenderStrength})
+        )||(
+          input.relation==="capitulation"&&atWarWithSender&&shouldAIGrantCapitulation({requesterStrength,defenderStrength,requesterTerritories,defenderTerritories})
         );
         if(!accepted){
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_rejected',?,?)")
@@ -2069,6 +2073,10 @@ const server = http.createServer((req, res) => {
           return json(res,409,{error:"Le gouvernement de "+target+" a refusé cette proposition diplomatique.",rejected:true,snapshot});
         }
         const settleAIProposal = db.transaction(() => {
+          if (input.relation === "capitulation") {
+            applyCapitulation(owner.country_code,target,createdAt,id);
+            return true;
+          }
           if (concessionTerritoryId) {
             const currentOwner = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(concessionTerritoryId);
             if (!currentOwner || currentOwner.owner_country !== target) return false;
@@ -2104,7 +2112,7 @@ const server = http.createServer((req, res) => {
           return true;
         });
         if (!settleAIProposal())
-          return json(res,409,{error:"Le pays ciblé ne dispose plus de l'or demandé pour les réparations."});
+          return json(res,409,{error:input.relation==="capitulation" ? "La capitulation ne peut plus être appliquée à cet état du territoire." : "Le pays ciblé ne dispose plus de l'or demandé pour les réparations."});
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
         return json(res,201,{ok:true,relation:input.relation,acceptedByAI:true,snapshot});
       }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
