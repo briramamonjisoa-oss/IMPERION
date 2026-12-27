@@ -219,6 +219,21 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
     goal.target_territory_id === "test-province-us"
   ));
 
+  const createdWarGoal = warGoalSnapshot.warGoals.find(goal =>
+    goal.country_code === "FR" && goal.target_country === "US" &&
+    goal.target_territory_id === "test-province-us"
+  );
+  const cancelWarGoal = await fetch(baseUrl + "/api/war-goals/" + encodeURIComponent(createdWarGoal.id), {
+    method: "DELETE",
+    headers: { authorization: "Bearer " + account.token }
+  });
+  assert.equal(cancelWarGoal.status, 200);
+  const repeatedCancel = await fetch(baseUrl + "/api/war-goals/" + encodeURIComponent(createdWarGoal.id), {
+    method: "DELETE",
+    headers: { authorization: "Bearer " + account.token }
+  });
+  assert.equal(repeatedCancel.status, 409);
+
   const restoredAfterClaim = await fetch(baseUrl + "/api/auth/session", {
     headers: { authorization: "Bearer " + account.token }
   });
