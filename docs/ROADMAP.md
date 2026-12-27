@@ -218,3 +218,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add persistent armies grouping 2–4 nearby divisions, with country ownership, readiness and mission validation, owner-only army snapshots, collective land movement orders, army commanders, battle experience and Unity command controls.
 
 - [x] Add persistent army capture operations with active-war and enemy-territory validation, official province-center targeting, land-route checks for every subordinate group, collective order dispatch, owner-only operation visibility, automatic completion on capture, and Unity planning controls.
+
+- [x] Track live army operation march progress from subordinate group route costs; automatically complete on territory capture and fail operations if the war ends, the target changes hands, or the army becomes unavailable, with corresponding world events.
