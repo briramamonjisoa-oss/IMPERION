@@ -36,7 +36,8 @@ function createPublicWorldSnapshot(snapshot) {
 function filterWorldSnapshotForPlayer(snapshot, countryCode) {
   if (!snapshot || !countryCode) return snapshot;
   const ownUnits = (snapshot.units || []).filter(unit => unit.country_code === countryCode);
-  const visibleUnitIds = new Set(ownUnits.map(unit => unit.id));
+  const ownUnitIds = new Set(ownUnits.map(unit => unit.id));
+  const visibleUnitIds = new Set(ownUnitIds);
   const visibleUnit = unit => {
     if (unit.country_code === countryCode) return true;
     return ownUnits.some(observer => distanceKm(
@@ -48,7 +49,8 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
   for (const unit of visibleUnits) visibleUnitIds.add(unit.id);
 
   const ownFleetPositions = (snapshot.fleetPositions || []).filter(fleet => fleet.countryCode === countryCode);
-  const visibleFleetIds = new Set(ownFleetPositions.map(fleet => fleet.fleetId));
+  const ownFleetIds = new Set(ownFleetPositions.map(fleet => fleet.fleetId));
+  const visibleFleetIds = new Set(ownFleetIds);
   const visibleFleet = fleet => {
     if (fleet.countryCode === countryCode) return true;
     return ownFleetPositions.some(observer => distanceKm(
@@ -86,7 +88,7 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     recruitment: (snapshot.recruitment || []).filter(row => row.country_code === countryCode),
     workerOrders: (snapshot.workerOrders || []).filter(row => row.country_code === countryCode),
     units: visibleUnits,
-    orders: (snapshot.orders || []).filter(order => visibleUnitIds.has(order.group_id)),
+    orders: (snapshot.orders || []).filter(order => ownUnitIds.has(order.group_id)),
     battles: visibleBattles,
     battleSpecialOrders: (snapshot.battleSpecialOrders || []).filter(row => battleIds.has(row.battle_id)),
     battleAssaultOrders: (snapshot.battleAssaultOrders || []).filter(row => battleIds.has(row.battle_id)),
@@ -100,17 +102,17 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     structures: visibleStructures,
     fleetPositions,
     fleets: (snapshot.fleets || []).filter(fleet => visibleFleetIds.has(fleet.id)),
-    navalOrders: (snapshot.navalOrders || []).filter(order => visibleFleetIds.has(order.fleet_id)),
+    navalOrders: (snapshot.navalOrders || []).filter(order => ownFleetIds.has(order.fleet_id)),
     navalBattles: (snapshot.navalBattles || []).filter(battle =>
       battle.attacker_country === countryCode || battle.defender_country === countryCode ||
       visibleFleetIds.has(battle.attacker_fleet_id) || visibleFleetIds.has(battle.defender_fleet_id)
     ),
-    navalBattleOrders: (snapshot.navalBattleOrders || []).filter(order => visibleFleetIds.has(order.fleet_id)),
+    navalBattleOrders: (snapshot.navalBattleOrders || []).filter(order => ownFleetIds.has(order.fleet_id)),
     seaEncounters: (snapshot.seaEncounters || []).filter(encounter =>
-      encounter.country_code === countryCode || visibleFleetIds.has(encounter.fleet_id)
+      encounter.country_code === countryCode
     ),
     shipments: (snapshot.shipments || []).filter(shipment =>
-      shipment.country_code === countryCode || visibleFleetIds.has(shipment.escort_fleet_id)
+      shipment.country_code === countryCode
     ),
     reconnaissance: {
       unitVision: UNIT_VISION_KM,
