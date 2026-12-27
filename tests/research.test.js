@@ -76,10 +76,10 @@ test("military AI prioritizes iron working while balanced AI follows the histori
   assert.equal(selectAIResearch(completed, economy, "balanced").id, "masonry");
 });
 
-test("industrial AI prioritizes its infrastructure path and wartime military research", () => {
-  const completed = ["agricultural_rotation", "masonry"];
+test("industrial AI prioritizes masonry while military AI accelerates iron research during war", () => {
+  const completed = ["agricultural_rotation"];
   const economy = { wood: 500, stone: 500, food: 500, iron: 500, gold: 500, coal: 500, oil: 500 };
-  assert.equal(selectAIResearch(completed, economy, "industrial").id, "iron_working");
+  assert.equal(selectAIResearch(completed, economy, "industrial").id, "masonry");
   assert.equal(selectAIResearch(completed, economy, "military", true).id, "iron_working");
 });
 
