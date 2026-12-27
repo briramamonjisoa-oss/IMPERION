@@ -121,6 +121,18 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(account.playerId, guestId);
   assert.match(account.token, /^[A-Za-z0-9_-]{43}$/);
 
+  const restoredSession = await fetch(baseUrl + "/api/auth/session", {
+    headers: { authorization: "Bearer " + account.token }
+  });
+  assert.equal(restoredSession.status, 200);
+  const restoredSessionData = await restoredSession.json();
+  assert.equal(restoredSessionData.playerId, guestId);
+  assert.equal(restoredSessionData.claimedCountryCode, null);
+  const invalidRestoredSession = await fetch(baseUrl + "/api/auth/session", {
+    headers: { authorization: "Bearer invalid-session-token" }
+  });
+  assert.equal(invalidRestoredSession.status, 401);
+
   // The world feed must publish a committed territory claim to connected clients.
   const WebSocket = require("ws");
   const socket = new WebSocket(baseUrl.replace("http://", "ws://") + "/ws");
