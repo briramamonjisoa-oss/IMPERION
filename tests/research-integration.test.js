@@ -256,3 +256,11 @@ test("military supply status is visible only to its owning country and rendered 
   assert.match(unityHud, /Ravitaillement militaire : assuré/);
   assert.match(unityHud, /Ravitaillement militaire insuffisant/);
 });
+
+test("military supply depots are buildable and improve army food efficiency", () => {
+  const territoryHud = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/Map/WorldTerritoryOverlay.cs"), "utf8");
+  assert.match(server, /supply_depot: \{ label: "Dépôt de ravitaillement"/);
+  assert.match(server, /building_type='supply_depot'/);
+  assert.match(server, /Math\.min\(0\.3,depotCount\*0\.1\)/);
+  assert.match(territoryHud, /BuildStructureAsync\("supply_depot"\)/);
+});
