@@ -838,7 +838,9 @@ namespace Imperion.Client
             try
             {
                 if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
-                string territoryId = goalType == "capture_territory" ? warTargetTerritoryId.Trim() : null;
+                string territoryId = goalType == "capture_territory"
+                    ? (string.IsNullOrWhiteSpace(warTargetTerritoryId) ? WorldTerritoryOverlay.SelectedTerritoryId : warTargetTerritoryId.Trim())
+                    : null;
                 await api.CreateWarGoalAsync(warTargetCountry.Trim().ToUpperInvariant(), goalType, territoryId);
                 statusMessage = "Objectif stratégique transmis. Il nécessite une guerre active contre ce pays.";
             }
