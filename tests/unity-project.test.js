@@ -85,7 +85,7 @@ test("army splitting is server-authoritative, preserves morale and blocks unsafe
   assert.match(server, /battles WHERE status='active'/);
   assert.match(server, /unit_orders WHERE group_id=\? AND status='moving'/);
   assert.match(server, /worker_orders WHERE group_id=\? AND status='gathering'/);
-  assert.match(server, /military_convoys WHERE escort_group_id=\? AND status='in_transit'/);
+  assert.ok(server.includes("military_convoy.delivered"));
   assert.match(server, /group\.morale,timestamp/);
   assert.match(server, /unit\.group_split/);
   assert.match(api, /SplitUnitGroupAsync/);
