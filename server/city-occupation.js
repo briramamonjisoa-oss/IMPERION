@@ -21,7 +21,7 @@ function calculateOccupationTick({ unrest, prosperity, garrisonCount, isCapital 
   return Math.max(0, Math.min(100, Math.floor(Number(unrest) || 0) + change));
 }
 
-function calculateOccupationProductionFactor(unrest) {
+function calculateOccupationGrowthFactor(unrest) {
   return Math.max(0.25, 1 - Math.max(0, Math.min(100, Number(unrest) || 0)) / 125);
 }
 
@@ -29,5 +29,5 @@ function calculateCapitalDefenseFactor(isCapital) {
   return isCapital ? 1.15 : 1;
 }
 
-module.exports = { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationProductionFactor, calculateCapitalDefenseFactor };
+module.exports = { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor };
 
