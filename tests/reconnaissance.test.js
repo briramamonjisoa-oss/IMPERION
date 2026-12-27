@@ -87,4 +87,7 @@ test("public spectator snapshots never disclose units, economies or battle state
   assert.equal("garrisons" in publicSnapshot, false);
   assert.equal("structures" in publicSnapshot, false);
   assert.equal("fleetPositions" in publicSnapshot, false);
+  assert.equal("players" in publicSnapshot, false);
+  assert.equal("aiPlayers" in publicSnapshot, false);
+  assert.equal("relations" in publicSnapshot, false);
 });
