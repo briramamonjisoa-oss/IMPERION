@@ -401,6 +401,22 @@ db.exec(`
     created_at INTEGER NOT NULL,
     completed_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS military_front_assignments (
+    id TEXT PRIMARY KEY,
+    army_id TEXT NOT NULL UNIQUE REFERENCES military_armies(id) ON DELETE CASCADE,
+    country_code TEXT NOT NULL,
+    enemy_country TEXT NOT NULL,
+    territory_id TEXT,
+    assignment_type TEXT NOT NULL CHECK(assignment_type IN ('frontline','reserve')),
+    posture TEXT NOT NULL CHECK(posture IN ('defensive','balanced','offensive')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK((assignment_type='frontline' AND territory_id IS NOT NULL) OR
+          (assignment_type='reserve' AND territory_id IS NULL))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_front_sector_unique
+    ON military_front_assignments(country_code,enemy_country,territory_id)
+    WHERE assignment_type='frontline';
   CREATE TABLE IF NOT EXISTS recruitment (
     id TEXT PRIMARY KEY, country_code TEXT NOT NULL, unit_type TEXT NOT NULL,
     quantity INTEGER NOT NULL, started_at INTEGER NOT NULL,
@@ -1712,6 +1728,16 @@ function advanceWorld() {
     };
     const attackerGeneralBonus=getGeneralBonus(attacker.id);
     const defenderGeneralBonus=defender?getGeneralBonus(defender.id):{attack:1,defense:1,casualty:1};
+    const getFrontBonus=(groupId,countryCode)=>{
+      if(!battle.territory_id)return {attack:1,defense:1,casualty:1};
+      const assignment=db.prepare("SELECT a.posture,a.assignment_type FROM military_formation_members fm JOIN military_division_members dm ON dm.formation_id=fm.formation_id JOIN military_army_members am ON am.division_id=dm.division_id JOIN military_front_assignments a ON a.army_id=am.army_id WHERE fm.group_id=? AND a.country_code=? AND a.territory_id=? AND a.assignment_type='frontline' AND a.enemy_country=?").get(groupId,countryCode,battle.territory_id,countryCode===battle.attacker_country?battle.defender_country:battle.attacker_country);
+      if(!assignment)return {attack:1,defense:1,casualty:1};
+      if(assignment.posture==="defensive")return {attack:0.97,defense:1.12,casualty:0.92};
+      if(assignment.posture==="offensive")return {attack:1.08,defense:0.96,casualty:1};
+      return {attack:1.02,defense:1.02,casualty:0.98};
+    };
+    const attackerFrontBonus=getFrontBonus(attacker.id,battle.attacker_country);
+    const defenderFrontBonus=defender?getFrontBonus(defender.id,battle.defender_country):{attack:1,defense:1,casualty:1};
     const cityEntry=db.prepare("SELECT * FROM battle_city_entries WHERE battle_id=?").get(battle.id);
     if(cityEntry?.status==="crossing"){
       const progress=Math.min(100,Number(cityEntry.progress||0)+20);
@@ -1722,10 +1748,10 @@ function advanceWorld() {
     const attackerElevation=elevationSampler?elevationSampler.sample(attacker.x,attacker.y):null;
     const defenderElevation=elevationSampler&&defender?elevationSampler.sample(defender.x,defender.y):null;
     const terrainFactors=calculateElevationCombatFactors({attackerElevation,defenderElevation});
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*attackerGeneralBonus.attack*cityEntryBonus*terrainFactors.attackerPowerFactor;
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*attackerGeneralBonus.attack*attackerFrontBonus.attack*cityEntryBonus*terrainFactors.attackerPowerFactor;
     const defenderCapital=db.prepare("SELECT id FROM cities WHERE country_code=? ORDER BY founded_at ASC,id ASC LIMIT 1").get(battle.defender_country);
     const capitalDefenseFactor=calculateCapitalDefenseFactor(!!defenderCapital&&defenderCapital.id===db.prepare("SELECT id FROM cities WHERE territory_id=? AND country_code=?").get(battle.territory_id,battle.defender_country)?.id);
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*defenderGeneralBonus.defense*terrainFactors.defenderPowerFactor*capitalDefenseFactor:0;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*defenderGeneralBonus.defense*defenderFrontBonus.defense*terrainFactors.defenderPowerFactor*capitalDefenseFactor:0;
     const urbanDefenseOrders=defender?db.prepare("SELECT building_id FROM battle_urban_building_orders WHERE battle_id=? AND group_id=? AND country_code=? AND action='defend'").all(battle.id,defender.id,battle.defender_country):[];
     const activeUrbanDefense=urbanDefenseOrders.filter(order=>db.prepare("SELECT 1 FROM buildings WHERE id=? AND country_code=? AND durability>0").get(order.building_id,battle.defender_country));
     const urbanBuildingDefenseBonus=activeUrbanDefense.length>0?1.25:1;
@@ -1782,8 +1808,8 @@ function advanceWorld() {
     const {attackerLoss,defenderLoss}=calculateBattleCasualties({
       attackPower,defendPower:totalDefendPower,attackerQuantity:attacker.quantity,
       defenderQuantity:defender?.quantity||0,
-      attackerCasualtyFactor:attackerCasualtyFactor*terrainFactors.attackerCasualtyFactor*defenderGeneralBonus.casualty,
-      defenderCasualtyFactor:defenderCasualtyFactor*terrainFactors.defenderCasualtyFactor*attackerGeneralBonus.casualty,
+      attackerCasualtyFactor:attackerCasualtyFactor*terrainFactors.attackerCasualtyFactor*defenderGeneralBonus.casualty*attackerFrontBonus.casualty,
+      defenderCasualtyFactor:defenderCasualtyFactor*terrainFactors.defenderCasualtyFactor*attackerGeneralBonus.casualty*defenderFrontBonus.casualty,
       urbanAttackFactor,urbanDefendFactor,towerDamage,urbanGarrisonTowerDamage
     });
     const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
@@ -2203,6 +2229,7 @@ function getSnapshot() {
   const divisions=db.prepare("SELECT d.*,COUNT(m.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers,AVG(f.center_x) AS center_x,AVG(f.center_y) AS center_y,am.army_id,a.name AS army_name FROM military_divisions d LEFT JOIN military_division_members m ON m.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers,AVG(ug.x) AS center_x,AVG(ug.y) AS center_y FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=m.formation_id LEFT JOIN military_army_members am ON am.division_id=d.id LEFT JOIN military_armies a ON a.id=am.army_id GROUP BY d.id ORDER BY d.created_at").all();
   const armies=db.prepare("SELECT a.*,COUNT(am.division_id) AS division_count,COALESCE(SUM(d.formation_count),0) AS formation_count,COALESCE(SUM(d.group_count),0) AS group_count,COALESCE(SUM(d.total_soldiers),0) AS total_soldiers,AVG(d.center_x) AS center_x,AVG(d.center_y) AS center_y FROM military_armies a LEFT JOIN military_army_members am ON am.army_id=a.id LEFT JOIN (SELECT d.id,COUNT(dm.formation_id) AS formation_count,COALESCE(SUM(f.member_count),0) AS group_count,COALESCE(SUM(f.total_soldiers),0) AS total_soldiers,AVG(f.center_x) AS center_x,AVG(f.center_y) AS center_y FROM military_divisions d LEFT JOIN military_division_members dm ON dm.division_id=d.id LEFT JOIN (SELECT fm.formation_id,COUNT(ug.id) AS member_count,SUM(ug.quantity) AS total_soldiers,AVG(ug.x) AS center_x,AVG(ug.y) AS center_y FROM military_formation_members fm JOIN unit_groups ug ON ug.id=fm.group_id GROUP BY fm.formation_id) f ON f.formation_id=dm.formation_id GROUP BY d.id) d ON d.id=am.division_id GROUP BY a.id ORDER BY a.created_at").all();
   const armyGenerals=db.prepare("SELECT * FROM military_army_generals ORDER BY created_at").all();
+  const frontAssignments=db.prepare("SELECT * FROM military_front_assignments ORDER BY created_at").all();
 
   const divisionGenerals=db.prepare("SELECT * FROM military_division_generals ORDER BY created_at").all();
   const recruitment=db.prepare("SELECT * FROM recruitment ORDER BY started_at").all();
@@ -2285,7 +2312,7 @@ function getSnapshot() {
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
   const generals=db.prepare("SELECT * FROM military_generals ORDER BY created_at").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, militarySupply, populations, units, formations, generals, divisions, divisionGenerals, armies, armyGenerals, militaryOperations, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, militaryConvoys, territorySupply, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, militarySupply, populations, units, formations, generals, divisions, divisionGenerals, armies, armyGenerals, militaryOperations, frontAssignments, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, militaryConvoys, territorySupply, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -3593,6 +3620,45 @@ const server = http.createServer((req, res) => {
         return json(res,200,{ok:true,snapshot});
       } catch(error) { return json(res,400,{error:error.message||"Invalid JSON"}); }
     });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/front/assign") {
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy();});
+    req.on("end",()=>{try{
+      const input=JSON.parse(body||"{}");
+      const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+      const army=db.prepare("SELECT * FROM military_armies WHERE id=?").get(input.armyId);
+      const enemyCountry=String(input.enemyCountry||"").trim().toUpperCase();
+      const assignmentType=String(input.assignmentType||"frontline");
+      const posture=String(input.posture||"defensive");
+      const territoryId=input.territoryId==null?"":String(input.territoryId);
+      if(!owner||!army||army.country_code!==owner.country_code)return json(res,403,{error:"Armée introuvable ou non autorisée"});
+      if(!/^[A-Z]{2}$/.test(enemyCountry)||enemyCountry===owner.country_code)return json(res,400,{error:"Pays adverse invalide"});
+      if(!["frontline","reserve"].includes(assignmentType)||!["defensive","balanced","offensive"].includes(posture))return json(res,400,{error:"Affectation ou posture invalide"});
+      if(assignmentType==="frontline"&&!territoryId)return json(res,400,{error:"Une province nationale est nécessaire pour tenir un secteur"});
+      if(assignmentType==="reserve"&&territoryId)return json(res,400,{error:"Une armée de réserve ne peut pas occuper un secteur de front"});
+      const atWar=db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1").get(owner.country_code,enemyCountry,enemyCountry,owner.country_code);
+      if(!atWar)return json(res,409,{error:"Un état de guerre actif est nécessaire"});
+      if(assignmentType==="frontline"){
+        const territory=db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(territoryId);
+        if(!territory||territory.owner_country!==owner.country_code)return json(res,403,{error:"Le secteur doit être une province contrôlée par votre pays"});
+        const center=provinceCenter(territoryId);
+        const groups=db.prepare("SELECT DISTINCT u.x,u.y FROM military_army_members am JOIN military_division_members dm ON dm.division_id=am.division_id JOIN military_formation_members fm ON fm.formation_id=dm.formation_id JOIN unit_groups u ON u.id=fm.group_id WHERE am.army_id=? AND u.country_code=? AND u.quantity>0").all(army.id,owner.country_code);
+        if(groups.length<2)return json(res,409,{error:"Cette armée ne possède pas assez de groupes actifs"});
+        if(!center||groups.every(group=>Math.hypot(group.x-center.x,group.y-center.y)>8))return json(res,409,{error:"L'armée doit être déployée à proximité du secteur choisi"});
+      }
+      const existing=db.prepare("SELECT * FROM military_front_assignments WHERE army_id=?").get(army.id);
+      if(assignmentType==="frontline"){
+        const occupied=db.prepare("SELECT army_id FROM military_front_assignments WHERE country_code=? AND enemy_country=? AND territory_id=? AND assignment_type='frontline' AND army_id<>?").get(owner.country_code,enemyCountry,territoryId,army.id);
+        if(occupied)return json(res,409,{error:"Ce secteur est déjà tenu par une autre armée"});
+      }
+      const now=Date.now(),id=existing?.id||crypto.randomUUID();
+      db.prepare("INSERT INTO military_front_assignments(id,army_id,country_code,enemy_country,territory_id,assignment_type,posture,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(army_id) DO UPDATE SET country_code=excluded.country_code,enemy_country=excluded.enemy_country,territory_id=excluded.territory_id,assignment_type=excluded.assignment_type,posture=excluded.posture,updated_at=excluded.updated_at").run(id,army.id,owner.country_code,enemyCountry,assignmentType,assignmentType==="reserve"?null:territoryId,posture,existing?.created_at||now,now);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.front_assignment_changed',?,?)").run(JSON.stringify({armyId:army.id,countryCode:owner.country_code,enemyCountry,territoryId:assignmentType==="reserve"?null:territoryId,assignmentType,posture}),now);
+      const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+      return json(res,200,{ok:true,assignmentId:id,snapshot});
+    }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}});
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/army/operation/start") {
