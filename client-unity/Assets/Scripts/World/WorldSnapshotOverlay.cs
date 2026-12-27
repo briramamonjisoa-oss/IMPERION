@@ -830,12 +830,33 @@ namespace Imperion.Client
                     _ = RegisterAccountAsync();
                 if (GUILayout.Button(accountBusy ? "…" : "Connexion") && !accountBusy)
                     _ = LoginAccountAsync();
+                if (GUILayout.Button("Invité") && !accountBusy)
+                    _ = StartGuestSessionAsync();
                 GUILayout.EndHorizontal();
             }
 
             if (!string.IsNullOrEmpty(accountStatus))
                 GUILayout.Label(accountStatus);
             GUILayout.Space(5f);
+        }
+
+        private async Task StartGuestSessionAsync()
+        {
+            accountBusy = true;
+            try
+            {
+                await api.CreateGuestSessionAsync();
+                accountStatus = "Session invitée démarrée. Pensez à créer un compte pour protéger votre progression.";
+                api.StartWorldPolling();
+            }
+            catch (Exception exception)
+            {
+                accountStatus = exception.Message;
+            }
+            finally
+            {
+                accountBusy = false;
+            }
         }
 
         private async Task RegisterAccountAsync()
