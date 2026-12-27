@@ -183,6 +183,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal(initialMessage.type, "world:snapshot");
   assert.equal("units" in initialMessage.snapshot, false);
   assert.equal("economies" in initialMessage.snapshot, false);
+  assert.equal("intelligenceReports" in initialMessage.snapshot, false);
 
   const publicWorldResponse = await fetch(baseUrl + "/api/world");
   assert.equal(publicWorldResponse.status, 200);
@@ -190,6 +191,7 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   assert.equal("units" in publicWorld, false);
   assert.equal("battles" in publicWorld, false);
   assert.equal("economies" in publicWorld, false);
+  assert.equal("intelligenceReports" in publicWorld, false);
 
   const claim = await post("/api/claim-country", { countryCode: "FR" }, account.token);
   assert.equal(claim.status, 201);
