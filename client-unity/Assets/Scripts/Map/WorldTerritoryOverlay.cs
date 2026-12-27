@@ -62,6 +62,7 @@ namespace Imperion.Client
         private string selectionDetails = "Cliquez sur une province pour consulter ses informations militaires.";
         private Vector2 territoryScrollPosition;
         private bool loadingDetails;
+        private Coroutine territoryRefreshRoutine;
 
         private static readonly Color[] OwnerPalette =
         {
@@ -90,8 +91,17 @@ namespace Imperion.Client
             {
                 endpoint = api.BaseUrl + "/api/map/territories";
                 worldEndpoint = api.BaseUrl + "/api/world";
+                api.ServerUrlChanged += HandleServerUrlChanged;
             }
-            StartCoroutine(RefreshTerritories());
+            territoryRefreshRoutine = StartCoroutine(RefreshTerritories());
+        }
+
+        private void HandleServerUrlChanged(string serverUrl)
+        {
+            endpoint = serverUrl + "/api/map/territories";
+            worldEndpoint = serverUrl + "/api/world";
+            if (territoryRefreshRoutine != null) StopCoroutine(territoryRefreshRoutine);
+            territoryRefreshRoutine = StartCoroutine(RefreshTerritories());
         }
 
         private IEnumerator RefreshTerritories()
