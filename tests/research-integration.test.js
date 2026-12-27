@@ -278,4 +278,7 @@ test("military convoys are authenticated, deliver forward food stocks and can be
   assert.match(convoy, /function pointToSegmentDistance/);
   assert.match(unityApi, /DispatchMilitaryConvoyAsync/);
   assert.match(unityTerritoryHud, /Envoyer le convoi vers cette province/);
+  assert.match(reconnaissance, /militaryConvoys: \(snapshot\.militaryConvoys \|\| \[\]\)\.filter\(row => row\.country_code === countryCode\)/);
+  assert.match(reconnaissance, /territorySupply: \(snapshot\.territorySupply \|\| \[\]\)\.filter\(row => row\.country_code === countryCode\)/);
+  assert.match(unityTerritoryHud, /Authorization", "Bearer " \+ api\.SessionToken/);
 });
