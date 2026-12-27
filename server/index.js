@@ -9,7 +9,7 @@ const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
 const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat");
-const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
+const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
 const { calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
@@ -1194,8 +1194,11 @@ function advanceWorld() {
       if(progress>=100)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('siege.city_entered',?,?)").run(JSON.stringify({battleId:battle.id,attackerCountry:battle.attacker_country,method:cityEntry.method}),timestamp);
     }
     const cityEntryBonus=cityEntry?.status==="inside_city"?1.2:cityEntry?.status==="crossing"?1.08:1;
-    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus;
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor:0;
+    const attackerElevation=elevationSampler?elevationSampler.sample(attacker.x,attacker.y):null;
+    const defenderElevation=elevationSampler&&defender?elevationSampler.sample(defender.x,defender.y):null;
+    const terrainFactors=calculateElevationCombatFactors({attackerElevation,defenderElevation});
+    const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus*terrainFactors.attackerPowerFactor;
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*terrainFactors.defenderPowerFactor:0;
     const urbanDefenseOrders=defender?db.prepare("SELECT building_id FROM battle_urban_building_orders WHERE battle_id=? AND group_id=? AND country_code=? AND action='defend'").all(battle.id,defender.id,battle.defender_country):[];
     const activeUrbanDefense=urbanDefenseOrders.filter(order=>db.prepare("SELECT 1 FROM buildings WHERE id=? AND country_code=? AND durability>0").get(order.building_id,battle.defender_country));
     const urbanBuildingDefenseBonus=activeUrbanDefense.length>0?1.25:1;
@@ -1251,7 +1254,9 @@ function advanceWorld() {
     const urbanDefendFactor=urbanFactors.defender;
     const {attackerLoss,defenderLoss}=calculateBattleCasualties({
       attackPower,defendPower:totalDefendPower,attackerQuantity:attacker.quantity,
-      defenderQuantity:defender?.quantity||0,attackerCasualtyFactor,defenderCasualtyFactor,
+      defenderQuantity:defender?.quantity||0,
+      attackerCasualtyFactor:attackerCasualtyFactor*terrainFactors.attackerCasualtyFactor,
+      defenderCasualtyFactor:defenderCasualtyFactor*terrainFactors.defenderCasualtyFactor,
       urbanAttackFactor,urbanDefendFactor,towerDamage,urbanGarrisonTowerDamage
     });
     const attackerMoraleAfter=Math.max(0,attackerMorale-Math.ceil(attackerLoss/Math.max(1,attacker.quantity)*65)-(totalDefendPower>attackPower?4:1));
@@ -1287,7 +1292,7 @@ function advanceWorld() {
         db.prepare("DELETE FROM battle_urban_building_garrisons WHERE battle_id=? AND building_id=? AND unit_type=? AND quantity<=0").run(battle.id,garrison.building_id,garrison.unit_type);
         garrisonCasualties-=losses;
       }
-      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus,structureDamage}),timestamp);
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('battle.round',?,?)").run(JSON.stringify({battleId:battle.id,attackerLoss,defenderLoss,attackerMorale:attackerMoraleAfter,defenderMorale:defenderMoraleAfter,attackerBonus:attackerTypeBonus,defenderBonus:defenderTypeBonus,terrainAdvantage:terrainFactors.advantage,attackerElevation,defenderElevation,structureDamage}),timestamp);
       // Les capacités spéciales sont des ordres tactiques ponctuels : elles ne doivent pas
       // multiplier la puissance à chaque round indéfiniment après une seule activation.
       db.prepare("DELETE FROM battle_special_orders WHERE battle_id=? AND group_id IN (?,?)")
