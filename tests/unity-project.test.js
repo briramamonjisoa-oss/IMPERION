@@ -74,3 +74,22 @@ test("Unity selected army panel displays its active order type and destination",
   assert.match(hud, /order\.target_y\.ToString\("F2"\)/);
   assert.match(hud, /selectedOrderActive && !string\.IsNullOrEmpty\(selectedOrderDetails\)/);
 });
+
+
+test("army splitting is server-authoritative, preserves morale and blocks unsafe active assignments", () => {
+  const server = fs.readFileSync(path.join(projectRoot, "..", "server", "index.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /url\.pathname === "\/api\/unit-split"/);
+  assert.match(server, /quantity >= group\.quantity/);
+  assert.match(server, /battles WHERE status='active'/);
+  assert.match(server, /unit_orders WHERE group_id=\? AND status='moving'/);
+  assert.match(server, /worker_orders WHERE group_id=\? AND status='gathering'/);
+  assert.match(server, /military_convoys WHERE escort_group_id=\? AND status='in_transit'/);
+  assert.match(server, /group\.morale,timestamp/);
+  assert.match(server, /unit\.group_split/);
+  assert.match(api, /SplitUnitGroupAsync/);
+  assert.match(api, /\/api\/unit-split/);
+  assert.match(hud, /SplitSelectedArmyAsync/);
+  assert.match(hud, /Créer un groupe/);
+});
