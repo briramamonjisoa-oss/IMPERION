@@ -109,6 +109,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add autonomous AI land offensives, tactical retreats, frontier reinforcement, capital defense, regrouping, coordinated target assignment, and weakly defended province prioritization.
 - [ ] Expand strategic war goals and tactical combat decisions.
 - [x] Add persistent national technology research with seven historical eras, prerequisites, resource costs, timed completion, private country progress, production bonuses, autonomous AI research, shared AI/player economic production, and server-enforced unlocks for siege engines, stone defenses, fortresses, and oil wells.
+- [x] Give military AI a wartime bias toward iron and siege research, while industrial AI prioritizes masonry and infrastructure; keep balanced AI on the historical default path.
 - [ ] Expand production chains and era-specific buildings, units, and infrastructure; deepen AI technology priorities and strategic specialization.
 - [x] Add player-to-player diplomacy proposals and acceptance/rejection.
 - [x] Add AI diplomatic acceptance/rejection rules.
