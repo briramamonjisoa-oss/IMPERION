@@ -15,6 +15,7 @@ namespace Imperion.Client
         [Serializable] private sealed class Snapshot
         {
             public UnitGroup[] units;
+            public MilitaryFormation[] formations;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -185,6 +186,19 @@ namespace Imperion.Client
             public int quantity;
             public float x;
             public float y;
+            public string formation_id;
+            public string formation_name;
+            public string formation_type;
+        }
+
+        [Serializable] private sealed class MilitaryFormation
+        {
+            public string id;
+            public string country_code;
+            public string name;
+            public string formation_type;
+            public int member_count;
+            public int total_soldiers;
         }
 
         [Serializable] private sealed class UnitOrder
@@ -317,7 +331,10 @@ namespace Imperion.Client
         private int selectedGroupQuantity;
         private float selectedGroupX;
         private float selectedGroupY;
+        private string selectedFormationName;
+        private string formationNameInput = "Nouveau corps";
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
+        private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
         private string selectedBattleId;
         private string selectedBattleSummary;
@@ -455,6 +472,7 @@ namespace Imperion.Client
             selectedGroupIsBattleAttacker = false;
             HashSet<string> active = new HashSet<string>();
             currentUnitGroups = snapshot.units ?? Array.Empty<UnitGroup>();
+            currentFormations = snapshot.formations ?? Array.Empty<MilitaryFormation>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -462,6 +480,7 @@ namespace Imperion.Client
                         selectedGroupX = selected.x;
                         selectedGroupY = selected.y;
                         selectedGroupQuantity = selected.quantity;
+                        selectedFormationName = selected.formation_name;
                         break;
                     }
             if (snapshot.units != null)
@@ -787,6 +806,7 @@ namespace Imperion.Client
                                     selectedGroupX = selected.x;
                                     selectedGroupY = selected.y;
                                     selectedGroupQuantity = selected.quantity;
+                                    selectedFormationName = selected.formation_name;
                                     selectedGroupCountry = selected.country_code;
                                     selectedGroupType = selected.unit_type;
                                     break;
@@ -966,6 +986,32 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private async Task CreateFormationAsync(string candidateGroupId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedGroupId) || string.IsNullOrEmpty(candidateGroupId) ||
+                !countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant() ||
+                selectedGroupInBattle || selectedOrderActive || !string.IsNullOrEmpty(selectedFormationName))
+                return;
+            string name = (formationNameInput ?? "").Trim();
+            if (name.Length < 3)
+            {
+                statusMessage = "Le nom du corps doit contenir au moins trois caractères.";
+                return;
+            }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.CreateMilitaryFormationAsync(name, new[] { selectedGroupId, candidateGroupId });
+                if (response.Contains("\"ok\":true"))
+                    statusMessage = "Corps d'armée créé : " + name + ".";
+                else
+                    statusMessage = "Création du corps impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de création du corps : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task MergeSelectedArmiesAsync(string sourceGroupId)
@@ -1826,6 +1872,7 @@ namespace Imperion.Client
                 GUILayout.Space(5f);
                 GUILayout.Label("UNITÉ SÉLECTIONNÉE");
                 GUILayout.Label(selectedGroupCountry + " · " + selectedGroupType + " · " + selectedGroupQuantity + " soldats");
+                if (!string.IsNullOrEmpty(selectedFormationName)) GUILayout.Label("Corps : " + selectedFormationName);
                 GUILayout.Label(selectedOrderStatus);
                 if (countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant() &&
                     selectedGroupQuantity >= 2 && !selectedGroupInBattle && !selectedOrderActive)
@@ -1853,6 +1900,27 @@ namespace Imperion.Client
                         shownMergeCandidates++;
                         if (shownMergeCandidates >= 4) break;
                     }
+                }
+                if (countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant() &&
+                    string.IsNullOrEmpty(selectedFormationName) && !selectedGroupInBattle && !selectedOrderActive)
+                {
+                    GUILayout.Label("CRÉER UN CORPS D’ARMÉE");
+                    formationNameInput = GUILayout.TextField(formationNameInput, 40);
+                    int shownFormationCandidates = 0;
+                    foreach (UnitGroup candidate in currentUnitGroups)
+                    {
+                        if (candidate == null || candidate.id == selectedGroupId ||
+                            candidate.country_code != selectedGroupCountry || !string.IsNullOrEmpty(candidate.formation_id) ||
+                            candidate.quantity <= 0 ||
+                            Mathf.Sqrt(Mathf.Pow(candidate.x - selectedGroupX, 2f) + Mathf.Pow(candidate.y - selectedGroupY, 2f)) > 2.5f)
+                            continue;
+                        if (GUILayout.Button("Ajouter au corps · " + candidate.unit_type + " ×" + candidate.quantity +
+                            " · " + candidate.id.Substring(0, Mathf.Min(6, candidate.id.Length))) && !sendingOrder)
+                            _ = CreateFormationAsync(candidate.id);
+                        shownFormationCandidates++;
+                        if (shownFormationCandidates >= 6) break;
+                    }
+                    if (shownFormationCandidates == 0) GUILayout.Label("Aucun groupe compatible à proximité.");
                 }
                 if (selectedOrderActive && !string.IsNullOrEmpty(selectedOrderDetails)) GUILayout.Label(selectedOrderDetails);
                 GUILayout.Label(countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant()
