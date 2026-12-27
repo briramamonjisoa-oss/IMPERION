@@ -25,11 +25,8 @@ function createPublicWorldSnapshot(snapshot) {
   if (!snapshot) return snapshot;
   return {
     world: snapshot.world,
-    players: snapshot.players,
-    aiPlayers: snapshot.aiPlayers,
     territories: snapshot.territories,
     cities: snapshot.cities,
-    relations: snapshot.relations,
     buildings: snapshot.buildings,
     unitTypes: snapshot.unitTypes,
     serverTime: snapshot.serverTime
