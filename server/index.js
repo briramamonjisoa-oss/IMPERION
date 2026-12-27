@@ -2763,15 +2763,30 @@ server.on("upgrade", (request, socket, head) => {
 
 function broadcast(message) {
   const data = JSON.stringify(message);
-  for (const socketServer of [wss, playerWss]) {
-    for (const client of socketServer.clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(data);
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) client.send(data);
+  }
+  for (const client of playerWss.clients) {
+    if (client.readyState !== WebSocket.OPEN) continue;
+    const session = client.sessionTokenHash
+      ? db.prepare("SELECT expires_at,revoked_at FROM auth_sessions WHERE token_hash=?").get(client.sessionTokenHash)
+      : null;
+    if (!session || session.revoked_at || session.expires_at <= Date.now()) {
+      client.close(4001, "Session expired or revoked");
+      continue;
     }
+    client.send(data);
   }
 }
 
 function handleWorldSocket(socket, request) {
   socket.playerId = request ? authenticatedPlayerId(request) : null;
+  const tokenMatch = request
+    ? String(request.headers.authorization || "").match(/^Bearer ([A-Za-z0-9_-]{40,100})$/)
+    : null;
+  socket.sessionTokenHash = tokenMatch
+    ? crypto.createHash("sha256").update(tokenMatch[1]).digest("hex")
+    : null;
   socket.send(JSON.stringify({ type: "world:snapshot", snapshot: advanceWorld() }));
   socket.on("message", raw => {
     try {
