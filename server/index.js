@@ -3462,6 +3462,49 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/formation/order") {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const formation=db.prepare("SELECT * FROM military_formations WHERE id=?").get(input.formationId);
+        const x=Number(input.x),y=Number(input.y);
+        if(!owner||!formation||formation.country_code!==owner.country_code)
+          return json(res,403,{error:"Corps d'armée introuvable ou non autorisé"});
+        if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>100000||Math.abs(y)>100000)
+          return json(res,400,{error:"Coordonnées invalides"});
+        const groups=db.prepare("SELECT u.* FROM military_formation_members m JOIN unit_groups u ON u.id=m.group_id WHERE m.formation_id=? AND u.country_code=? AND u.quantity>0 ORDER BY u.id").all(formation.id,owner.country_code);
+        if(groups.length<2)return json(res,409,{error:"Ce corps ne possède pas assez de groupes actifs"});
+        const orders=[];
+        for(const group of groups){
+          if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))
+            return json(res,409,{error:"Un groupe du corps est engagé dans une bataille"});
+          if(db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(group.id) ||
+             db.prepare("SELECT 1 FROM construction_workers WHERE group_id=? AND status='working'").get(group.id) ||
+             db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+            return json(res,409,{error:"Un groupe du corps est affecté à une mission incompatible"});
+          const route=landRouter.buildRoute({x:group.x,y:group.y},{x,y});
+          if(!route)return json(res,409,{error:"Aucun itinéraire terrestre praticable pour tous les groupes du corps"});
+          orders.push({group,route,id:crypto.randomUUID()});
+        }
+        const timestamp=Date.now();
+        db.transaction(()=>{
+          for(const item of orders){
+            db.prepare("UPDATE unit_orders SET status='replaced' WHERE group_id=? AND status='moving'").run(item.group.id);
+            db.prepare("INSERT INTO unit_orders(id,group_id,country_code,order_type,target_x,target_y,issued_at,last_update_at,path_json,path_progress) VALUES(?,?,?,'move',?,?,?,?,?,0)")
+              .run(item.id,item.group.id,owner.country_code,x,y,timestamp,timestamp,JSON.stringify(item.route));
+          }
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.formation_order',?,?)")
+            .run(JSON.stringify({formationId:formation.id,countryCode:owner.country_code,groupIds:orders.map(item=>item.group.id),x,y}),timestamp);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,formationId:formation.id,orderedGroups:orders.length,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/formation/create") {
     let body = "";
     req.on("data", chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
