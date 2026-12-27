@@ -136,6 +136,8 @@ Build in small testable increments. The browser prototype is not the online game
 
 
 ## Recent AI and online milestones
+
+- [x] Connecter le client Unity au flux WebSocket partagé du monde, avec reconnexion progressive et polling HTTP de secours ; les commandes restent validées par les routes HTTP autoritaires. La compilation et le test en éditeur Unity restent à effectuer.
 - [x] Increase AI army targets during active wars and select unit types according to country personality.
 - [x] Build city fortifications during wartime and expand housing near population capacity.
 - [x] Evaluate diplomatic proposals to AI-controlled countries and record their decisions in the world event history.
