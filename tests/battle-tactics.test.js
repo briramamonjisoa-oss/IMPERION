@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome,calculateGarrisonCasualties}=require("../server/battle-tactics");
+const {calculateTacticFactors,calculateElevationCombatFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome,calculateGarrisonCasualties}=require("../server/battle-tactics");
 
 test("attack order increases attacker combat power",()=>{
   const result=calculateTacticFactors({attackerTactic:"attack"});
@@ -109,4 +109,25 @@ test("garrison casualties are capped by combined field and building garrisons",(
     attackPower:10000,defendPower:1,random:()=>1
   });
   assert.equal(losses,5);
+});
+
+test("verified elevation gives the higher attacker a power and casualty advantage",()=>{
+  const factors=calculateElevationCombatFactors({attackerElevation:950,defenderElevation:700});
+  assert.equal(factors.advantage,"attacker_high_ground");
+  assert.equal(factors.attackerPowerFactor,1.15);
+  assert.equal(factors.attackerCasualtyFactor,0.9);
+  assert.equal(factors.defenderPowerFactor,1);
+});
+
+test("verified elevation gives the higher defender a defensive advantage",()=>{
+  const factors=calculateElevationCombatFactors({attackerElevation:400,defenderElevation:620});
+  assert.equal(factors.advantage,"defender_high_ground");
+  assert.equal(factors.defenderPowerFactor,1.15);
+  assert.equal(factors.defenderCasualtyFactor,0.9);
+  assert.equal(factors.attackerPowerFactor,1);
+});
+
+test("small elevation differences and missing terrain data do not invent an advantage",()=>{
+  assert.equal(calculateElevationCombatFactors({attackerElevation:500,defenderElevation:560}).advantage,"neutral");
+  assert.equal(calculateElevationCombatFactors({attackerElevation:null,defenderElevation:900}).advantage,"neutral");
 });
