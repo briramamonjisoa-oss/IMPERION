@@ -193,7 +193,6 @@ namespace Imperion.Client
         private void Start()
         {
             api.WorldSnapshotReceived += HandleWorldSnapshot;
-            api.StartWorldPolling();
             _ = EnsureGuestSessionAsync();
         }
 
@@ -229,7 +228,8 @@ namespace Imperion.Client
             {
                 if (!api.IsAuthenticated)
                     await api.CreateGuestSessionAsync();
-                statusMessage = "Session invitée prête. Choisissez un code pays (ex. FR).";
+                statusMessage = "Session invitée prête. Connexion au monde multijoueur…";
+                api.StartWorldPolling();
                 Debug.Log("IMPERION guest session ready: " + api.PlayerId);
             }
             catch (Exception exception)
