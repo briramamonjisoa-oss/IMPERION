@@ -367,6 +367,16 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> AppointDivisionGeneralAsync(string divisionId, string name, string specialty)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/division/general/appoint",
+                JsonUtility.ToJson(new DivisionGeneralAppointmentRequest { divisionId = divisionId, name = name, specialty = specialty }),
+                true);
+        }
+
         public Task<string> CreateMilitaryDivisionAsync(string name, string[] formationIds)
         {
             EnsureSession();
@@ -739,6 +749,7 @@ namespace Imperion.Client
         [Serializable] private sealed class MilitaryConvoyRequest { public string originCityId; public string destinationTerritoryId; public int amount; public string escortGroupId; }
         [Serializable] private sealed class ConstructionWorkersRequest { public string groupId; public string constructionId; public string action; }
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
+        [Serializable] private sealed class DivisionGeneralAppointmentRequest { public string divisionId; public string name; public string specialty; }
         [Serializable] private sealed class DivisionCreateRequest { public string name; public string[] formationIds; }
         [Serializable] private sealed class GeneralAppointmentRequest { public string formationId; public string name; public string specialty; }
         [Serializable] private sealed class FormationOrderRequest { public string formationId; public float x; public float y; }
