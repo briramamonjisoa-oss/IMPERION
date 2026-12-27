@@ -14,6 +14,18 @@ function calculateTacticFactors({attackerTactic="attack",defenderTactic="defend"
   return {attackerFactor,defenderFactor,attackerCasualtyFactor,defenderCasualtyFactor};
 }
 
+function calculateElevationCombatFactors({ attackerElevation, defenderElevation, thresholdMeters = 80 } = {}) {
+  if (!Number.isFinite(attackerElevation) || !Number.isFinite(defenderElevation))
+    return { attackerPowerFactor: 1, defenderPowerFactor: 1, attackerCasualtyFactor: 1, defenderCasualtyFactor: 1, advantage: "neutral" };
+
+  const difference = attackerElevation - defenderElevation;
+  if (difference >= thresholdMeters)
+    return { attackerPowerFactor: 1.15, defenderPowerFactor: 1, attackerCasualtyFactor: 0.9, defenderCasualtyFactor: 1, advantage: "attacker_high_ground" };
+  if (difference <= -thresholdMeters)
+    return { attackerPowerFactor: 1, defenderPowerFactor: 1.15, attackerCasualtyFactor: 1, defenderCasualtyFactor: 0.9, advantage: "defender_high_ground" };
+  return { attackerPowerFactor: 1, defenderPowerFactor: 1, attackerCasualtyFactor: 1, defenderCasualtyFactor: 1, advantage: "neutral" };
+}
+
 function calculateBattleCasualties({
   attackPower,defendPower,attackerQuantity,defenderQuantity,
   attackerCasualtyFactor=1,defenderCasualtyFactor=1,
@@ -47,4 +59,4 @@ function shouldRetreatFromBattle({quantity=0,morale=0,threshold=18}={}){
   return Number(quantity)>0&&Number(morale)<=threshold;
 }
 
-module.exports={calculateTacticFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome,calculateGarrisonCasualties};
+module.exports={calculateTacticFactors,calculateElevationCombatFactors,calculateBattleCasualties,shouldRetreatFromBattle,isSafeRetreatTerritory,evaluateBattleOutcome,calculateGarrisonCasualties};
