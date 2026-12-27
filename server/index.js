@@ -22,7 +22,7 @@ const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = requ
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
 const { pointToSegmentDistance, convoyProgress, canEscortRepel } = require("./military-convoy");
-const { calculateCityCaptureImpact } = require("./city-occupation");
+const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationProductionFactor, calculateCapitalDefenseFactor } = require("./city-occupation");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
 const PORT = Number(process.env.PORT || 8787);
@@ -196,6 +196,10 @@ db.exec(`
     founded_at INTEGER NOT NULL,
     last_growth_at INTEGER NOT NULL,
     UNIQUE(territory_id)
+  );
+  CREATE TABLE IF NOT EXISTS city_occupations (
+    city_id TEXT PRIMARY KEY, occupier_country TEXT NOT NULL, former_country TEXT NOT NULL,
+    unrest INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, last_tick_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS roads (
     id TEXT PRIMARY KEY,
@@ -1618,7 +1622,9 @@ function advanceWorld() {
     const defenderElevation=elevationSampler&&defender?elevationSampler.sample(defender.x,defender.y):null;
     const terrainFactors=calculateElevationCombatFactors({attackerElevation,defenderElevation});
     const attackPower=(power[attacker.unit_type]||1)*attacker.quantity*moraleFactor(attackerMorale)*attackerTypeBonus*attackerTacticFactor*cityEntryBonus*terrainFactors.attackerPowerFactor;
-    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*terrainFactors.defenderPowerFactor:0;
+    const defenderCapital=db.prepare("SELECT id FROM cities WHERE country_code=? ORDER BY founded_at ASC,id ASC LIMIT 1").get(battle.defender_country);
+    const capitalDefenseFactor=calculateCapitalDefenseFactor(!!defenderCapital&&defenderCapital.id===db.prepare("SELECT id FROM cities WHERE territory_id=? AND country_code=?").get(battle.territory_id,battle.defender_country)?.id);
+    const defendPower=defender&&defender.quantity>0?(power[defender.unit_type]||1)*defender.quantity*moraleFactor(defenderMorale)*defenderTypeBonus*defenderTacticFactor*terrainFactors.defenderPowerFactor*capitalDefenseFactor:0;
     const urbanDefenseOrders=defender?db.prepare("SELECT building_id FROM battle_urban_building_orders WHERE battle_id=? AND group_id=? AND country_code=? AND action='defend'").all(battle.id,defender.id,battle.defender_country):[];
     const activeUrbanDefense=urbanDefenseOrders.filter(order=>db.prepare("SELECT 1 FROM buildings WHERE id=? AND country_code=? AND durability>0").get(order.building_id,battle.defender_country));
     const urbanBuildingDefenseBonus=activeUrbanDefense.length>0?1.25:1;
@@ -1776,6 +1782,8 @@ function advanceWorld() {
               const impact=calculateCityCaptureImpact(capturedCity.population,capturedCity.prosperity,isCapital);
               db.prepare("UPDATE cities SET country_code=?,population=?,prosperity=? WHERE id=?")
                 .run(battle.attacker_country,impact.remainingPopulation,impact.remainingProsperity,capturedCity.id);
+              db.prepare("INSERT INTO city_occupations(city_id,occupier_country,former_country,unrest,started_at,last_tick_at) VALUES(?,?,?,25,?,?) ON CONFLICT(city_id) DO UPDATE SET occupier_country=excluded.occupier_country,former_country=excluded.former_country,unrest=MAX(city_occupations.unrest,25),started_at=excluded.started_at,last_tick_at=excluded.last_tick_at")
+                .run(capturedCity.id,battle.attacker_country,battle.defender_country,timestamp,timestamp);
               db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.captured',?,?)")
                 .run(JSON.stringify({cityId:capturedCity.id,cityName:capturedCity.name,territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,isCapital,displacedPopulation:impact.displacedPopulation,remainingPopulation:impact.remainingPopulation,prosperity:impact.remainingProsperity}),timestamp);
               if(isCapital){
@@ -1933,7 +1941,20 @@ function advanceWorld() {
       db.prepare("UPDATE country_economy SET last_tick_at=? WHERE country_code=?").run(economy.last_tick_at+steps*60_000,player.country_code);
     }
   }
-    const cities=db.prepare("SELECT * FROM cities").all();
+    const occupations=db.prepare("SELECT * FROM city_occupations").all();
+  for(const occupation of occupations){
+    const hours=Math.max(0,Math.floor((timestamp-occupation.last_tick_at)/3_600_000));
+    if(!hours)continue;
+    const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(occupation.city_id,occupation.occupier_country);
+    if(!city){db.prepare("DELETE FROM city_occupations WHERE city_id=?").run(occupation.city_id);continue;}
+    const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(city.territory_id,occupation.occupier_country).n;
+    const capital=db.prepare("SELECT id FROM cities WHERE country_code=? ORDER BY founded_at ASC,id ASC LIMIT 1").get(occupation.occupier_country);
+    const unrest=calculateOccupationTick({unrest:occupation.unrest,prosperity:city.prosperity,garrisonCount:garrison,isCapital:capital?.id===city.id});
+    db.prepare("UPDATE city_occupations SET unrest=?,last_tick_at=? WHERE city_id=?").run(unrest,occupation.last_tick_at+hours*3_600_000,city.id);
+    if(unrest>=75&&occupation.unrest<75)
+      db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.occupation_unrest',?,?)").run(JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,occupierCountry:occupation.occupier_country,formerCountry:occupation.former_country,unrest}),timestamp);
+  }
+  const cities=db.prepare("SELECT * FROM cities").all();
   for(const city of cities){
     const hours=Math.max(0,Math.floor((timestamp-city.last_growth_at)/3_600_000));
     if(!hours)continue;
@@ -1947,7 +1968,9 @@ function advanceWorld() {
     const population=db.prepare("SELECT population,happiness FROM country_population WHERE country_code=?").get(city.country_code);
     const housing=db.prepare("SELECT COALESCE(SUM(CASE building_type WHEN 'house' THEN 2500 WHEN 'town_center' THEN 10000 ELSE 0 END),0) AS capacity FROM construction WHERE country_code=? AND completed=1").get(city.country_code).capacity;
     const fed=(economy?.food||0)>Math.ceil((population?.population||0)/1000)*3*hours;
-    const rate=fed?Math.max(1,Math.floor(city.population*(0.003+(city.prosperity/10000)))):0;
+    const occupation=db.prepare("SELECT unrest FROM city_occupations WHERE city_id=? AND occupier_country=?").get(city.id,city.country_code);
+    const occupationFactor=occupation?calculateOccupationProductionFactor(occupation.unrest):1;
+    const rate=fed?Math.max(1,Math.floor(city.population*(0.003+(city.prosperity/10000))*occupationFactor)):0;
     const growth=Math.min(rate*hours,Math.max(0,5000+housing-city.population));
     const nextPopulation=city.population+growth;
     const nextLevel=nextPopulation>=100000?5:nextPopulation>=25000?4:nextPopulation>=5000?3:nextPopulation>=1500?2:1;
@@ -2057,7 +2080,7 @@ function getSnapshot() {
   });
   const garrisons=db.prepare("SELECT * FROM garrisons ORDER BY territory_id,unit_type").all();
   const structures=db.prepare("SELECT * FROM buildings ORDER BY territory_id,created_at").all();
-  const cities=db.prepare("SELECT cities.*,CASE WHEN cities.id=(SELECT c2.id FROM cities c2 WHERE c2.country_code=cities.country_code ORDER BY c2.founded_at ASC,c2.id ASC LIMIT 1) THEN 1 ELSE 0 END AS is_capital FROM cities ORDER BY population DESC").all();
+  const cities=db.prepare("SELECT cities.*,CASE WHEN cities.id=(SELECT c2.id FROM cities c2 WHERE c2.country_code=cities.country_code ORDER BY c2.founded_at ASC,c2.id ASC LIMIT 1) THEN 1 ELSE 0 END AS is_capital,COALESCE(occupation.unrest,0) AS occupation_unrest FROM cities LEFT JOIN city_occupations occupation ON occupation.city_id=cities.id AND occupation.occupier_country=cities.country_code ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
   const militaryConvoys=db.prepare("SELECT id,country_code,origin_city_id,destination_territory_id,amount,start_x,start_y,end_x,end_y,dispatched_at,arrives_at,status,resolved_at,escort_group_id FROM military_convoys ORDER BY dispatched_at DESC LIMIT 100").all();
