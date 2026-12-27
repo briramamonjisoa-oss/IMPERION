@@ -1584,7 +1584,7 @@ function advanceWorld() {
       }
       db.prepare("UPDATE military_convoys SET status='delivered',resolved_at=? WHERE id=? AND status='in_transit'").run(timestamp,convoy.id);
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military_convoy.delivered',?,?)")
-        .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,amount:convoy.amount}),timestamp);
+        .run(JSON.stringify({convoyId:convoy.id,countryCode:convoy.country_code,territoryId:convoy.destination_territory_id,amount:convoy.amount,cargoType:convoy.cargo_type||"food"}),timestamp);
     }
   }
   const dueShipments=db.prepare("SELECT * FROM shipments WHERE status='in_transit' AND arrives_at<=?").all(timestamp);
