@@ -59,6 +59,7 @@ namespace Imperion.Client
             public string status;
             public long expires_at;
             public int reparations_gold;
+            public string concession_territory_id;
         }
 
         [Serializable] private sealed class WarGoal
@@ -210,6 +211,7 @@ namespace Imperion.Client
         private readonly List<Relation> currentRelations = new List<Relation>();
         private string warTargetCountry = "DE";
         private string peaceReparationsInput = "0";
+        private string peaceConcessionTerritoryInput = "";
         private string warTargetTerritoryId = "";
         private string selectedGroupType;
         private int selectedGroupQuantity;
@@ -860,8 +862,8 @@ namespace Imperion.Client
             try
             {
                 if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
-                await api.ProposePeaceAsync(warTargetCountry.Trim().ToUpperInvariant(), reparationsGold);
-                statusMessage = "Proposition de paix envoyée avec " + reparationsGold.ToString("N0") + " pièces d'or de réparations.";
+                await api.ProposePeaceAsync(warTargetCountry.Trim().ToUpperInvariant(), reparationsGold, peaceConcessionTerritoryInput.Trim());
+                statusMessage = "Proposition de paix envoyée : " + reparationsGold.ToString("N0") + " or · territoire : " + (string.IsNullOrEmpty(peaceConcessionTerritoryInput.Trim()) ? "aucun" : peaceConcessionTerritoryInput.Trim()) + ".";
             }
             catch (Exception exception)
             {
@@ -1127,6 +1129,10 @@ namespace Imperion.Client
                 GUILayout.Label("Réparations (or)", GUILayout.Width(112f));
                 peaceReparationsInput = GUILayout.TextField(peaceReparationsInput, 5, GUILayout.Width(55f));
                 GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Territoire cédé (ID, facultatif)", GUILayout.Width(190f));
+                peaceConcessionTerritoryInput = GUILayout.TextField(peaceConcessionTerritoryInput, 48);
+                GUILayout.EndHorizontal();
                 if (GUILayout.Button("Proposer la paix à " + warTargetCountry) && !sendingOrder)
                     _ = ProposePeaceAsync();
                 foreach (Relation proposal in currentRelations)
@@ -1134,7 +1140,7 @@ namespace Imperion.Client
                     if (proposal.status != "pending" || proposal.to_country != countryCode.Trim().ToUpperInvariant() || proposal.relation != "peace")
                         continue;
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label("Paix proposée par " + proposal.from_country + " · réparations : " + proposal.reparations_gold.ToString("N0") + " or");
+                    GUILayout.Label("Paix proposée par " + proposal.from_country + " · réparations : " + proposal.reparations_gold.ToString("N0") + " or · territoire : " + (string.IsNullOrEmpty(proposal.concession_territory_id) ? "aucun" : proposal.concession_territory_id));
                     if (GUILayout.Button("Accepter", GUILayout.Width(75f)) && !sendingOrder)
                         _ = ResolvePeaceProposalAsync(proposal.id, true);
                     if (GUILayout.Button("Refuser", GUILayout.Width(70f)) && !sendingOrder)
@@ -1149,7 +1155,7 @@ namespace Imperion.Client
                     string remaining = treaty.expires_at > 0
                         ? FormatRemainingTime(treaty.expires_at)
                         : "actif";
-                    GUILayout.Label("PAIX · " + otherCountry + " · " + remaining + " · réparations : " + treaty.reparations_gold.ToString("N0") + " or");
+                    GUILayout.Label("PAIX · " + otherCountry + " · " + remaining + " · réparations : " + treaty.reparations_gold.ToString("N0") + " or · territoire : " + (string.IsNullOrEmpty(treaty.concession_territory_id) ? "aucun" : treaty.concession_territory_id));
                 }
                 GUILayout.Space(5f);
                 GUILayout.Label("OBJECTIFS DE GUERRE");
