@@ -332,6 +332,7 @@ namespace Imperion.Client
         private float selectedGroupX;
         private float selectedGroupY;
         private string selectedFormationName;
+        private string selectedFormationId;
         private string formationNameInput = "Nouveau corps";
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
@@ -481,6 +482,7 @@ namespace Imperion.Client
                         selectedGroupY = selected.y;
                         selectedGroupQuantity = selected.quantity;
                         selectedFormationName = selected.formation_name;
+                        selectedFormationId = selected.formation_id;
                         break;
                     }
             if (snapshot.units != null)
@@ -807,6 +809,7 @@ namespace Imperion.Client
                                     selectedGroupY = selected.y;
                                     selectedGroupQuantity = selected.quantity;
                                     selectedFormationName = selected.formation_name;
+                                    selectedFormationId = selected.formation_id;
                                     selectedGroupCountry = selected.country_code;
                                     selectedGroupType = selected.unit_type;
                                     break;
@@ -831,7 +834,10 @@ namespace Imperion.Client
                 if (mapPlane.Raycast(destinationRay, out float distance))
                 {
                     Vector3 destination = destinationRay.GetPoint(distance);
-                    _ = SendMoveOrderAsync(selectedGroupId, destination.x / mapScale, destination.y / mapScale);
+                    if (!string.IsNullOrEmpty(selectedFormationId))
+                        _ = SendFormationMoveOrderAsync(selectedFormationId, destination.x / mapScale, destination.y / mapScale);
+                    else
+                        _ = SendMoveOrderAsync(selectedGroupId, destination.x / mapScale, destination.y / mapScale);
                 }
             }
         }
@@ -839,6 +845,23 @@ namespace Imperion.Client
         private bool IsPointerOverCommandPanel()
         {
             return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 510f;
+        }
+
+        private async Task SendFormationMoveOrderAsync(string formationId, float x, float y)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(formationId) || !countryClaimed) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.OrderMilitaryFormationAsync(formationId, x, y);
+                if (response.Contains("ok"))
+                    statusMessage = "Ordre transmis au corps " + (selectedFormationName ?? "") + " : tous les groupes ont reçu leur itinéraire.";
+                else
+                    statusMessage = "Ordre du corps refusé : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de déplacement du corps : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task SendMoveOrderAsync(string groupId, float x, float y)
