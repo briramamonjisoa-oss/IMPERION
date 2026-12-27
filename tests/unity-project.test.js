@@ -242,3 +242,30 @@ test("military armies group two to four nearby divisions and issue coordinated s
   assert.match(hud, /SendArmyMoveOrderAsync/);
   assert.match(hud, /AppointArmyGeneralAsync/);
 });
+
+
+test("armies persist two to four nearby divisions, support collective orders and have an owner-only commander", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_armies/);
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_army_members/);
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_army_generals/);
+  assert.match(server, /url\.pathname === "\/api\/army\/create"/);
+  assert.match(server, /ids\.length<2\|\|ids\.length>4/);
+  assert.match(server, /url\.pathname === "\/api\/army\/order"/);
+  assert.match(server, /military\.army_order/);
+  assert.match(server, /url\.pathname === "\/api\/army\/general\/appoint"/);
+  assert.match(server, /JOIN military_army_generals g ON g\.army_id=am\.army_id/);
+  assert.match(server, /awardArmyGeneralExperience/);
+  assert.match(reconnaissance, /armies: \(snapshot\.armies \|\| \[\]\)\.filter\(army => army\.country_code === countryCode\)/);
+  assert.match(reconnaissance, /armyGenerals: \(snapshot\.armyGenerals \|\| \[\]\)\.filter\(general => general\.country_code === countryCode\)/);
+  assert.match(api, /CreateMilitaryArmyAsync/);
+  assert.match(api, /OrderMilitaryArmyAsync/);
+  assert.match(api, /AppointArmyGeneralAsync/);
+  assert.match(hud, /SendArmyMoveOrderAsync/);
+  assert.match(hud, /CreateArmyAsync/);
+  assert.match(hud, /AppointArmyGeneralAsync/);
+  assert.match(hud, /FORMER UNE ARMÉE/);
+});
