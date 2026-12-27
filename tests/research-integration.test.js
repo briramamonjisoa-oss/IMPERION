@@ -75,9 +75,8 @@ test("era-specific production buildings require their matching technologies and 
     ["advanced_materials_plant", "advanced_materials", "iron"]
   ];
   for (const [type, technology, resource] of buildings) {
-    const escapedType = type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    assert.match(server, new RegExp(escapedType + ": \\{[^}]*requiredTech: \\"" + technology + "\\\""));
-    assert.match(server, new RegExp(escapedType + ": \\{[^}]*production: \\{[^}]*" + resource + ":"));
+    assert.match(server, new RegExp(`${type}: \\{[^}]*requiredTech: "${technology}"`));
+    assert.match(server, new RegExp(`${type}: \\{[^}]*production: \\{[^}]*${resource}:`));
   }
   assert.match(server, /eraProductionPriority/);
   assert.match(server, /existingProductionBuildings/);
