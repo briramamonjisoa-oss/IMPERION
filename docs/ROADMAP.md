@@ -34,6 +34,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add server-authoritative reconnaissance and fog of war: scouts detect enemy land units farther than infantry, warships detect nearby fleets, player snapshots filter enemy forces and battle details by sensor range, and unauthenticated spectator feeds omit all military and economic state.
 - [x] Keep enemy movement orders, naval routes, convoy manifests, and diplomacy records hidden even when nearby enemy units or fleets are detected; reconnaissance reveals contact and position without exposing the opponent's commands or private logistics.
 - [x] Add reconnect handling and persistent world event catch-up.
+- [x] Add an in-game configurable multiplayer server address, persist it per device, and route map, city, province, HTTP, and authenticated WebSocket traffic through the same endpoint; retain local-development defaults.
 - [x] Validate ownership for core player actions on the server.
 - [ ] Harden authentication for production, including email verification, password recovery, distributed rate limiting, and origin/CSRF controls.
 - [ ] Validate long offline periods and bounded catch-up performance.
