@@ -2032,6 +2032,12 @@ const server = http.createServer((req, res) => {
           .get(owner.country_code,target,target,owner.country_code,createdAt);
         if(input.relation==="war" && activePeace)
           return json(res,409,{error:"Un traité de paix est encore en vigueur. La guerre ne peut pas reprendre avant son expiration."});
+        const activeProtectorate = db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
+          .get(owner.country_code,createdAt);
+        if(input.relation==="war" && activeProtectorate)
+          return json(res,409,{error:"Votre pays est sous protectorat après capitulation et ne peut pas déclarer de guerre pour le moment."});
+        if(input.relation==="capitulation" && activeProtectorate)
+          return json(res,409,{error:"Votre pays est déjà sous protectorat."});
         if(!ai&&!targetPlayer)return json(res,409,{error:"Ce pays n'est actuellement contrôlé par aucun joueur ni aucune IA"});
         if(input.relation==="peace" || input.relation==="capitulation") {
           const activeWar = db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
@@ -2135,6 +2141,10 @@ const server = http.createServer((req, res) => {
           const pending=db.prepare("SELECT id FROM diplomacy WHERE id=? AND status='pending'").get(proposal.id);
           if(!pending)return false;
           if(input.accept===true){
+            if (proposal.relation === "capitulation") {
+              applyCapitulation(proposal.from_country,proposal.to_country,Date.now(),proposal.id);
+              return true;
+            }
             if (proposal.relation === "peace" && proposal.concession_territory_id) {
               const currentOwner = db.prepare("SELECT owner_country FROM territory_control WHERE territory_id=?").get(proposal.concession_territory_id);
               if (!currentOwner || currentOwner.owner_country !== proposal.to_country) {
@@ -2916,6 +2926,10 @@ const server = http.createServer((req, res) => {
         const spec = UNITS[input.unitType];
         const quantity = Math.max(1, Math.min(20, Math.floor(Number(input.quantity) || 1)));
         if (!owner || !spec) return json(res, 400, { error: "Joueur ou unité inconnue" });
+        const protectorate = db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1")
+          .get(owner.country_code,Date.now());
+        if (protectorate && input.unitType !== "villager")
+          return json(res,403,{error:"Votre pays est sous protectorat : le recrutement militaire est suspendu jusqu'à la fin du traité."});
         ensureEconomy(owner.country_code); ensurePopulation(owner.country_code);
         const economy = db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
         const population = db.prepare("SELECT * FROM country_population WHERE country_code=?").get(owner.country_code);
