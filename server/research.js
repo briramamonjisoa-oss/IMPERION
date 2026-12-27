@@ -41,6 +41,19 @@ function calculateProductionMultiplier(completedTechIds = [], resource) {
   return multiplier;
 }
 
+function selectAffordableResearch(completedTechIds = [], economy = {}) {
+  for (const tech of TECH_TREE) {
+    if (!isTechUnlocked(tech.id, completedTechIds) ||
+        (completedTechIds || []).includes(tech.id))
+      continue;
+    const affordable = Object.entries(tech.cost).every(([resource, cost]) =>
+      Number(economy[resource] || 0) >= cost
+    );
+    if (affordable) return tech;
+  }
+  return null;
+}
+
 function getCurrentEra(completedTechIds = []) {
   const completed = new Set(completedTechIds);
   let era = "Antiquité";
@@ -49,4 +62,4 @@ function getCurrentEra(completedTechIds = []) {
   return era;
 }
 
-module.exports = { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra };
+module.exports = { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch };
