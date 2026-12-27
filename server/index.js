@@ -12,6 +12,7 @@ const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat")
 const { filterWorldSnapshotForPlayer, createPublicWorldSnapshot } = require("./reconnaissance");
 const { collectIntelligenceReports } = require("./intelligence-reports");
 const { calculateWarGoalProgress } = require("./war-goals");
+const { shouldAIGrantPeace, peaceTreatyExpiry } = require("./peace-treaties");
 const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -1944,13 +1945,18 @@ const server = http.createServer((req, res) => {
         const input=JSON.parse(body||"{}");
         const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
         const target=String(input.targetCountry||"");
-        const allowed=["alliance","non_aggression","war"];
+        const allowed=["alliance","non_aggression","war","peace"];
         if(!owner||!countries.some(c=>c.code===target)||owner.country_code===target||!allowed.includes(input.relation))
           return json(res,400,{error:"Demande diplomatique invalide"});
         const ai=db.prepare("SELECT country_code FROM ai_countries WHERE country_code=?").get(target);
         const targetPlayer=db.prepare("SELECT player_id FROM players WHERE country_code=?").get(target);
         if(!ai&&!targetPlayer)return json(res,409,{error:"Ce pays n'est actuellement contrôlé par aucun joueur ni aucune IA"});
         const id=crypto.randomUUID(),createdAt=Date.now();
+        if(input.relation==="peace") {
+          const activeWar = db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1")
+            .get(owner.country_code,target,target,owner.country_code);
+          if(!activeWar) return json(res,409,{error:"Une proposition de paix exige une guerre active."});
+        }
         if(targetPlayer){
           db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'pending',?)")
             .run(id,owner.country_code,target,input.relation,createdAt);
@@ -1964,10 +1970,14 @@ const server = http.createServer((req, res) => {
         const atWarWithSender=Boolean(db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,target,target,owner.country_code));
         const sharedEnemy=Boolean(db.prepare("SELECT 1 FROM diplomacy a JOIN diplomacy b ON a.status='active' AND b.status='active' AND a.relation='war' AND b.relation='war' AND ((a.from_country=? AND a.to_country=b.to_country) OR (a.to_country=? AND a.from_country=b.from_country) OR (a.from_country=? AND a.to_country=b.from_country) OR (a.to_country=? AND a.from_country=b.to_country)) WHERE (b.from_country=? OR b.to_country=?) LIMIT 1")
           .get(owner.country_code,owner.country_code,owner.country_code,owner.country_code,target,target));
+        const requesterStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(owner.country_code).total;
+        const defenderStrength = db.prepare("SELECT COALESCE(SUM(quantity * CASE unit_type WHEN 'cavalry' THEN 7 WHEN 'siege' THEN 9 WHEN 'infantry' THEN 5 WHEN 'archer' THEN 4 WHEN 'scout' THEN 2 ELSE 1 END),0) AS total FROM unit_groups WHERE country_code=?").get(target).total;
         const accepted=input.relation==="war"||(
           input.relation==="non_aggression"&&!atWarWithSender&&personality!=="military"
         )||(
           input.relation==="alliance"&&!atWarWithSender&&(personality!=="military"||sharedEnemy)
+        )||(
+          input.relation==="peace"&&atWarWithSender&&shouldAIGrantPeace({personality,requesterStrength,defenderStrength})
         );
         if(!accepted){
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_rejected',?,?)")
@@ -1977,8 +1987,9 @@ const server = http.createServer((req, res) => {
         }
         db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
           .run(owner.country_code,target,target,owner.country_code);
-        db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at) VALUES(?,?,?,?, 'active',?)")
-          .run(id,owner.country_code,target,input.relation,createdAt);
+        const treatyExpiry = input.relation === "peace" ? peaceTreatyExpiry(createdAt) : null;
+        db.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,expires_at) VALUES(?,?,?,?, 'active',?,?)")
+          .run(id,owner.country_code,target,input.relation,createdAt,treatyExpiry);
         db.prepare("INSERT INTO events(type,payload,created_at) VALUES('diplomacy.ai_accepted',?,?)")
           .run(JSON.stringify({id,from:owner.country_code,to:target,relation:input.relation,personality}),createdAt);
         const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
@@ -2003,7 +2014,10 @@ const server = http.createServer((req, res) => {
           if(input.accept===true){
             db.prepare("UPDATE diplomacy SET status='ended' WHERE status='active' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))")
               .run(proposal.from_country,proposal.to_country,proposal.to_country,proposal.from_country);
-            db.prepare("UPDATE diplomacy SET status='active',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
+            const resolvedAt = Date.now();
+            const treatyExpiry = proposal.relation === "peace" ? peaceTreatyExpiry(resolvedAt) : null;
+            db.prepare("UPDATE diplomacy SET status='active',resolved_at=?,expires_at=? WHERE id=? AND status='pending'")
+              .run(resolvedAt,treatyExpiry,proposal.id);
           }else{
             db.prepare("UPDATE diplomacy SET status='rejected',resolved_at=? WHERE id=? AND status='pending'").run(Date.now(),proposal.id);
           }
