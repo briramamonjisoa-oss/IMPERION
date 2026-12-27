@@ -73,6 +73,12 @@ function selectAIBattleReinforcement(engagedGroup, supportGroups = [], maximumDi
   return candidates.length ? candidates[0].group : null;
 }
 
+function calculateOccupationGarrison(survivingQuantity, existingGarrison = 0, maximumGarrison = 8) {
+  const available = Math.max(0, Math.floor(Number(survivingQuantity) || 0) - 3);
+  const capacity = Math.max(0, Math.floor(maximumGarrison - (Number(existingGarrison) || 0)));
+  return Math.min(capacity, Math.floor(available * 0.2));
+}
+
 function scoreAIAttackTarget({ distance = 0, defenseScore = 0, isCapital = false, strategicValue = 0 } = {}) {
   return Number(distance || 0) + Number(defenseScore || 0) * 0.12 - (isCapital ? 4 : 0) - Math.max(0, Number(strategicValue) || 0);
 }
@@ -84,5 +90,6 @@ module.exports = {
   scoreAIAttackTarget,
   shouldCommitToEnemy,
   selectAISiegeAssault,
-  selectAIBattleReinforcement
+  selectAIBattleReinforcement,
+  calculateOccupationGarrison
 };
