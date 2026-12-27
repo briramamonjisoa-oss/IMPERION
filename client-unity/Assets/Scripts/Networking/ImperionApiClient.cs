@@ -202,6 +202,21 @@ namespace Imperion.Client
                 true);
         }
 
+        public Task<string> SendUrbanMoveAsync(string battleId, string groupId, string targetNodeId)
+        {
+            EnsureSession();
+            return SendAsync(
+                UnityWebRequest.kHttpVerbPOST,
+                "/api/battle/urban-move",
+                JsonUtility.ToJson(new UrbanMoveRequest
+                {
+                    battleId = battleId,
+                    groupId = groupId,
+                    targetNodeId = targetNodeId
+                }),
+                true);
+        }
+
         public Task<string> SendBattleCommandAsync(string battleId, string groupId, string action)
         {
             EnsureSession();
@@ -542,6 +557,7 @@ namespace Imperion.Client
         [Serializable] private sealed class GarrisonDeployRequest { public string groupId; public string territoryId; public int quantity; }
         [Serializable] private sealed class UnitOrderRequest { public string groupId; public float x; public float y; }
         [Serializable] private sealed class BattleCommandRequest { public string battleId; public string groupId; public string action; }
+        [Serializable] private sealed class UrbanMoveRequest { public string battleId; public string groupId; public string targetNodeId; }
         [Serializable] private sealed class BattleReinforceRequest { public string battleId; public string groupId; }
         [Serializable] private sealed class NavalInterceptRequest { public string attackerFleetId; public string defenderFleetId; }
         [Serializable] private sealed class NavalBattleCommandRequest { public string battleId; public string fleetId; public string stance; }
