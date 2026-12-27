@@ -137,3 +137,32 @@ test("Unity exposes naval fleet construction through the authenticated API", () 
   assert.match(unityHud, /BuildNavalFleetAsync\("submarine"/);
   assert.match(unityHud, /BuildNavalFleetAsync\("carrier"/);
 });
+
+
+test("aviation progression and airbase infrastructure are research-gated", () => {
+  const research = fs.readFileSync(path.join(root, "server/research.js"), "utf8");
+  assert.match(research, /id: "flight"/);
+  assert.match(research, /id: "jet_propulsion"/);
+  assert.match(research, /id: "drone_warfare"/);
+  assert.match(server, /airbase: \{ label: "Base aérienne"/);
+  assert.match(server, /requiredTech: "flight"/);
+});
+
+test("air wing production and air missions are server-authoritative", () => {
+  assert.match(server, /CREATE TABLE IF NOT EXISTS air_wings/);
+  assert.match(server, /CREATE TABLE IF NOT EXISTS air_orders/);
+  assert.match(server, /\/api\/air\/build/);
+  assert.match(server, /\/api\/air\/mission/);
+  assert.match(server, /Une base aérienne opérationnelle est requise/);
+  assert.match(server, /Une déclaration de guerre active est nécessaire/);
+  assert.match(server, /air\.mission_resolved/);
+});
+
+test("Unity exposes airbase construction and aircraft production", () => {
+  const territoryHud = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/Map/WorldTerritoryOverlay.cs"), "utf8");
+  assert.match(territoryHud, /BuildStructureAsync\("airbase"\)/);
+  assert.match(unityApi, /BuildAirWingAsync\(string cityId, string aircraftType, int quantity\)/);
+  assert.match(unityApi, /SendAirMissionAsync\(string wingId, string mission, string targetType, string targetId\)/);
+  assert.match(unityHud, /BuildAirWingAsync\("fighter"/);
+  assert.match(unityHud, /BuildAirWingAsync\("strategic_bomber"/);
+});
