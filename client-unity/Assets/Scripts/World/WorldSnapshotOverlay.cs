@@ -26,12 +26,26 @@ namespace Imperion.Client
             public Population[] populations;
             public City[] cities;
             public Reconnaissance reconnaissance;
+            public IntelligenceReport[] intelligenceReports;
         }
 
         [Serializable] private sealed class Reconnaissance
         {
             public int visibleEnemyUnitCount;
             public int visibleEnemyFleetCount;
+        }
+
+        [Serializable] private sealed class IntelligenceReport
+        {
+            public string target_type;
+            public string observed_country;
+            public string unit_type;
+            public int quantity;
+            public float x;
+            public float y;
+            public long first_seen_at;
+            public long last_seen_at;
+            public long expires_at;
         }
 
         [Serializable] private sealed class Economy
@@ -166,6 +180,7 @@ namespace Imperion.Client
         private string selectedNavalBattleId;
         private NavalBattle[] currentNavalBattles;
         private Reconnaissance currentReconnaissance;
+        private readonly List<IntelligenceReport> intelligenceReports = new List<IntelligenceReport>();
         private string selectedGroupType;
         private int selectedGroupQuantity;
         private string selectedBattleId;
@@ -266,6 +281,9 @@ namespace Imperion.Client
         {
             currentNavalBattles = snapshot.navalBattles;
             currentReconnaissance = snapshot.reconnaissance;
+            intelligenceReports.Clear();
+            if (snapshot.intelligenceReports != null)
+                intelligenceReports.AddRange(snapshot.intelligenceReports);
             UpdateManagementSnapshot(snapshot);
             selectedGroupInBattle = false;
             selectedGroupIsBattleAttacker = false;
@@ -931,6 +949,15 @@ namespace Imperion.Client
             }
         }
 
+        private static string FormatReportAge(long timestamp)
+        {
+            if (timestamp <= 0) return "inconnue";
+            double minutes = Math.Max(0, (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - timestamp) / 60000.0);
+            if (minutes < 1) return "à l'instant";
+            if (minutes < 60) return Mathf.FloorToInt((float)minutes) + " min";
+            return Mathf.FloorToInt((float)(minutes / 60)) + " h";
+        }
+
         private void OnGUI()
         {
             GUILayout.BeginArea(new Rect(16f, 16f, 410f, Mathf.Min(Screen.height - 32f, 650f)), GUI.skin.box);
@@ -964,6 +991,19 @@ namespace Imperion.Client
                     GUILayout.Label("RECONNAISSANCE · Ennemis repérés : " +
                         currentReconnaissance.visibleEnemyUnitCount + " armées · " +
                         currentReconnaissance.visibleEnemyFleetCount + " flottes");
+                if (intelligenceReports.Count > 0)
+                {
+                    GUILayout.Label("RAPPORTS DE RENSEIGNEMENT · Contacts récents");
+                    int shownReports = Mathf.Min(6, intelligenceReports.Count);
+                    for (int index = 0; index < shownReports; index++)
+                    {
+                        IntelligenceReport report = intelligenceReports[index];
+                        string kind = report.target_type == "fleet" ? "Flotte" : "Armée";
+                        GUILayout.Label(kind + " · " + report.observed_country + " · " +
+                            report.unit_type + " ×" + report.quantity +
+                            " · dernière détection " + FormatReportAge(report.last_seen_at));
+                    }
+                }
                 if (playerCities.Count > 0)
                 {
                     GUILayout.Label("VILLES");
