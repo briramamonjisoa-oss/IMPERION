@@ -1,0 +1,31 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { calculateMilitarySupply, calculateSupplyMorale, FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE } = require("../server/military-supply");
+
+test("army supply scales food consumption with troop count and elapsed time", () => {
+  assert.equal(FOOD_PER_HUNDRED_SOLDIERS_PER_MINUTE, 1);
+  assert.deepEqual(calculateMilitarySupply(100, 10, 1), { requiredFood: 1, consumedFood: 1, coverage: 1, supplied: true });
+  assert.equal(calculateMilitarySupply(250, 10, 2).requiredFood, 5);
+  assert.equal(calculateMilitarySupply(250, 10, 2).consumedFood, 5);
+});
+
+test("insufficient food is rationed and reported as a supply shortage", () => {
+  const result = calculateMilitarySupply(500, 2, 1);
+  assert.equal(result.requiredFood, 5);
+  assert.equal(result.consumedFood, 2);
+  assert.equal(result.coverage, 0.4);
+  assert.equal(result.supplied, false);
+});
+
+test("supply restores morale and shortages reduce it without going out of bounds", () => {
+  assert.equal(calculateSupplyMorale(70, 1), 71);
+  assert.equal(calculateSupplyMorale(70, 0.4), 68);
+  assert.equal(calculateSupplyMorale(1, 0), 0);
+  assert.equal(calculateSupplyMorale(100, 1), 100);
+});
+
+test("empty armies do not consume food", () => {
+  assert.deepEqual(calculateMilitarySupply(0, 0, 5), { requiredFood: 0, consumedFood: 0, coverage: 1, supplied: true });
+});
