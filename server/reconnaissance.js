@@ -82,6 +82,7 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
   return {
     ...snapshot,
     economies: (snapshot.economies || []).filter(row => row.country_code === countryCode),
+    militarySupply: (snapshot.militarySupply || []).filter(row => row.country_code === countryCode),
     populations: (snapshot.populations || []).filter(row => row.country_code === countryCode),
     construction: (snapshot.construction || []).filter(row => row.country_code === countryCode),
     constructionWorkers: (snapshot.constructionWorkers || []).filter(row => row.country_code === countryCode),
