@@ -224,3 +224,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Add persistent national front sectors with one army per sector, active-war and province ownership checks, proximity validation, defensive/balanced/offensive postures, strategic reserve assignments, country-private snapshots, battlefield posture bonuses, and Unity general-staff controls.
 
 - [x] Extend military supply convoys to deliver food, ammunition (iron reserves), and fuel (oil reserves) into persistent province stockpiles; consume ammunition and fuel during land battle rounds, apply bounded combat penalties to undersupplied specialist units, record shortage events, and expose convoy controls and forward stock levels in Unity.
+
+- [x] Extend military logistics convoys to food, ammunition (iron) and fuel (oil), persist cargo types and forward stockpiles, expose cargo delivery and shortage events, and consume ammunition/fuel from nearby friendly depots during battles with combat penalties when supplies run low; add Unity dispatch controls and logistics stock display.
