@@ -32,6 +32,10 @@ test("scouts reveal distant enemy armies that remain hidden from infantry", () =
     warGoals: [
       {country_code:"FR",id:"goal-fr"},
       {country_code:"DE",id:"goal-de"}
+    ],
+    relations: [
+      {from_country:"FR",to_country:"DE",relation:"war"},
+      {from_country:"US",to_country:"CN",relation:"peace"}
     ]
   };
   const filtered = filterWorldSnapshotForPlayer(snapshot, "FR");
@@ -48,6 +52,7 @@ test("scouts reveal distant enemy armies that remain hidden from infantry", () =
   assert.equal(filtered.construction.length, 1);
   assert.deepEqual(filtered.intelligenceReports.map(report=>report.target_id), ["seen-by-fr"]);
   assert.deepEqual(filtered.warGoals.map(goal=>goal.id), ["goal-fr"]);
+  assert.deepEqual(filtered.relations.map(relation=>relation.relation), ["war"]);
 });
 
 test("naval reconnaissance reveals enemy fleets only within friendly fleet range", () => {
@@ -101,6 +106,7 @@ test("public spectator snapshots never disclose units, economies or battle state
   assert.equal("fleetPositions" in publicSnapshot, false);
   assert.equal("intelligenceReports" in publicSnapshot, false);
   assert.equal("warGoals" in publicSnapshot, false);
+  assert.equal("relations" in publicSnapshot, false);
   assert.equal("players" in publicSnapshot, false);
   assert.equal("aiPlayers" in publicSnapshot, false);
   assert.equal("relations" in publicSnapshot, false);
