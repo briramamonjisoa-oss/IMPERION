@@ -4331,10 +4331,13 @@ const server = http.createServer((req, res) => {
           const spawn=countrySpawnPoint(country.code);
           const startedAt=Date.now();
           if(spawn){
-            const cityId=crypto.randomUUID();
-            db.prepare("INSERT OR IGNORE INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,65,'Antiquité',?,?)")
-              .run(cityId,country.code,spawn.territoryId,spawn.cityName,startedAt,startedAt);
-            const city=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(spawn.territoryId);
+            let city=null;
+            if(spawn.territoryId){
+              const cityId=crypto.randomUUID();
+              db.prepare("INSERT OR IGNORE INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,65,'Antiquité',?,?)")
+                .run(cityId,country.code,spawn.territoryId,spawn.cityName,startedAt,startedAt);
+              city=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(spawn.territoryId);
+            }
             const starterForces=[
               {unitType:"villager",quantity:5},
               {unitType:"infantry",quantity:5},
