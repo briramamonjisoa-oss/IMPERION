@@ -40,6 +40,7 @@ namespace Imperion.Client
 
         private readonly List<CityMarker> markers = new List<CityMarker>();
         private Camera mapCamera;
+        private ImperionApiClient api;
         private Transform markerRoot;
         private GUIStyle capitalLabelStyle;
         private GUIStyle cityLabelStyle;
@@ -47,11 +48,14 @@ namespace Imperion.Client
         private void Awake()
         {
             mapCamera = Camera.main;
+            api = GetComponent<ImperionApiClient>();
             markerRoot = new GameObject("IMPERION real-world cities and capitals").transform;
         }
 
         private void Start()
         {
+            if (api == null) api = GetComponent<ImperionApiClient>();
+            if (api != null) endpoint = api.BaseUrl + "/api/map/cities";
             StartCoroutine(LoadCities());
         }
 
