@@ -27,6 +27,7 @@ namespace Imperion.Client
         public string SessionToken { get; private set; }
         public string PlayerId { get; private set; }
         public string ClaimedCountryCode { get; private set; }
+        public string AccountEmail { get; private set; }
         public bool IsAuthenticated => !string.IsNullOrEmpty(SessionToken);
 
         [Serializable]
@@ -37,6 +38,7 @@ namespace Imperion.Client
             public long expiresAt;
             public string playerId;
             public string claimedCountryCode;
+            public string email;
         }
 
         public async Task<bool> CreateGuestSessionAsync()
@@ -52,7 +54,7 @@ namespace Imperion.Client
             if (session == null || string.IsNullOrEmpty(session.token))
                 throw new InvalidOperationException("Le serveur n'a pas retourné de session invité valide.");
 
-            SetSession(session.token, playerId, null);
+            SetSession(session.token, playerId, null, null);
             RestartWorldSyncIfStarted();
             return true;
         }
@@ -69,7 +71,7 @@ namespace Imperion.Client
             if (session == null || string.IsNullOrEmpty(session.token))
                 throw new InvalidOperationException("Réponse de connexion invalide.");
 
-            SetSession(session.token, session.playerId, session.claimedCountryCode);
+            SetSession(session.token, session.playerId, session.claimedCountryCode, session.email);
             RestartWorldSyncIfStarted();
             return true;
         }
@@ -93,7 +95,7 @@ namespace Imperion.Client
                 if (session == null || string.IsNullOrEmpty(session.playerId))
                     throw new InvalidOperationException("Réponse de restauration de session invalide.");
 
-                SetSession(savedToken, session.playerId, session.claimedCountryCode);
+                SetSession(savedToken, session.playerId, session.claimedCountryCode, session.email);
                 return true;
             }
             catch (InvalidOperationException exception)
@@ -106,13 +108,15 @@ namespace Imperion.Client
             }
         }
 
-        private void SetSession(string token, string playerId, string countryCode)
+        private void SetSession(string token, string playerId, string countryCode, string email)
         {
             SessionToken = token;
             PlayerId = playerId;
             ClaimedCountryCode = string.IsNullOrEmpty(countryCode) ? null : countryCode;
+            AccountEmail = string.IsNullOrEmpty(email) ? null : email;
             PlayerPrefs.SetString("imperion.session.token", token);
             PlayerPrefs.SetString("imperion.session.player", playerId ?? string.Empty);
+            PlayerPrefs.SetString("imperion.session.email", AccountEmail ?? string.Empty);
             if (string.IsNullOrEmpty(ClaimedCountryCode))
                 PlayerPrefs.DeleteKey("imperion.session.country");
             else
@@ -125,9 +129,11 @@ namespace Imperion.Client
             SessionToken = null;
             PlayerId = null;
             ClaimedCountryCode = null;
+            AccountEmail = null;
             PlayerPrefs.DeleteKey("imperion.session.token");
             PlayerPrefs.DeleteKey("imperion.session.player");
             PlayerPrefs.DeleteKey("imperion.session.country");
+            PlayerPrefs.DeleteKey("imperion.session.email");
             PlayerPrefs.Save();
         }
 
@@ -139,6 +145,9 @@ namespace Imperion.Client
                 "/api/auth/register",
                 JsonUtility.ToJson(new CredentialsRequest { email = email, password = password }),
                 true);
+            AccountEmail = email == null ? null : email.Trim();
+            PlayerPrefs.SetString("imperion.session.email", AccountEmail ?? string.Empty);
+            PlayerPrefs.Save();
         }
 
         public Task<string> GetWorldAsync()
