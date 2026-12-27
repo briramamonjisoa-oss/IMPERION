@@ -25,6 +25,7 @@ test("scouts reveal distant enemy armies that remain hidden from infantry", () =
     economies: [{ country_code: "FR" }, { country_code: "DE" }],
     populations: [{ country_code: "FR" }, { country_code: "DE" }],
     construction: [{ country_code: "FR" }, { country_code: "DE" }],
+    research: [{ country_code: "FR", tech_id: "masonry" }, { country_code: "DE", tech_id: "iron_working" }],
     intelligenceReports: [
       {country_code:"FR",target_id:"seen-by-fr"},
       {country_code:"DE",target_id:"seen-by-de"}
@@ -50,6 +51,7 @@ test("scouts reveal distant enemy armies that remain hidden from infantry", () =
   assert.equal(filtered.economies.length, 1);
   assert.equal(filtered.populations.length, 1);
   assert.equal(filtered.construction.length, 1);
+  assert.deepEqual(filtered.research.map(item => item.tech_id), ["masonry"]);
   assert.deepEqual(filtered.intelligenceReports.map(report=>report.target_id), ["seen-by-fr"]);
   assert.deepEqual(filtered.warGoals.map(goal=>goal.id), ["goal-fr"]);
   assert.deepEqual(filtered.relations.map(relation=>relation.relation), ["war"]);
@@ -91,6 +93,7 @@ test("public spectator snapshots never disclose units, economies or battle state
     relations:[], buildings:{}, unitTypes:{}, serverTime:1,
     units:[{id:"secret-army"}], economies:[{country_code:"FR"}],
     intelligenceReports:[{country_code:"FR",target_id:"enemy-sighting"}],
+    research:[{country_code:"FR",tech_id:"masonry"}],
     warGoals:[{country_code:"FR",id:"goal-fr"},{country_code:"DE",id:"goal-de"}],
     battles:[{id:"secret-battle"}], garrisons:[{quantity:100}],
     structures:[{id:"secret-fort"}], fleetPositions:[{fleetId:"secret-fleet"}]
@@ -106,6 +109,7 @@ test("public spectator snapshots never disclose units, economies or battle state
   assert.equal("fleetPositions" in publicSnapshot, false);
   assert.equal("intelligenceReports" in publicSnapshot, false);
   assert.equal("warGoals" in publicSnapshot, false);
+  assert.equal("research" in publicSnapshot, false);
   assert.equal("relations" in publicSnapshot, false);
   assert.equal("players" in publicSnapshot, false);
   assert.equal("aiPlayers" in publicSnapshot, false);
