@@ -1468,7 +1468,7 @@ namespace Imperion.Client
             GUILayout.Label("COMBAT URBAIN · " + (entry.status == "inside_city" ? "DANS LA VILLE" : "ASSAUT DES ACCÈS"));
             if (entry.status != "inside_city")
             {
-                GUILayout.Label("Progression de l'entrée : " + Mathf.RoundToInt(entry.progress * 100f) + "% · " + entry.method);
+                GUILayout.Label("Progression de l'entrée : " + Mathf.RoundToInt(entry.progress) + "% · " + entry.method);
                 return;
             }
 
