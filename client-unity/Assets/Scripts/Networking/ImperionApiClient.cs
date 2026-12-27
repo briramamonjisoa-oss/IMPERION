@@ -53,6 +53,7 @@ namespace Imperion.Client
 
             SessionToken = session.token;
             PlayerId = playerId;
+            RestartWorldSyncIfStarted();
             return true;
         }
 
@@ -70,6 +71,7 @@ namespace Imperion.Client
 
             SessionToken = session.token;
             PlayerId = session.playerId;
+            RestartWorldSyncIfStarted();
             return true;
         }
 
@@ -152,6 +154,14 @@ namespace Imperion.Client
                 true);
         }
 
+        private void RestartWorldSyncIfStarted()
+        {
+            if (!worldSyncStarted)
+                return;
+            StopWorldPolling();
+            StartWorldPolling();
+        }
+
         public void StartWorldPolling()
         {
             if (worldSyncStarted)
@@ -188,7 +198,7 @@ namespace Imperion.Client
             socketUrl = socketUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 ? "wss://" + socketUrl.Substring(8)
                 : "ws://" + socketUrl.Substring(7);
-            socketUrl += "/ws";
+            socketUrl += "/ws/player";
             int retrySeconds = 1;
 
             while (!cancellationToken.IsCancellationRequested)
@@ -197,6 +207,9 @@ namespace Imperion.Client
                 {
                     using (var socket = new ClientWebSocket())
                     {
+                        if (string.IsNullOrEmpty(SessionToken))
+                            throw new InvalidOperationException("Une session valide est requise pour le flux multijoueur.");
+                        socket.Options.SetRequestHeader("Authorization", "Bearer " + SessionToken);
                         await socket.ConnectAsync(new Uri(socketUrl), cancellationToken);
                         webSocketConnected = true;
                         retrySeconds = 1;
@@ -357,6 +370,7 @@ namespace Imperion.Client
 
         public async Task LogoutAsync()
         {
+            StopWorldPolling();
             if (IsAuthenticated)
                 await SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/auth/logout", "{}", true);
 
