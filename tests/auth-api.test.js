@@ -324,7 +324,24 @@ test("HTTP auth routes protect guest sessions, accounts and logout", async t => 
   const dbAfterRejectedReparations = new Database(path.join(tempDir, "test.sqlite"));
   assert.equal(dbAfterRejectedReparations.prepare("SELECT gold FROM country_economy WHERE country_code='US'").get().gold, 375);
   assert.equal(dbAfterRejectedReparations.prepare("SELECT status FROM diplomacy WHERE id='test-unaffordable-reparations'").get().status, "pending");
+  dbAfterRejectedReparations.prepare("INSERT OR REPLACE INTO territory_control(territory_id,owner_country,updated_at) VALUES(?,?,?)")
+    .run("test-unaffordable-concession","US",Date.now());
+  dbAfterRejectedReparations.prepare("INSERT INTO garrisons(id,territory_id,owner_country,unit_type,quantity,created_at) VALUES(?,?,?,?,?,?)")
+    .run("test-unaffordable-garrison","test-unaffordable-concession","US","infantry",12,Date.now());
+  dbAfterRejectedReparations.prepare("INSERT INTO diplomacy(id,from_country,to_country,relation,status,created_at,reparations_gold,concession_territory_id) VALUES(?,?,?,?,?,?,?,?)")
+    .run("test-atomic-unaffordable-peace","FR","US","peace","pending",Date.now(),9999,"test-unaffordable-concession");
   dbAfterRejectedReparations.close();
+
+  const rejectAtomicPeace = await post("/api/diplomacy/resolve", {
+    proposalId: "test-atomic-unaffordable-peace",
+    accept: true
+  }, rivalGuest.token);
+  assert.equal(rejectAtomicPeace.status, 409);
+  const dbAfterAtomicReject = new Database(path.join(tempDir, "test.sqlite"));
+  assert.equal(dbAfterAtomicReject.prepare("SELECT owner_country FROM territory_control WHERE territory_id='test-unaffordable-concession'").get().owner_country, "US");
+  assert.equal(dbAfterAtomicReject.prepare("SELECT COUNT(*) AS n FROM garrisons WHERE id='test-unaffordable-garrison'").get().n, 1);
+  assert.equal(dbAfterAtomicReject.prepare("SELECT gold FROM country_economy WHERE country_code='US'").get().gold, 375);
+  dbAfterAtomicReject.close();
 
   // The bearer token determines ownership; a spoofed playerId in the body is ignored.
   const dbForSpoofCheck = new Database(path.join(tempDir, "test.sqlite"));
