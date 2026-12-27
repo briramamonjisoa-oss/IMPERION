@@ -222,3 +222,5 @@ Build in small testable increments. The browser prototype is not the online game
 - [x] Track live army operation march progress from subordinate group route costs; automatically complete on territory capture and fail operations if the war ends, the target changes hands, or the army becomes unavailable, with corresponding world events.
 
 - [x] Add persistent national front sectors with one army per sector, active-war and province ownership checks, proximity validation, defensive/balanced/offensive postures, strategic reserve assignments, country-private snapshots, battlefield posture bonuses, and Unity general-staff controls.
+
+- [x] Extend military supply convoys to deliver food, ammunition (iron reserves), and fuel (oil reserves) into persistent province stockpiles; consume ammunition and fuel during land battle rounds, apply bounded combat penalties to undersupplied specialist units, record shortage events, and expose convoy controls and forward stock levels in Unity.
