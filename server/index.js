@@ -3519,16 +3519,25 @@ const server = http.createServer((req, res) => {
         const placeholders=ids.map(()=>"?").join(",");
         const formations=db.prepare("SELECT * FROM military_formations WHERE id IN ("+placeholders+") AND country_code=?").all(...ids,owner.country_code);
         if(formations.length!==ids.length)return json(res,403,{error:"Tous les corps doivent appartenir à votre pays"});
+        let referenceCenter=null;
         for(const formation of formations){
           if(db.prepare("SELECT 1 FROM military_division_members WHERE formation_id=?").get(formation.id))
             return json(res,409,{error:"Un corps appartient déjà à une division"});
           const groups=db.prepare("SELECT u.* FROM military_formation_members m JOIN unit_groups u ON u.id=m.group_id WHERE m.formation_id=? AND u.quantity>0").all(formation.id);
           if(groups.length<2)return json(res,409,{error:"Chaque corps doit contenir au moins deux groupes actifs"});
+          const center={x:groups.reduce((sum,g)=>sum+g.x,0)/groups.length,y:groups.reduce((sum,g)=>sum+g.y,0)/groups.length};
+          if(referenceCenter&&Math.hypot(center.x-referenceCenter.x,center.y-referenceCenter.y)>2.5)
+            return json(res,409,{error:"Les corps doivent être rassemblés à moins de 2,5 unités de carte"});
+          if(!referenceCenter)referenceCenter=center;
           for(const group of groups){
             if(db.prepare("SELECT 1 FROM battles WHERE status='active' AND (attacker_group_id=? OR defender_group_id=?)").get(group.id,group.id))
               return json(res,409,{error:"Un groupe d'un corps sélectionné combat actuellement"});
             if(db.prepare("SELECT 1 FROM unit_orders WHERE group_id=? AND status='moving'").get(group.id))
               return json(res,409,{error:"Arrêtez les déplacements avant de créer la division"});
+            if(db.prepare("SELECT 1 FROM worker_orders WHERE group_id=? AND status='gathering'").get(group.id) ||
+               db.prepare("SELECT 1 FROM construction_workers WHERE group_id=? AND status='working'").get(group.id) ||
+               db.prepare("SELECT 1 FROM military_convoys WHERE escort_group_id=? AND status='in_transit'").get(group.id))
+              return json(res,409,{error:"Un groupe d'un corps sélectionné est affecté à une mission incompatible"});
           }
         }
         const id=crypto.randomUUID(),timestamp=Date.now();
