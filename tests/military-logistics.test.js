@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { getConvoyResource, calculateCombatLogistics } = require("../server/military-logistics");
+const { getConvoyResource, calculateCombatLogistics, calculateForwardStorageCapacity, calculateCargoDelivery } = require("../server/military-logistics");
 
 test("military convoys map food, ammunition and fuel to the correct national resources", () => {
   assert.deepEqual(getConvoyResource("food"), { stock: "food", economy: "food" });
@@ -68,4 +68,33 @@ test("server dispatches typed military cargo, stores forward stockpiles and appl
   assert.ok(api.includes('cargoType = "food"'));
   assert.ok(hud.includes('Envoyer des munitions (fer)'));
   assert.ok(hud.includes('Envoyer du carburant (pétrole)'));
+});
+
+
+test("forward depots increase per-resource storage capacity up to a safe cap", () => {
+  assert.equal(calculateForwardStorageCapacity(0), 500);
+  assert.equal(calculateForwardStorageCapacity(1), 3000);
+  assert.equal(calculateForwardStorageCapacity(2), 5500);
+  assert.equal(calculateForwardStorageCapacity(100), 50500);
+  assert.equal(calculateForwardStorageCapacity(-3), 500);
+});
+
+test("cargo delivery accepts only available storage and reports overflow", () => {
+  assert.deepEqual(calculateCargoDelivery(100, 200, 0), {
+    capacity: 500, currentStock: 100, delivered: 200, overflow: 0, finalStock: 300
+  });
+  assert.deepEqual(calculateCargoDelivery(450, 200, 0), {
+    capacity: 500, currentStock: 450, delivered: 50, overflow: 150, finalStock: 500
+  });
+  assert.deepEqual(calculateCargoDelivery(450, 200, 1), {
+    capacity: 3000, currentStock: 450, delivered: 200, overflow: 0, finalStock: 650
+  });
+});
+
+test("cargo delivery clamps invalid quantities and never exceeds depot capacity", () => {
+  const result = calculateCargoDelivery(-10, 100000, 1);
+  assert.equal(result.currentStock, 0);
+  assert.equal(result.finalStock, 3000);
+  assert.equal(result.delivered, 3000);
+  assert.equal(result.overflow, 97000);
 });
