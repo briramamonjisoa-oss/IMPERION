@@ -198,3 +198,22 @@ test("military divisions persist two to six nearby corps and remain private to t
   assert.match(hud, /CreateDivisionAsync/);
   assert.match(hud, /selectedDivisionName/);
 });
+
+
+test("division generals are persistent, owner-private, gain battle experience and provide command bonuses", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const reconnaissance = fs.readFileSync(path.resolve(__dirname, "..", "server", "reconnaissance.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /CREATE TABLE IF NOT EXISTS military_division_generals/);
+  assert.match(server, /url\.pathname === "\/api\/division\/general\/appoint"/);
+  assert.match(server, /military\.division_general_appointed/);
+  assert.match(server, /JOIN military_division_generals g ON g\.division_id=dm\.division_id/);
+  assert.match(server, /awardDivisionGeneralExperience/);
+  assert.match(reconnaissance, /divisionGenerals: \(snapshot\.divisionGenerals \|\| \[\]\)\.filter\(general => general\.country_code === countryCode\)/);
+  assert.match(api, /AppointDivisionGeneralAsync/);
+  assert.match(api, /\/api\/division\/general\/appoint/);
+  assert.match(hud, /MilitaryDivisionGeneral/);
+  assert.match(hud, /AppointDivisionGeneralAsync/);
+  assert.match(hud, /Nommer le général de division/);
+});
