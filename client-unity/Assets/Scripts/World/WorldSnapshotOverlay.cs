@@ -777,6 +777,28 @@ namespace Imperion.Client
             return null;
         }
 
+        private async Task BuildNavalFleetAsync(string shipType, int quantity)
+        {
+            if (sendingOrder || !countryClaimed || playerCities.Count == 0) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated)
+                    await api.CreateGuestSessionAsync();
+                await api.BuildNavalFleetAsync(playerCities[0].id, shipType, quantity);
+                statusMessage = "Construction navale lancée : " + shipType + " ×" + quantity + ".";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION naval construction failed: " + exception.Message);
+            }
+            finally
+            {
+                sendingOrder = false;
+            }
+        }
+
         private async Task RecruitUnitAsync(string unitType, int quantity)
         {
             if (sendingOrder || !countryClaimed) return;
@@ -1512,6 +1534,23 @@ namespace Imperion.Client
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Chars ×1")) _ = RecruitUnitAsync("tank", 1);
                 GUILayout.EndHorizontal();
+                GUILayout.Space(5f);
+                GUILayout.Label("FLOTTE — CHANTIER NAVAL");
+                if (playerCities.Count == 0)
+                    GUILayout.Label("Fondez une ville pour construire une flotte.");
+                else
+                {
+                    GUILayout.Label("Port de construction : " + playerCities[0].name);
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Navire de guerre")) _ = BuildNavalFleetAsync("warship", 1);
+                    if (GUILayout.Button("Frégate")) _ = BuildNavalFleetAsync("frigate", 1);
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Destroyer")) _ = BuildNavalFleetAsync("destroyer", 1);
+                    if (GUILayout.Button("Sous-marin")) _ = BuildNavalFleetAsync("submarine", 1);
+                    GUILayout.EndHorizontal();
+                    if (GUILayout.Button("Porte-avions")) _ = BuildNavalFleetAsync("carrier", 1);
+                }
             }
             if (!string.IsNullOrEmpty(selectedBattleId))
                 GUILayout.Label("BATAILLE · " + selectedBattleSummary);
