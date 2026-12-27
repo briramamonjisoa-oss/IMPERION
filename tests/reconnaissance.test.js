@@ -68,3 +68,23 @@ test("missing own forces reveal no enemy unit or fleet positions", () => {
 test("geographic distance uses a stable spherical approximation", () => {
   assert.ok(Math.abs(distanceKm({ x: 0, y: 0 }, { x: 1, y: 0 }) - 111.2) < 1);
 });
+
+test("public spectator snapshots never disclose units, economies or battle state", () => {
+  const snapshot = {
+    world:{food:100}, players:[{player_id:"p1"}], aiPlayers:[],
+    territories:[{territory_id:"t1"}], cities:[{id:"c1"}],
+    relations:[], buildings:{}, unitTypes:{}, serverTime:1,
+    units:[{id:"secret-army"}], economies:[{country_code:"FR"}],
+    battles:[{id:"secret-battle"}], garrisons:[{quantity:100}],
+    structures:[{id:"secret-fort"}], fleetPositions:[{fleetId:"secret-fleet"}]
+  };
+  const publicSnapshot = createPublicWorldSnapshot(snapshot);
+  assert.deepEqual(publicSnapshot.territories, snapshot.territories);
+  assert.deepEqual(publicSnapshot.cities, snapshot.cities);
+  assert.equal("units" in publicSnapshot, false);
+  assert.equal("economies" in publicSnapshot, false);
+  assert.equal("battles" in publicSnapshot, false);
+  assert.equal("garrisons" in publicSnapshot, false);
+  assert.equal("structures" in publicSnapshot, false);
+  assert.equal("fleetPositions" in publicSnapshot, false);
+});
