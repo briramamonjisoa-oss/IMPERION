@@ -831,6 +831,24 @@ namespace Imperion.Client
             }
         }
 
+        private async Task CancelWarGoalAsync(string goalId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(goalId)) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                await api.CancelWarGoalAsync(goalId);
+                statusMessage = "Objectif stratégique annulé.";
+            }
+            catch (Exception exception)
+            {
+                statusMessage = exception.Message;
+                Debug.LogWarning("IMPERION war goal cancellation failed: " + exception.Message);
+            }
+            finally { sendingOrder = false; }
+        }
+
         private async Task CreateWarGoalAsync(string goalType)
         {
             if (sendingOrder || !countryClaimed) return;
@@ -1050,8 +1068,12 @@ namespace Imperion.Client
                     string objective = goal.goal_type == "capture_territory"
                         ? "Conquérir " + goal.target_territory_id
                         : "Éliminer l'armée";
+                    GUILayout.BeginHorizontal();
                     GUILayout.Label(goal.target_country + " · " + objective + " · " +
                         goal.progress + "% · " + (goal.status == "achieved" ? "ACCOMPLI" : "EN COURS"));
+                    if (goal.status == "active" && GUILayout.Button("Annuler", GUILayout.Width(72f)) && !sendingOrder)
+                        _ = CancelWarGoalAsync(goal.id);
+                    GUILayout.EndHorizontal();
                 }
                 if (intelligenceReports.Count > 0)
                 {
