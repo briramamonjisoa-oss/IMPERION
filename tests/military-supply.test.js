@@ -30,7 +30,7 @@ test("supply restores morale and shortages reduce it without going out of bounds
 });
 
 test("empty armies do not consume food", () => {
-  assert.deepEqual(calculateMilitarySupply(0, 0, 5), { requiredFood: 0, consumedFood: 0, coverage: 1, supplied: true, foodRemainder: 0 });
+  assert.deepEqual(calculateMilitarySupply(0, 0, 5), { requiredFood: 0, consumedFood: 0, coverage: 1, supplied: true, foodRemainder: 0, efficiency: 0 });
 });
 
 test("military depots reduce food demand up to a 30 percent cap", () => {
