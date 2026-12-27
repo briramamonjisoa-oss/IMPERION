@@ -1915,6 +1915,27 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+
+  if (req.method === "DELETE" && url.pathname.startsWith("/api/war-goals/")) {
+    const playerId = authenticatedPlayerId(req);
+    const owner = playerId ? db.prepare("SELECT country_code FROM players WHERE player_id=?").get(playerId) : null;
+    const goalId = decodeURIComponent(url.pathname.slice("/api/war-goals/".length));
+    if (!owner) return json(res,401,{error:"Session invalide."});
+    if (!goalId || goalId.length > 100) return json(res,400,{error:"Identifiant d'objectif invalide."});
+    const goal = db.prepare("SELECT * FROM war_goals WHERE id=?").get(goalId);
+    if (!goal || goal.country_code !== owner.country_code)
+      return json(res,404,{error:"Objectif introuvable."});
+    if (goal.status !== "active")
+      return json(res,409,{error:"Seul un objectif encore actif peut être annulé."});
+    const now = Date.now();
+    db.prepare("UPDATE war_goals SET status='cancelled' WHERE id=? AND country_code=? AND status='active'")
+      .run(goalId,owner.country_code);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('war_goal.cancelled',?,?)")
+      .run(JSON.stringify({goalId,countryCode:owner.country_code,targetCountry:goal.target_country}),now);
+    const snapshot=advanceWorld();
+    broadcast({type:"world:update",snapshot});
+    return json(res,200,{ok:true,cancelled:true,snapshot});
+  }
   if (req.method === "POST" && url.pathname === "/api/diplomacy") {
     let body="";
     req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
