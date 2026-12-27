@@ -1202,6 +1202,12 @@ namespace Imperion.Client
                     GUILayout.Label("PROTECTORAT · " + treaty.to_country + " · " + FormatRemainingTime(treaty.expires_at) +
                         " · armée dissoute, recrutement militaire suspendu");
                 }
+                foreach (Relation treaty in currentRelations)
+                {
+                    if (treaty.status != "active" || treaty.relation != "capitulation" ||
+                        treaty.to_country != countryCode.Trim().ToUpperInvariant()) continue;
+                    GUILayout.Label("PAYS SOUS PROTECTORAT · " + treaty.from_country + " · " + FormatRemainingTime(treaty.expires_at));
+                }
                 GUILayout.Space(5f);
                 GUILayout.Label("OBJECTIFS DE GUERRE");
                 GUILayout.BeginHorizontal();
