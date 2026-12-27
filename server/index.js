@@ -8,7 +8,7 @@ const { createLandRouter } = require("./land-routing");
 const { createElevationSampler } = require("./elevation-grid");
 const { createApproximateRiverSampler } = require("./approximate-hydrography");
 const { createUrbanStreetGraph, findUrbanRoute } = require("./urban-routing");
-const { resolveUrbanContact } = require("./urban-combat");
+const { resolveUrbanContact, getUrbanCombatFactors } = require("./urban-combat");
 const { calculateTacticFactors, calculateBattleCasualties, shouldRetreatFromBattle, isSafeRetreatTerritory, evaluateBattleOutcome, calculateGarrisonCasualties } = require("./battle-tactics");
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
@@ -1241,10 +1241,14 @@ function advanceWorld() {
     const defenderUrban=defender?urbanPositions.find(position=>position.group_id===defender.id):null;
     const urbanContact=cityEntry?.status==="inside_city"&&attackerUrban&&defenderUrban
       ?resolveUrbanContact(attackerUrban.current_node,defenderUrban.current_node):null;
-    const urbanAttackFactor=cityEntry?.status==="inside_city"&&!urbanContact
-      ?(attacker.unit_type==="archer"?.55:.15):1;
-    const urbanDefendFactor=cityEntry?.status==="inside_city"&&!urbanContact
-      ?(defender?.unit_type==="archer"?.55:.15):1;
+    const urbanFactors=getUrbanCombatFactors({
+      insideCity: cityEntry?.status==="inside_city",
+      inContact: Boolean(urbanContact),
+      attackerUnitType: attacker.unit_type,
+      defenderUnitType: defender?.unit_type
+    });
+    const urbanAttackFactor=urbanFactors.attacker;
+    const urbanDefendFactor=urbanFactors.defender;
     const {attackerLoss,defenderLoss}=calculateBattleCasualties({
       attackPower,defendPower:totalDefendPower,attackerQuantity:attacker.quantity,
       defenderQuantity:defender?.quantity||0,attackerCasualtyFactor,defenderCasualtyFactor,
