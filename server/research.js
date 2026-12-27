@@ -12,6 +12,9 @@ const TECH_TREE = Object.freeze([
   { id: "industrial_chemistry", name: "Chimie industrielle", era: "Révolution industrielle", description: "Améliore les procédés de transformation et les matériaux.", cost: { coal: 140, iron: 120, gold: 220 }, durationSeconds: 1020, prerequisites: ["steam_power"], unlocks: [], productionBonus: {} },
   { id: "electrification", name: "Électrification", era: "Ère moderne", description: "Accroît l'efficacité générale des infrastructures.", cost: { oil: 80, iron: 180, gold: 300 }, durationSeconds: 1200, prerequisites: ["industrial_chemistry"], unlocks: [], productionBonus: { food: 0.1, wood: 0.1, stone: 0.1, iron: 0.1, gold: 0.1 } },
   { id: "motorization", name: "Motorisation", era: "Ère moderne", description: "Modernise la mobilité et la logistique.", cost: { oil: 140, iron: 220, gold: 360 }, durationSeconds: 1320, prerequisites: ["electrification"], unlocks: [], productionBonus: {} },
+  { id: "flight", name: "Aviation", era: "Ère moderne", description: "Développe les aéronefs, les bases aériennes et les opérations de reconnaissance et de combat.", cost: { oil: 180, iron: 240, gold: 420 }, durationSeconds: 1500, prerequisites: ["motorization"], unlocks: ["airbase", "fighter", "bomber", "helicopter"], productionBonus: {} },
+  { id: "jet_propulsion", name: "Propulsion à réaction", era: "Ère contemporaine", description: "Permet la conception de chasseurs à réaction et de bombardiers stratégiques.", cost: { oil: 260, iron: 320, gold: 620 }, durationSeconds: 1800, prerequisites: ["flight", "industrial_chemistry"], unlocks: ["jet_fighter", "strategic_bomber"], productionBonus: {} },
+  { id: "drone_warfare", name: "Systèmes aériens autonomes", era: "Ère contemporaine", description: "Développe les drones de reconnaissance et de frappe.", cost: { oil: 240, iron: 280, gold: 700 }, durationSeconds: 1740, prerequisites: ["flight", "computing"], unlocks: ["drone"], productionBonus: {} },
   { id: "computing", name: "Informatique", era: "Ère contemporaine", description: "Automatise la planification et l'administration.", cost: { oil: 180, iron: 240, gold: 500 }, durationSeconds: 1500, prerequisites: ["motorization"], unlocks: [], productionBonus: {} },
   { id: "advanced_materials", name: "Matériaux avancés", era: "Ère contemporaine", description: "Développe les matériaux de haute performance.", cost: { oil: 220, iron: 300, gold: 600 }, durationSeconds: 1680, prerequisites: ["computing"], unlocks: [], productionBonus: { iron: 0.15 } },
   { id: "artificial_intelligence", name: "Intelligence artificielle", era: "Technologies du futur", description: "Optimise la production et la gestion à grande échelle.", cost: { oil: 300, iron: 360, gold: 900 }, durationSeconds: 1920, prerequisites: ["advanced_materials"], unlocks: [], productionBonus: { food: 0.15, wood: 0.15, stone: 0.15, iron: 0.15, coal: 0.15, oil: 0.15, gold: 0.15 } },
@@ -71,7 +74,7 @@ function selectAIResearch(completedTechIds = [], economy = {}, personality = "ba
       masonry: 100, iron_working: 95, feudal_organization: 90,
       mechanical_engineering: 100, printing_press: 85, scientific_method: 80,
       steam_power: 100, industrial_chemistry: 90, electrification: 85,
-      motorization: 80, computing: 75, advanced_materials: 70,
+      motorization: 80, flight: 90, jet_propulsion: 85, drone_warfare: 80, computing: 75, advanced_materials: 70,
       artificial_intelligence: 70, fusion_energy: 65
     }
   };
