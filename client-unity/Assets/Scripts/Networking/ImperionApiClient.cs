@@ -36,6 +36,7 @@ namespace Imperion.Client
             public string token;
             public long expiresAt;
             public string playerId;
+            public string claimedCountryCode;
         }
 
         public async Task<bool> CreateGuestSessionAsync()
@@ -51,8 +52,7 @@ namespace Imperion.Client
             if (session == null || string.IsNullOrEmpty(session.token))
                 throw new InvalidOperationException("Le serveur n'a pas retourné de session invité valide.");
 
-            SessionToken = session.token;
-            PlayerId = playerId;
+            SetSession(session.token, playerId, null);
             RestartWorldSyncIfStarted();
             return true;
         }
@@ -69,10 +69,66 @@ namespace Imperion.Client
             if (session == null || string.IsNullOrEmpty(session.token))
                 throw new InvalidOperationException("Réponse de connexion invalide.");
 
-            SessionToken = session.token;
-            PlayerId = session.playerId;
+            SetSession(session.token, session.playerId, session.claimedCountryCode);
             RestartWorldSyncIfStarted();
             return true;
+        }
+
+        public async Task<bool> RestoreSessionAsync()
+        {
+            string savedToken = PlayerPrefs.GetString("imperion.session.token", string.Empty);
+            if (string.IsNullOrEmpty(savedToken))
+                return false;
+
+            SessionToken = savedToken;
+            PlayerId = PlayerPrefs.GetString("imperion.session.player", string.Empty);
+            try
+            {
+                string json = await SendAsync(
+                    UnityWebRequest.kHttpVerbGET,
+                    "/api/auth/session",
+                    null,
+                    true);
+                SessionResponse session = JsonUtility.FromJson<SessionResponse>(json);
+                if (session == null || string.IsNullOrEmpty(session.playerId))
+                    throw new InvalidOperationException("Réponse de restauration de session invalide.");
+
+                SetSession(savedToken, session.playerId, session.claimedCountryCode);
+                return true;
+            }
+            catch (InvalidOperationException exception)
+            {
+                if (!exception.Message.Contains("(401)"))
+                    throw;
+
+                ClearStoredSession();
+                return false;
+            }
+        }
+
+        private void SetSession(string token, string playerId, string countryCode)
+        {
+            SessionToken = token;
+            PlayerId = playerId;
+            ClaimedCountryCode = string.IsNullOrEmpty(countryCode) ? null : countryCode;
+            PlayerPrefs.SetString("imperion.session.token", token);
+            PlayerPrefs.SetString("imperion.session.player", playerId ?? string.Empty);
+            if (string.IsNullOrEmpty(ClaimedCountryCode))
+                PlayerPrefs.DeleteKey("imperion.session.country");
+            else
+                PlayerPrefs.SetString("imperion.session.country", ClaimedCountryCode);
+            PlayerPrefs.Save();
+        }
+
+        private void ClearStoredSession()
+        {
+            SessionToken = null;
+            PlayerId = null;
+            ClaimedCountryCode = null;
+            PlayerPrefs.DeleteKey("imperion.session.token");
+            PlayerPrefs.DeleteKey("imperion.session.player");
+            PlayerPrefs.DeleteKey("imperion.session.country");
+            PlayerPrefs.Save();
         }
 
         public async Task RegisterCurrentGuestAsync(string email, string password)
@@ -374,9 +430,7 @@ namespace Imperion.Client
             if (IsAuthenticated)
                 await SendAsync(UnityWebRequest.kHttpVerbPOST, "/api/auth/logout", "{}", true);
 
-            SessionToken = null;
-            PlayerId = null;
-            ClaimedCountryCode = null;
+            ClearStoredSession();
         }
 
         private async Task<string> SendAsync(string method, string path, string body, bool authenticated)
