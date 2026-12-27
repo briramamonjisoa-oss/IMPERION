@@ -2,6 +2,8 @@ using System;
 using System.Text;
 using System.Threading.Tasks;
 using System.Collections;
+using System.Net.WebSockets;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -16,6 +18,10 @@ namespace Imperion.Client
         public event Action<string> WorldSnapshotReceived;
         [SerializeField, Min(1f)] private float worldPollIntervalSeconds = 5f;
         private Coroutine worldPollingRoutine;
+        private CancellationTokenSource webSocketCancellation;
+        private SynchronizationContext unityContext;
+        private volatile bool webSocketConnected;
+        private bool worldSyncStarted;
         [SerializeField] private string baseUrl = "http://127.0.0.1:8787";
 
         public string SessionToken { get; private set; }
@@ -148,33 +154,122 @@ namespace Imperion.Client
 
         public void StartWorldPolling()
         {
-            if (worldPollingRoutine != null)
-                StopCoroutine(worldPollingRoutine);
+            if (worldSyncStarted)
+                return;
 
-            worldPollingRoutine = StartCoroutine(PollWorldRoutine());
+            worldSyncStarted = true;
+            unityContext = SynchronizationContext.Current;
+            webSocketCancellation = new CancellationTokenSource();
+            _ = RunWebSocketSyncAsync(webSocketCancellation.Token);
+            worldPollingRoutine = StartCoroutine(PollWorldFallbackRoutine());
         }
 
         public void StopWorldPolling()
         {
-            if (worldPollingRoutine == null)
-                return;
+            worldSyncStarted = false;
+            webSocketConnected = false;
+            if (webSocketCancellation != null)
+            {
+                webSocketCancellation.Cancel();
+                webSocketCancellation.Dispose();
+                webSocketCancellation = null;
+            }
 
-            StopCoroutine(worldPollingRoutine);
-            worldPollingRoutine = null;
+            if (worldPollingRoutine != null)
+            {
+                StopCoroutine(worldPollingRoutine);
+                worldPollingRoutine = null;
+            }
         }
 
-        private IEnumerator PollWorldRoutine()
+        private async Task RunWebSocketSyncAsync(CancellationToken cancellationToken)
         {
-            while (true)
-            {
-                using (var request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/world"))
-                {
-                    yield return request.SendWebRequest();
+            string socketUrl = baseUrl.TrimEnd('/');
+            socketUrl = socketUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                ? "wss://" + socketUrl.Substring(8)
+                : "ws://" + socketUrl.Substring(7);
+            socketUrl += "/ws";
+            int retrySeconds = 1;
 
-                    if (request.result == UnityWebRequest.Result.Success)
-                        WorldSnapshotReceived?.Invoke(request.downloadHandler.text);
-                    else
-                        Debug.LogWarning("IMPERION world sync failed (" + request.responseCode + "): " + request.error);
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    using (var socket = new ClientWebSocket())
+                    {
+                        await socket.ConnectAsync(new Uri(socketUrl), cancellationToken);
+                        webSocketConnected = true;
+                        retrySeconds = 1;
+                        byte[] buffer = new byte[65536];
+
+                        while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+                        {
+                            using (var message = new System.IO.MemoryStream())
+                            {
+                                WebSocketReceiveResult result;
+                                do
+                                {
+                                    result = await socket.ReceiveAsync(
+                                        new ArraySegment<byte>(buffer), cancellationToken);
+                                    if (result.MessageType == WebSocketMessageType.Close)
+                                        break;
+                                    message.Write(buffer, 0, result.Count);
+                                }
+                                while (!result.EndOfMessage);
+
+                                if (result.MessageType == WebSocketMessageType.Close)
+                                    break;
+
+                                string payload = Encoding.UTF8.GetString(message.ToArray());
+                                DispatchWorldMessage(payload);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { break; }
+                catch (Exception exception)
+                {
+                    Debug.LogWarning("IMPERION WebSocket indisponible, polling de secours actif: " + exception.Message);
+                }
+                finally
+                {
+                    webSocketConnected = false;
+                }
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(retrySeconds), cancellationToken);
+                }
+                catch (OperationCanceledException) { break; }
+                retrySeconds = Math.Min(retrySeconds * 2, 15);
+            }
+        }
+
+        private void DispatchWorldMessage(string message)
+        {
+            if (unityContext == null)
+            {
+                WorldSnapshotReceived?.Invoke(message);
+                return;
+            }
+
+            unityContext.Post(_ => WorldSnapshotReceived?.Invoke(message), null);
+        }
+
+        private IEnumerator PollWorldFallbackRoutine()
+        {
+            while (worldSyncStarted)
+            {
+                if (!webSocketConnected)
+                {
+                    using (var request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/world"))
+                    {
+                        yield return request.SendWebRequest();
+                        if (request.result == UnityWebRequest.Result.Success)
+                            WorldSnapshotReceived?.Invoke(request.downloadHandler.text);
+                        else
+                            Debug.LogWarning("IMPERION world polling failed (" + request.responseCode + "): " + request.error);
+                    }
                 }
 
                 yield return new WaitForSecondsRealtime(worldPollIntervalSeconds);
