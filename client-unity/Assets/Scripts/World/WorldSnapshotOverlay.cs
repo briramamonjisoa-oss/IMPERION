@@ -900,8 +900,8 @@ namespace Imperion.Client
                 if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
                 await api.ResolveDiplomacyAsync(proposalId, accept);
                 statusMessage = accept
-                    ? "Traité de paix accepté. Le cessez-le-feu est maintenant actif."
-                    : "Proposition de paix refusée.";
+                    ? "Proposition acceptée. Les termes diplomatiques sont maintenant appliqués."
+                    : "Proposition diplomatique refusée.";
             }
             catch (Exception exception)
             {
