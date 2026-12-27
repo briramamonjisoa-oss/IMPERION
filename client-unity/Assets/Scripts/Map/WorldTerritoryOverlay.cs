@@ -336,6 +336,7 @@ namespace Imperion.Client
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Maison") && !releasingGarrison) _ = BuildStructureAsync("house");
                 if (GUILayout.Button("Centre-ville") && !releasingGarrison) _ = BuildStructureAsync("town_center");
+                if (GUILayout.Button("Dépôt militaire") && !releasingGarrison) _ = BuildStructureAsync("supply_depot");
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Port") && !releasingGarrison) _ = BuildStructureAsync("port");
