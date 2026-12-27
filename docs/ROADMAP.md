@@ -95,6 +95,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add four server-validated naval battle doctrines (aggressive, balanced, defensive, evasive) and apply their attack/defense modifiers to each battle round.
 - [x] Expand shipyards with research-gated frigates, destroyers, submarines, and aircraft carriers; add server-authoritative fleet construction, vessel-specific costs, movement speeds and combat power, plus AI shipyard production and patrol/interception support.
 - [x] Record naval battle outcomes, emit winner/draw events, and clear obsolete doctrine orders when a battle resolves.
+- [x] Add an aviation technology branch, buildable airbases, research-gated fighter/bomber/helicopter/jet/strategic bomber/drone wings, fuel and range constraints, server-resolved strikes and interceptions, and AI airbase/air wing production with air strikes.
 - [x] Add server-computed live positions and visible moving fleet markers on the world map.
 - [x] Add player-to-player open-water interception within a limited engagement range.
 - [x] Add coarse ocean-grid sea-lane routing around mapped land cells.
