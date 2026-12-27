@@ -30,6 +30,7 @@ namespace Imperion.Client
         [SerializeField] private Color borderColor = new Color(0.82f, 0.72f, 0.48f);
 
         private Camera mapCamera;
+        private ImperionApiClient api;
         private Transform mapRoot;
         private Material lineMaterial;
         private bool mapReady;
@@ -41,6 +42,7 @@ namespace Imperion.Client
         private void Awake()
         {
             mapCamera = GetComponent<Camera>();
+            api = GetComponent<ImperionApiClient>();
             mapCamera.orthographic = true;
             mapCamera.orthographicSize = initialOrthographicSize;
             mapCamera.backgroundColor = oceanColor;
@@ -57,6 +59,8 @@ namespace Imperion.Client
 
         private void Start()
         {
+            if (api == null) api = GetComponent<ImperionApiClient>();
+            if (api != null) mapEndpoint = api.BaseUrl + "/api/map/countries";
             if (loadOnStart)
                 StartCoroutine(LoadMap());
         }
