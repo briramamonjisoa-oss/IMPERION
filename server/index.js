@@ -21,6 +21,7 @@ const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualt
 const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement, calculateOccupationGarrison } = require("./ai-war-strategy");
 const { calculateMilitarySupply, calculateSupplyMorale } = require("./military-supply");
+const { evaluateSupplyLine } = require("./military-supply-lines");
 const { getConvoyResource, calculateCombatLogistics, calculateCargoDelivery } = require("./military-logistics");
 const { pointToSegmentDistance, convoyProgress, resolveConvoyEscort, unitCombatPower } = require("./military-convoy");
 const { calculateCityCaptureImpact, calculateOccupationTick, calculateOccupationGrowthFactor, calculateCapitalDefenseFactor, resolveOccupationUprising, getOccupationAutonomyStatus, calculateAutonomyUnrestRelief } = require("./city-occupation");
@@ -1764,14 +1765,28 @@ function advanceWorld() {
     const defenderFrontBonus=defender?getFrontBonus(defender.id,battle.defender_country):{attack:1,defense:1,casualty:1};
     const consumeCombatLogistics=(group,countryCode)=>{
       if(!group||!battle.territory_id)return {combatFactor:1,supplied:true,ammunitionConsumed:0,fuelConsumed:0,ammunitionCoverage:1,fuelCoverage:1};
+      const hostileGroups=db.prepare("SELECT id,unit_type,quantity,x,y,country_code FROM unit_groups WHERE country_code<>? AND quantity>0 AND NOT EXISTS(SELECT 1 FROM battles b WHERE b.status='active' AND (b.attacker_group_id=unit_groups.id OR b.defender_group_id=unit_groups.id))").all(countryCode)
+        .filter(enemy=>db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?)) LIMIT 1").get(countryCode,enemy.country_code,enemy.country_code,countryCode));
       const nearbyStocks=db.prepare("SELECT territory_id,ammunition,fuel FROM territory_supply WHERE country_code=? AND (ammunition>0 OR fuel>0)").all(countryCode)
         .map(stock=>({ ...stock, center:provinceCenter(stock.territory_id) }))
         .filter(stock=>stock.center)
-        .map(stock=>({ ...stock, distance:distanceKm({x:battle.x,y:battle.y},{x:stock.center.x,y:stock.center.y}) }))
-        .filter(stock=>stock.distance<=300)
+        .map(stock=>{
+          const route=landRouter.buildRoute(stock.center,{x:battle.x,y:battle.y});
+          const line=evaluateSupplyLine(route,hostileGroups,25);
+          return {...stock,route,line,distance:line.distanceKm};
+        })
+        .filter(stock=>stock.line.connected&&stock.distance<=300)
         .sort((left,right)=>left.distance-right.distance);
       const stock=nearbyStocks[0]||null;
       const logistics=calculateCombatLogistics(group.unit_type,group.quantity,stock?.ammunition||0,stock?.fuel||0);
+      if(!stock&&hostileGroups.length){
+        const blocked=db.prepare("SELECT territory_id FROM territory_supply WHERE country_code=? AND (ammunition>0 OR fuel>0)").all(countryCode)
+          .map(item=>({center:provinceCenter(item.territory_id)})).filter(item=>item.center)
+          .map(item=>({line:evaluateSupplyLine(landRouter.buildRoute(item.center,{x:battle.x,y:battle.y}),hostileGroups,25)}))
+          .find(item=>item.line.interdicted);
+        if(blocked)db.prepare("INSERT INTO events(type,payload,created_at) VALUES('military.supply_line_interdicted',?,?)")
+          .run(JSON.stringify({battleId:battle.id,groupId:group.id,countryCode,interdictorId:blocked.line.interdictor?.id,distanceKm:blocked.line.distanceKm}),timestamp);
+      }
       if(stock&&(logistics.ammunitionConsumed>0||logistics.fuelConsumed>0)){
         db.prepare("UPDATE territory_supply SET ammunition=MAX(0,ammunition-?),fuel=MAX(0,fuel-?),updated_at=? WHERE territory_id=? AND country_code=?")
           .run(logistics.ammunitionConsumed,logistics.fuelConsumed,timestamp,stock.territory_id,countryCode);
