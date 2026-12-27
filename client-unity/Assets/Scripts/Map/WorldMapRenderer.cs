@@ -36,6 +36,7 @@ namespace Imperion.Client
         private bool mapReady;
         private Vector3 lastPointer;
         private bool dragging;
+        private Coroutine mapLoadRoutine;
 
         public bool MapReady => mapReady;
 
@@ -60,9 +61,30 @@ namespace Imperion.Client
         private void Start()
         {
             if (api == null) api = GetComponent<ImperionApiClient>();
-            if (api != null) mapEndpoint = api.BaseUrl + "/api/map/countries";
+            if (api != null)
+            {
+                mapEndpoint = api.BaseUrl + "/api/map/countries";
+                api.ServerUrlChanged += HandleServerUrlChanged;
+            }
             if (loadOnStart)
-                StartCoroutine(LoadMap());
+                mapLoadRoutine = StartCoroutine(LoadMap());
+        }
+
+        private void HandleServerUrlChanged(string serverUrl)
+        {
+            mapEndpoint = serverUrl + "/api/map/countries";
+            if (mapLoadRoutine != null) StopCoroutine(mapLoadRoutine);
+            for (int i = mapRoot.childCount - 1; i >= 0; i--)
+                Destroy(mapRoot.GetChild(i).gameObject);
+            mapReady = false;
+            if (loadOnStart)
+                mapLoadRoutine = StartCoroutine(LoadMap());
+        }
+
+        private void OnDestroy()
+        {
+            if (api != null) api.ServerUrlChanged -= HandleServerUrlChanged;
+            if (lineMaterial != null) Destroy(lineMaterial);
         }
 
         private IEnumerator LoadMap()
