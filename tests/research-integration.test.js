@@ -318,3 +318,11 @@ test("Unity convoy escort picker excludes moving, working, battling and already 
   assert.match(unityTerritoryHud, /convoy\.escort_group_id == group\.id/);
   assert.match(unityTerritoryHud, /if \(!busy\) availableEscortGroups\.Add\(group\)/);
 });
+
+test("assigned convoy escorts cannot be diverted into battles or workforce orders", () => {
+  assert.match(server, /ne peut pas participer à une autre bataille/);
+  assert.match(server, /ne peut pas le quitter pour renforcer une bataille/);
+  assert.match(server, /ne peut pas recevoir de travail/);
+  assert.match(server, /ne peut pas être affectée à un chantier/);
+  assert.match(server, /ne peut pas recevoir d’autre ordre/);
+});
