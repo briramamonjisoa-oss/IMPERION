@@ -616,6 +616,42 @@ function provinceCenter(territoryId){
   const center={x:points.reduce((sum,p)=>sum+p[0],0)/points.length,y:points.reduce((sum,p)=>sum+p[1],0)/points.length};
   provinceCenterCache.set(territoryId,center);return center;
 }
+const countrySpawnCache=new Map();
+let populatedPlacesSource=null;
+function countrySpawnPoint(countryCode){
+  if(countrySpawnCache.has(countryCode))return countrySpawnCache.get(countryCode);
+  if(!populatedPlacesSource){
+    try{populatedPlacesSource=JSON.parse(fs.readFileSync(path.join(ROOT,"data","populated-places-110m.geojson"),"utf8"));}
+    catch{populatedPlacesSource={features:[]};}
+  }
+  const capital=(populatedPlacesSource.features||[]).find(feature=>{
+    const properties=feature.properties||{};
+    return String(properties.ISO_A2||"").toUpperCase()===countryCode&&Number(properties.ADM0CAP)===1;
+  });
+  const coordinates=capital?.geometry?.coordinates||[];
+  const capitalPoint=Number.isFinite(Number(coordinates[0]))&&Number.isFinite(Number(coordinates[1]))
+    ?{x:Number(coordinates[0]),y:Number(coordinates[1])}:null;
+  const nationalProvinces=provinceGeo.features.filter(feature=>String(feature.properties?.iso_a2||"").toUpperCase()===countryCode);
+  let selected=null;
+  if(capitalPoint){
+    selected=nationalProvinces.find(feature=>{
+      const geometry=feature.geometry;
+      const polygons=geometry?.type==="Polygon"?[geometry.coordinates]:geometry?.type==="MultiPolygon"?geometry.coordinates:[];
+      return polygons.some(polygon=>polygon.length>0&&pointInRing(capitalPoint.x,capitalPoint.y,polygon[0])&&
+        !polygon.slice(1).some(hole=>pointInRing(capitalPoint.x,capitalPoint.y,hole)));
+    })||null;
+  }
+  if(!selected)selected=nationalProvinces[0]||null;
+  const territoryId=selected?.properties?.adm1_code||null;
+  const center=territoryId?provinceCenter(territoryId):capitalPoint;
+  const result=center?{
+    x:center.x,y:center.y,territoryId,
+    cityName:capital?.properties?.NAME_FR||capital?.properties?.NAME||selected?.properties?.name_fr||selected?.properties?.name||"Capitale"
+  }:null;
+  countrySpawnCache.set(countryCode,result);
+  return result;
+}
+
 const SEA_GRID={step:2.5,width:144,height:72};
 function pointInRing(lon,lat,ring){let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>lat)!==(b[1]>lat))&&(lon<(b[0]-a[0])*(lat-a[1])/(b[1]-a[1])+a[0]))inside=!inside;}return inside;}
 function isLandPoint(lon,lat){
@@ -4292,8 +4328,28 @@ const server = http.createServer((req, res) => {
             .run(playerId, country.code, Date.now());
           ensureEconomy(country.code);
           ensurePopulation(country.code);
+          const spawn=countrySpawnPoint(country.code);
+          const startedAt=Date.now();
+          if(spawn){
+            const cityId=crypto.randomUUID();
+            db.prepare("INSERT OR IGNORE INTO cities(id,country_code,territory_id,name,population,level,prosperity,era,founded_at,last_growth_at) VALUES(?,?,?,?,500,1,65,'Antiquité',?,?)")
+              .run(cityId,country.code,spawn.territoryId,spawn.cityName,startedAt,startedAt);
+            const city=db.prepare("SELECT id FROM cities WHERE territory_id=?").get(spawn.territoryId);
+            const starterForces=[
+              {unitType:"villager",quantity:5},
+              {unitType:"infantry",quantity:5},
+              {unitType:"scout",quantity:1}
+            ];
+            for(const force of starterForces){
+              db.prepare("INSERT INTO unit_groups(id,country_code,unit_type,quantity,x,y,morale,created_at) VALUES(?,?,?,?,?,?,100,?)")
+                .run(crypto.randomUUID(),country.code,force.unitType,force.quantity,spawn.x,spawn.y,startedAt);
+            }
+            db.prepare("UPDATE country_population SET population=MAX(0,population-11) WHERE country_code=?").run(country.code);
+            db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
+              .run("country.starting_forces_created",JSON.stringify({countryCode:country.code,territoryId:spawn.territoryId,cityId:city?.id||null,forces:starterForces}),startedAt);
+          }
           db.prepare("INSERT INTO events(type,payload,created_at) VALUES(?,?,?)")
-            .run("country.claimed", JSON.stringify({ playerId, countryCode: country.code }), Date.now());
+            .run("country.claimed", JSON.stringify({ playerId, countryCode: country.code }), startedAt);
         } catch (error) {
           if (String(error.code).includes("CONSTRAINT")) return json(res, 409, { error: "Country already claimed" });
           throw error;
