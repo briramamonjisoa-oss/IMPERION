@@ -17,6 +17,7 @@ namespace Imperion.Client
             public UnitGroup[] units;
             public MilitaryFormation[] formations;
             public MilitaryGeneral[] generals;
+            public MilitaryDivision[] divisions;
             public FleetPosition[] fleetPositions;
             public AirWing[] airWings;
             public AirOrder[] airOrders;
@@ -190,6 +191,8 @@ namespace Imperion.Client
             public string formation_id;
             public string formation_name;
             public string formation_type;
+            public string division_id;
+            public string division_name;
         }
 
         [Serializable] private sealed class MilitaryFormation
@@ -199,6 +202,20 @@ namespace Imperion.Client
             public string name;
             public string formation_type;
             public int member_count;
+            public int total_soldiers;
+            public float center_x;
+            public float center_y;
+            public string division_id;
+            public string division_name;
+        }
+
+        [Serializable] private sealed class MilitaryDivision
+        {
+            public string id;
+            public string country_code;
+            public string name;
+            public int formation_count;
+            public int group_count;
             public int total_soldiers;
         }
 
@@ -348,8 +365,12 @@ namespace Imperion.Client
         private string selectedFormationId;
         private string formationNameInput = "Nouveau corps";
         private string generalNameInput = "Nouveau général";
+        private string divisionNameInput = "Nouvelle division";
+        private string selectedDivisionName;
+        private string selectedDivisionId;
         private int generalSpecialtyIndex;
         private MilitaryGeneral[] currentGenerals = Array.Empty<MilitaryGeneral>();
+        private MilitaryDivision[] currentDivisions = Array.Empty<MilitaryDivision>();
         private UnitGroup[] currentUnitGroups = Array.Empty<UnitGroup>();
         private MilitaryFormation[] currentFormations = Array.Empty<MilitaryFormation>();
         private string splitQuantityInput = "5";
@@ -491,6 +512,7 @@ namespace Imperion.Client
             currentUnitGroups = snapshot.units ?? Array.Empty<UnitGroup>();
             currentFormations = snapshot.formations ?? Array.Empty<MilitaryFormation>();
             currentGenerals = snapshot.generals ?? Array.Empty<MilitaryGeneral>();
+            currentDivisions = snapshot.divisions ?? Array.Empty<MilitaryDivision>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
                     if (selected != null && selected.id == selectedGroupId)
@@ -500,6 +522,8 @@ namespace Imperion.Client
                         selectedGroupQuantity = selected.quantity;
                         selectedFormationName = selected.formation_name;
                         selectedFormationId = selected.formation_id;
+                        selectedDivisionId = selected.division_id;
+                        selectedDivisionName = selected.division_name;
                         break;
                     }
             if (snapshot.units != null)
@@ -827,6 +851,8 @@ namespace Imperion.Client
                                     selectedGroupQuantity = selected.quantity;
                                     selectedFormationName = selected.formation_name;
                                     selectedFormationId = selected.formation_id;
+                                    selectedDivisionId = selected.division_id;
+                                    selectedDivisionName = selected.division_name;
                                     selectedGroupCountry = selected.country_code;
                                     selectedGroupType = selected.unit_type;
                                     break;
@@ -1026,6 +1052,31 @@ namespace Imperion.Client
             {
                 sendingOrder = false;
             }
+        }
+
+        private async Task CreateDivisionAsync(string candidateFormationId)
+        {
+            if (sendingOrder || string.IsNullOrEmpty(selectedFormationId) ||
+                string.IsNullOrEmpty(candidateFormationId) || !string.IsNullOrEmpty(selectedDivisionId) ||
+                !countryClaimed || selectedGroupCountry != countryCode.Trim().ToUpperInvariant() ||
+                selectedGroupInBattle || selectedOrderActive) return;
+            string name = (divisionNameInput ?? "").Trim();
+            if (name.Length < 3)
+            {
+                statusMessage = "Le nom de la division doit contenir au moins trois caractères.";
+                return;
+            }
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.CreateMilitaryDivisionAsync(name, new[] { selectedFormationId, candidateFormationId });
+                statusMessage = response.Contains("\"ok\":true")
+                    ? "Division créée : " + name + "."
+                    : "Création de la division impossible : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de création de division : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private string GeneralSpecialtyCode()
@@ -2030,6 +2081,43 @@ namespace Imperion.Client
                             new[] { "Commandement", "Assaut", "Défense", "Logistique" }, 2);
                         if (GUILayout.Button("Nommer ce général") && !sendingOrder)
                             _ = AppointGeneralToSelectedFormationAsync();
+                    }
+                }
+                if (!string.IsNullOrEmpty(selectedFormationId) &&
+                    countryClaimed && selectedGroupCountry == countryCode.Trim().ToUpperInvariant())
+                {
+                    if (!string.IsNullOrEmpty(selectedDivisionId))
+                    {
+                        GUILayout.Label("DIVISION : " + selectedDivisionName);
+                        foreach (MilitaryDivision division in currentDivisions)
+                            if (division != null && division.id == selectedDivisionId)
+                            {
+                                GUILayout.Label(division.formation_count + " corps · " + division.group_count +
+                                    " groupes · " + division.total_soldiers + " soldats");
+                                break;
+                            }
+                    }
+                    else if (!selectedGroupInBattle && !selectedOrderActive)
+                    {
+                        GUILayout.Space(4f);
+                        GUILayout.Label("FORMER UNE DIVISION");
+                        divisionNameInput = GUILayout.TextField(divisionNameInput, 40);
+                        int shownDivisionCandidates = 0;
+                        foreach (MilitaryFormation candidate in currentFormations)
+                        {
+                            if (candidate == null || candidate.id == selectedFormationId ||
+                                candidate.country_code != selectedGroupCountry || !string.IsNullOrEmpty(candidate.division_id) ||
+                                candidate.member_count < 2 ||
+                                Mathf.Sqrt(Mathf.Pow(candidate.center_x - selectedGroupX, 2f) +
+                                    Mathf.Pow(candidate.center_y - selectedGroupY, 2f)) > 2.5f)
+                                continue;
+                            if (GUILayout.Button("Ajouter le corps · " + candidate.name + " · " +
+                                candidate.total_soldiers + " soldats") && !sendingOrder)
+                                _ = CreateDivisionAsync(candidate.id);
+                            shownDivisionCandidates++;
+                            if (shownDivisionCandidates >= 5) break;
+                        }
+                        if (shownDivisionCandidates == 0) GUILayout.Label("Aucun autre corps prêt à proximité.");
                     }
                 }
                 if (selectedOrderActive && !string.IsNullOrEmpty(selectedOrderDetails)) GUILayout.Label(selectedOrderDetails);
