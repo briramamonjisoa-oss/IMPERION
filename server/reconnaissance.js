@@ -86,6 +86,7 @@ function filterWorldSnapshotForPlayer(snapshot, countryCode) {
     construction: (snapshot.construction || []).filter(row => row.country_code === countryCode),
     constructionWorkers: (snapshot.constructionWorkers || []).filter(row => row.country_code === countryCode),
     recruitment: (snapshot.recruitment || []).filter(row => row.country_code === countryCode),
+    research: (snapshot.research || []).filter(row => row.country_code === countryCode),
     workerOrders: (snapshot.workerOrders || []).filter(row => row.country_code === countryCode),
     units: visibleUnits,
     orders: (snapshot.orders || []).filter(order => ownUnitIds.has(order.group_id)),
