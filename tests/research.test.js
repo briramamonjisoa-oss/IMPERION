@@ -8,7 +8,8 @@ const {
   isTechUnlocked,
   calculateProductionMultiplier,
   getCurrentEra,
-  selectAffordableResearch
+  selectAffordableResearch,
+  selectAIResearch
 } = require("../server/research");
 
 test("technology tree covers every planned historical era", () => {
@@ -66,4 +67,23 @@ test("AI research selection chooses only the first affordable unlocked technolog
   assert.equal(next.id, "masonry");
   const noAffordable = selectAffordableResearch(["agricultural_rotation"], { wood: 20, stone: 20, food: 10 });
   assert.equal(noAffordable, null);
+});
+
+test("military AI prioritizes iron working while balanced AI follows the historical sequence", () => {
+  const completed = ["agricultural_rotation"];
+  const economy = { wood: 200, stone: 200, food: 200, iron: 100, gold: 100 };
+  assert.equal(selectAIResearch(completed, economy, "military").id, "iron_working");
+  assert.equal(selectAIResearch(completed, economy, "balanced").id, "masonry");
+});
+
+test("industrial AI prioritizes its infrastructure path and wartime military research", () => {
+  const completed = ["agricultural_rotation", "masonry"];
+  const economy = { wood: 500, stone: 500, food: 500, iron: 500, gold: 500, coal: 500, oil: 500 };
+  assert.equal(selectAIResearch(completed, economy, "industrial").id, "iron_working");
+  assert.equal(selectAIResearch(completed, economy, "military", true).id, "iron_working");
+});
+
+test("AI research never skips prerequisites or spends resources it cannot afford", () => {
+  assert.equal(selectAIResearch([], { food: 99, wood: 1000 }, "military"), null);
+  assert.equal(selectAIResearch(["agricultural_rotation"], { wood: 20, stone: 20, food: 20 }, "industrial"), null);
 });
