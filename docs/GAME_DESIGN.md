@@ -43,8 +43,8 @@ Civilization progression follows Antiquity, Middle Ages, Renaissance, Industrial
 ## 8. Real-time combat
 Combat is a direct-command RTS system: select units or groups; issue movement, attack, defend, and positioning commands; use formations, flanking, and ambushes; and account for terrain, elevation, visibility, and unit characteristics. AI controls enemy tactics. The server validates combat state and resolves authoritative outcomes.
 
-## 9. AI and diplomacy
-AI countries develop economies, construct buildings, research, move units, negotiate, and respond to threats even while human players are offline. Diplomacy should support relations, agreements, trade, alliances, and conflict.
+## 9. AI, diplomacy, and strategic war goals
+AI countries develop economies, construct buildings, research, move units, negotiate, and respond to threats even while human players are offline. Diplomacy supports relations, agreements, trade, alliances, and conflict. During an active war, a country may set up to three private strategic objectives against its opponent: capture a named enemy-controlled province or eliminate the opponent’s field army. Objective progress is calculated from authoritative territory ownership and surviving field-unit strength. Completion is recorded as a persistent world event and shown only to the country that issued the objective. Objectives do not reveal enemy orders or private intelligence.
 
 ## 10. Design principles
 - Persistent shared world, not pause-based sessions.
@@ -56,4 +56,4 @@ AI countries develop economies, construct buildings, research, move units, negot
 - Modular systems.
 
 ## 11. Technical status
-The current HTML prototype is a visual/gameplay proof of concept only. It does not yet provide online persistence, accounts, shared multiplayer state, or authoritative simulation. The final engine, client platform, hosting provider, and database technology remain implementation decisions.
+The browser prototype remains a visual/gameplay proof of concept. A Node.js/SQLite authoritative server, account sessions, persistent world state, AI simulation, HTTP APIs, and WebSocket world feeds now form the online foundation. A Unity client project is in progress and still requires Unity Editor compilation, scene validation, device testing, and production deployment. The server and Unity client are not yet a release-ready game.
