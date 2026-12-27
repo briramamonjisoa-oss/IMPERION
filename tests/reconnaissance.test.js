@@ -28,6 +28,10 @@ test("scouts reveal distant enemy armies that remain hidden from infantry", () =
     intelligenceReports: [
       {country_code:"FR",target_id:"seen-by-fr"},
       {country_code:"DE",target_id:"seen-by-de"}
+    ],
+    warGoals: [
+      {country_code:"FR",id:"goal-fr"},
+      {country_code:"DE",id:"goal-de"}
     ]
   };
   const filtered = filterWorldSnapshotForPlayer(snapshot, "FR");
