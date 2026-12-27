@@ -328,3 +328,26 @@ test("national front sectors assign nearby armies, reserve forces and apply comb
   assert.match(hud, /Tenir le secteur/);
   assert.match(hud, /Placer en réserve stratégique/);
 });
+
+
+test("military convoys carry food, ammunition and fuel into forward stockpiles and combat consumes nearby reserves", () => {
+  const server = fs.readFileSync(path.resolve(__dirname, "..", "server", "index.js"), "utf8");
+  const api = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+  const hud = fs.readFileSync(path.join(projectRoot, "Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+  assert.match(server, /cargoType=String\(input\.cargoType\|\|"food"\)/);
+  assert.match(server, /cargo\.economy\+"="+cargo\.economy/);
+  assert.match(server, /cargo_type TEXT NOT NULL DEFAULT 'food'/);
+  assert.match(server, /ammunition INTEGER NOT NULL DEFAULT 0/);
+  assert.match(server, /fuel INTEGER NOT NULL DEFAULT 0/);
+  assert.match(server, /cargo\.stock==="ammunition"\?convoy\.amount:0/);
+  assert.match(server, /cargo\.stock==="fuel"\?convoy\.amount:0/);
+  assert.match(server, /military\.convoy_delivered/);
+  assert.match(server, /calculateCombatLogistics\(group\.unit_type,group\.quantity/);
+  assert.match(server, /distance<=300/);
+  assert.match(server, /military\.ammunition_shortage/);
+  assert.match(api, /string cargoType = "food"/);
+  assert.match(api, /cargoType = cargoType/);
+  assert.match(hud, /Envoyer des munitions/);
+  assert.match(hud, /Envoyer du carburant/);
+  assert.match(hud, /territorySupply/);
+});
