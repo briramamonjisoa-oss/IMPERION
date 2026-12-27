@@ -290,3 +290,9 @@ test("active military convoys are interpolated and rendered on the Unity world m
   assert.match(unityHud, /UpdateConvoyMarker\(key, x, y, convoy\.amount\)/);
   assert.match(unityHud, /IMPERION Supply Convoy/);
 });
+
+test("forward military bases are buildable defensive logistics structures", () => {
+  assert.match(server, /forward_base: \{ label: "Base militaire avancée"/);
+  assert.match(server, /forward_base: \{ label: "Base militaire avancée"[^\n]*defense: 30, towerDamage: 1/);
+  assert.match(unityTerritoryHud, /BuildStructureAsync\("forward_base"\)/);
+});
