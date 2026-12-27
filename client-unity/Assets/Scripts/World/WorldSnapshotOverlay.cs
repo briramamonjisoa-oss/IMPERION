@@ -35,6 +35,7 @@ namespace Imperion.Client
             public Economy[] economies;
             public MilitarySupply[] militarySupply;
             public MilitaryConvoy[] militaryConvoys;
+            public TerritorySupply[] territorySupply;
             public Construction[] construction;
             public Recruitment[] recruitment;
             public Research[] research;
@@ -93,6 +94,7 @@ namespace Imperion.Client
         }
 
         [Serializable] private sealed class MilitarySupply { public string country_code; public bool supplied; public long last_tick_at; }
+        [Serializable] private sealed class TerritorySupply { public string territory_id; public string country_code; public int food; public int ammunition; public int fuel; public long updated_at; }
         [Serializable] private sealed class MilitaryConvoy { public string id; public string country_code; public float start_x; public float start_y; public float end_x; public float end_y; public long dispatched_at; public long arrives_at; public string status; public int amount; }
 
         [Serializable] private sealed class Economy
@@ -472,6 +474,8 @@ namespace Imperion.Client
         private bool countryClaimed;
         private string countryCode = "FR";
         private string statusMessage = "Choisissez un pays pour commencer.";
+        private string convoyAmountInput = "500";
+        private TerritorySupply[] currentTerritorySupply = Array.Empty<TerritorySupply>();
         private Economy playerEconomy;
         private MilitarySupply playerMilitarySupply;
         private Population playerPopulation;
@@ -600,6 +604,7 @@ namespace Imperion.Client
             currentArmies = snapshot.armies ?? Array.Empty<MilitaryArmy>();
             currentArmyGenerals = snapshot.armyGenerals ?? Array.Empty<MilitaryArmyGeneral>();
             currentMilitaryOperations = snapshot.militaryOperations ?? Array.Empty<MilitaryOperation>();
+            currentTerritorySupply = snapshot.territorySupply ?? Array.Empty<TerritorySupply>();
             currentFrontAssignments = snapshot.frontAssignments ?? Array.Empty<FrontAssignment>();
             if (!string.IsNullOrEmpty(selectedGroupId))
                 foreach (UnitGroup selected in currentUnitGroups)
@@ -982,6 +987,23 @@ namespace Imperion.Client
         private bool IsPointerOverCommandPanel()
         {
             return Input.mousePosition.x <= 410f && Input.mousePosition.y >= Screen.height - 510f;
+        }
+
+        private async Task DispatchSupplyConvoyAsync(string destinationTerritoryId, string cargoType)
+        {
+            if (sendingOrder || playerCities.Count == 0 || string.IsNullOrEmpty(destinationTerritoryId) ||
+                !int.TryParse(convoyAmountInput, out int amount) || amount < 10 || amount > 100000) return;
+            sendingOrder = true;
+            try
+            {
+                if (!api.IsAuthenticated) await api.CreateGuestSessionAsync();
+                string response = await api.DispatchMilitaryConvoyAsync(playerCities[0].id, destinationTerritoryId, amount, null, cargoType);
+                statusMessage = response.Contains("ok")
+                    ? "Convoi de " + cargoType + " expédié vers " + destinationTerritoryId + "."
+                    : "Convoi refusé : " + response;
+            }
+            catch (Exception error) { statusMessage = "Erreur de convoi : " + error.Message; }
+            finally { sendingOrder = false; }
         }
 
         private async Task AssignArmyFrontAsync(string armyId, string enemyCountry, string assignmentType, string territoryId, string posture)
@@ -1921,6 +1943,27 @@ namespace Imperion.Client
                     GUILayout.Label("Pierre " + playerEconomy.stone.ToString("N0") + "  ·  Fer " + playerEconomy.iron.ToString("N0") + "  ·  Or " + playerEconomy.gold.ToString("N0"));
                     if (playerMilitarySupply != null)
                         GUILayout.Label(playerMilitarySupply.supplied ? "Ravitaillement militaire : assuré" : "ALERTE · Ravitaillement militaire insuffisant");
+                    GUILayout.Space(4f);
+                    GUILayout.Label("LOGISTIQUE DES FRONTS · CONVOIS");
+                    string supplyTarget = WorldTerritoryOverlay.SelectedTerritoryId;
+                    TerritorySupply forwardStock = null;
+                    foreach (TerritorySupply stock in currentTerritorySupply)
+                        if (stock != null && stock.territory_id == supplyTarget) { forwardStock = stock; break; }
+                    GUILayout.Label(string.IsNullOrEmpty(supplyTarget)
+                        ? "Sélectionnez une province alliée pour consulter ses stocks."
+                        : "Stocks de " + supplyTarget + " : " + (forwardStock == null ? "aucun dépôt avancé" :
+                            "vivres " + forwardStock.food + " · munitions " + forwardStock.ammunition + " · carburant " + forwardStock.fuel));
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Quantité", GUILayout.Width(65f));
+                    convoyAmountInput = GUILayout.TextField(convoyAmountInput, 7, GUILayout.Width(75f));
+                    GUILayout.Label("Ville de départ : " + (playerCities.Count > 0 ? playerCities[0].name : "aucune ville"));
+                    GUILayout.EndHorizontal();
+                    bool convoyReady = !sendingOrder && playerCities.Count > 0 && !string.IsNullOrEmpty(supplyTarget);
+                    GUI.enabled = convoyReady;
+                    if (GUILayout.Button("Envoyer des vivres")) _ = DispatchSupplyConvoyAsync(supplyTarget, "food");
+                    if (GUILayout.Button("Envoyer des munitions (fer)")) _ = DispatchSupplyConvoyAsync(supplyTarget, "ammunition");
+                    if (GUILayout.Button("Envoyer du carburant (pétrole)")) _ = DispatchSupplyConvoyAsync(supplyTarget, "fuel");
+                    GUI.enabled = true;
                 }
                 if (playerPopulation != null)
                 {
