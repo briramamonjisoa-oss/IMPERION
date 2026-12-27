@@ -18,6 +18,7 @@ const { calculateTacticFactors, calculateElevationCombatFactors, calculateBattle
 const { buildCountryMap, buildCityMap, buildTerritoryMap } = require("./world-map");
 const { selectAIDefenseBuilding } = require("./ai-defense");
 const { NAVAL_SHIPS, getNavalShipPower, getNavalShipSpeed, calculateNavalCasualties, resolveNavalBattleOutcome } = require("./naval-tactics");
+const { AIRCRAFT, getAircraft, distanceKm, calculateAirStrikeCasualties } = require("./air-tactics");
 const { calculateTerritoryDefenseScore, scoreAIAttackTarget, shouldCommitToEnemy, selectAISiegeAssault, selectAIBattleReinforcement } = require("./ai-war-strategy");
 const { TECH_TREE, getTech, isTechUnlocked, calculateProductionMultiplier, getCurrentEra, selectAffordableResearch, selectAIResearch } = require("./research");
 
@@ -1111,6 +1112,32 @@ function advanceWorld() {
     .run(Date.now());
 
   const timestamp = Date.now();
+  const completedAirOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' AND completes_at<=?").all(timestamp);
+  for(const order of completedAirOrders){
+    const wing=db.prepare("SELECT * FROM air_wings WHERE id=?").get(order.wing_id);
+    if(!wing||wing.quantity<=0){db.prepare("UPDATE air_orders SET status='cancelled' WHERE id=?").run(order.id);continue;}
+    const spec=getAircraft(wing.aircraft_type);
+    let losses=0,target=null;
+    if(order.mission==="strike"&&order.target_type==="unit"){
+      target=db.prepare("SELECT * FROM unit_groups WHERE id=? AND country_code<>?").get(order.target_id,order.country_code);
+      if(target){losses=calculateAirStrikeCasualties(spec.power*wing.quantity*(wing.health/100),target.quantity);db.prepare("UPDATE unit_groups SET quantity=MAX(0,quantity-?) WHERE id=?").run(losses,target.id);}
+    }else if(order.mission==="strike"&&order.target_type==="fleet"){
+      target=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND country_code<>?").get(order.target_id,order.country_code);
+      if(target){losses=calculateAirStrikeCasualties(spec.power*wing.quantity*(wing.health/100),target.quantity);db.prepare("UPDATE naval_fleets SET quantity=MAX(0,quantity-?) WHERE id=?").run(losses,target.id);}
+    }else if(order.mission==="intercept"&&order.target_type==="airwing"){
+      target=db.prepare("SELECT * FROM air_wings WHERE id=? AND country_code<>?").get(order.target_id,order.country_code);
+      if(target){
+        const enemySpec=getAircraft(target.aircraft_type);
+        losses=calculateAirStrikeCasualties(spec.power*wing.quantity*(wing.health/100),target.quantity);
+        const ownLosses=calculateAirStrikeCasualties(enemySpec.power*target.quantity*(target.health/100),wing.quantity);
+        db.prepare("UPDATE air_wings SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(losses,Math.min(35,losses*8),target.id);
+        db.prepare("UPDATE air_wings SET quantity=MAX(0,quantity-?),health=MAX(0,health-?) WHERE id=?").run(ownLosses,Math.min(35,ownLosses*8),wing.id);
+      }
+    }
+    db.prepare("UPDATE air_orders SET status='completed' WHERE id=?").run(order.id);
+    db.prepare("INSERT INTO events(type,payload,created_at) VALUES('air.mission_resolved',?,?)")
+      .run(JSON.stringify({orderId:order.id,wingId:wing.id,countryCode:order.country_code,mission:order.mission,targetType:order.target_type,targetId:order.target_id,losses}),timestamp);
+  }
   advanceAI(timestamp);
   const completedResearch = db.prepare("SELECT * FROM country_research WHERE completed=0 AND completes_at<=?").all(timestamp);
   for (const project of completedResearch) {
@@ -1817,6 +1844,8 @@ function getSnapshot() {
   const cities=db.prepare("SELECT * FROM cities ORDER BY population DESC").all();
   const roads=db.prepare("SELECT * FROM roads ORDER BY started_at").all();
   const shipments=db.prepare("SELECT * FROM shipments ORDER BY dispatched_at DESC LIMIT 100").all();
+  const airWings=db.prepare("SELECT * FROM air_wings ORDER BY created_at DESC").all();
+  const airOrders=db.prepare("SELECT * FROM air_orders WHERE status='active' ORDER BY started_at").all();
   const fleets=db.prepare("SELECT * FROM naval_fleets ORDER BY created_at DESC").all();
   const fleetPositions=fleets.map(fleet=>({fleetId:fleet.id,countryCode:fleet.country_code,shipType:fleet.ship_type,quantity:fleet.quantity,...(fleetPosition(fleet)||{})}));
   const intelligenceReports = refreshIntelligenceReports(units, fleetPositions, players);
@@ -1824,7 +1853,7 @@ function getSnapshot() {
   const navalBattles=db.prepare("SELECT * FROM naval_battles ORDER BY started_at DESC LIMIT 50").all();
   const navalBattleOrders=db.prepare("SELECT * FROM naval_battle_orders").all();
   const seaEncounters=db.prepare("SELECT * FROM sea_encounters ORDER BY started_at DESC LIMIT 50").all();
-  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
+  return { world, players, aiPlayers, construction: builds, constructionWorkers, economies, populations, units, recruitment, research, technologyTree: TECH_TREE, orders, workerOrders, battles, battleSpecialOrders, battleAssaultOrders, battleCityEntries, battleUrbanPositions,battleUrbanDistricts,battleUrbanBuildings,battleUrbanBuildingOrders,battleUrbanBuildingGarrisons, navalOrders, navalBattles, navalBattleOrders, seaEncounters, fleetPositions, airWings, airOrders, intelligenceReports, relations, warGoals, tradeOffers, territories, garrisons, structures, cities, roads, shipments, fleets, buildings: BUILDINGS, unitTypes: UNITS, serverTime: Date.now() };
 }
 
 function json(res, status, value) {
@@ -2625,6 +2654,92 @@ const server = http.createServer((req, res) => {
   }
 
 
+
+  if(req.method==="POST"&&url.pathname==="/api/air/build"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const spec=getAircraft(input.aircraftType);
+        const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(input.cityId,owner?.country_code);
+        if(!owner||!spec||!city)return json(res,400,{error:"Base ou aéronef invalide"});
+        const protectorate=db.prepare("SELECT 1 FROM diplomacy WHERE relation='capitulation' AND status='active' AND from_country=? AND (expires_at IS NULL OR expires_at>?) LIMIT 1").get(owner.country_code,Date.now());
+        if(protectorate)return json(res,403,{error:"Votre pays est sous protectorat : les opérations aériennes militaires sont suspendues."});
+        const base=db.prepare("SELECT 1 FROM buildings WHERE country_code=? AND territory_id=? AND building_type='airbase' AND durability>0").get(owner.country_code,city.territory_id);
+        if(!base)return json(res,409,{error:"Une base aérienne opérationnelle est requise dans cette ville"});
+        if(!getCompletedTechIds(owner.country_code).includes(spec.requiredTech))
+          return json(res,403,{error:"Technologie requise : "+(getTech(spec.requiredTech)?.name||spec.requiredTech),requiredTech:spec.requiredTech});
+        const quantity=Math.max(1,Math.min(6,Math.floor(Number(input.quantity)||1)));
+        const economy=db.prepare("SELECT * FROM country_economy WHERE country_code=?").get(owner.country_code);
+        for(const [resource,cost] of Object.entries(spec.cost))
+          if(!economy||Number(economy[resource]||0)<cost*quantity)return json(res,409,{error:"Ressources insuffisantes : "+resource});
+        if(db.prepare("SELECT COUNT(*) AS n FROM air_wings WHERE country_code=?").get(owner.country_code).n>=12)
+          return json(res,409,{error:"Limite de 12 escadrilles atteinte"});
+        const id=crypto.randomUUID(),now=Date.now();
+        db.transaction(()=>{
+          for(const [resource,cost] of Object.entries(spec.cost))
+            db.prepare("UPDATE country_economy SET "+resource+"="+resource+"-? WHERE country_code=?").run(cost*quantity,owner.country_code);
+          db.prepare("INSERT INTO air_wings(id,country_code,city_id,aircraft_type,quantity,health,fuel,created_at) VALUES(?,?,?,?,?,100,100,?)")
+            .run(id,owner.country_code,city.id,input.aircraftType,quantity,now);
+          db.prepare("INSERT INTO events(type,payload,created_at) VALUES('air.wing_built',?,?)")
+            .run(JSON.stringify({wingId:id,countryCode:owner.country_code,cityId:city.id,aircraftType:input.aircraftType,quantity}),now);
+        })();
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,201,{ok:true,wingId:id,aircraftType:input.aircraftType,quantity,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
+
+  if(req.method==="POST"&&url.pathname==="/api/air/mission"){
+    let body="";
+    req.on("data",chunk=>{body+=chunk;if(body.length>10000)req.destroy()});
+    req.on("end",()=>{
+      try{
+        const input=JSON.parse(body||"{}");
+        const owner=db.prepare("SELECT country_code FROM players WHERE player_id=?").get(authenticatedPlayerId(req));
+        const wing=db.prepare("SELECT * FROM air_wings WHERE id=?").get(input.wingId);
+        if(!owner||!wing||wing.country_code!==owner.country_code)return json(res,403,{error:"Escadrille introuvable ou non autorisée"});
+        if(db.prepare("SELECT 1 FROM air_orders WHERE wing_id=? AND status='active'").get(wing.id))
+          return json(res,409,{error:"Cette escadrille est déjà en mission"});
+        if(wing.fuel<20)return json(res,409,{error:"Carburant insuffisant pour décoller"});
+        const spec=getAircraft(wing.aircraft_type),originCity=db.prepare("SELECT * FROM cities WHERE id=?").get(wing.city_id);
+        const originCenter=originCity&&provinceCenter(originCity.territory_id);
+        if(!originCenter)return json(res,409,{error:"Position de la base aérienne indisponible"});
+        const mission=String(input.mission||"");
+        if(!["strike","intercept","recon"].includes(mission))return json(res,400,{error:"Mission aérienne invalide"});
+        let target=null,targetCountry=null,targetPosition=null,targetType=input.targetType;
+        if(mission==="strike"&&targetType==="unit"){
+          target=db.prepare("SELECT * FROM unit_groups WHERE id=? AND quantity>0").get(input.targetId);
+          if(target){targetCountry=target.country_code;targetPosition={x:target.x,y:target.y};}
+        }else if(mission==="strike"&&targetType==="fleet"){
+          target=db.prepare("SELECT * FROM naval_fleets WHERE id=? AND quantity>0").get(input.targetId);
+          if(target){targetCountry=target.country_code;const pos=fleetPosition(target);targetPosition=pos?{x:pos.lon,y:pos.lat}:null;}
+        }else if(mission==="intercept"&&targetType==="airwing"){
+          target=db.prepare("SELECT * FROM air_wings WHERE id=? AND quantity>0").get(input.targetId);
+          if(target){targetCountry=target.country_code;const city=db.prepare("SELECT * FROM cities WHERE id=?").get(target.city_id);const center=city&&provinceCenter(city.territory_id);targetPosition=center?{x:center.x,y:center.y}:null;}
+        }else if(mission==="recon"){
+          const x=Number(input.x),y=Number(input.y);
+          if(Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=180&&Math.abs(y)<=90)targetPosition={x,y};
+        }
+        if(!targetPosition)return json(res,404,{error:"Cible aérienne introuvable"});
+        if(targetCountry===owner.country_code)return json(res,403,{error:"Une mission hostile ne peut pas viser vos propres forces"});
+        if(mission!=="recon"&&(!targetCountry||!db.prepare("SELECT 1 FROM diplomacy WHERE status='active' AND relation='war' AND ((from_country=? AND to_country=?) OR (from_country=? AND to_country=?))").get(owner.country_code,targetCountry,targetCountry,owner.country_code)))
+          return json(res,403,{error:"Une déclaration de guerre active est nécessaire"});
+        const distance=distanceKm(originCenter,targetPosition);
+        if(distance>spec.rangeKm)return json(res,409,{error:"La cible est hors de portée ("+Math.round(distance)+" km / "+spec.rangeKm+" km)"});
+        const now=Date.now(),id=crypto.randomUUID(),duration=Math.max(30000,Math.round(distance/Math.max(100,spec.speed)*3600000));
+        db.prepare("INSERT INTO air_orders(id,wing_id,country_code,mission,target_type,target_id,target_x,target_y,started_at,completes_at,status) VALUES(?,?,?,?,?,?,?,?,?,?, 'active')")
+          .run(id,wing.id,owner.country_code,mission,targetType||null,input.targetId||null,targetPosition.x,targetPosition.y,now,now+duration);
+        db.prepare("UPDATE air_wings SET fuel=MAX(0,fuel-20) WHERE id=?").run(wing.id);
+        db.prepare("INSERT INTO events(type,payload,created_at) VALUES('air.mission_started',?,?)")
+          .run(JSON.stringify({orderId:id,wingId:wing.id,countryCode:owner.country_code,mission,targetType,targetId:input.targetId||null}),now);
+        const snapshot=advanceWorld();broadcast({type:"world:update",snapshot});
+        return json(res,200,{ok:true,orderId:id,completesAt:now+duration,snapshot});
+      }catch(error){return json(res,400,{error:error.message||"Invalid JSON"});}
+    });return;
+  }
 
   if(req.method==="POST"&&url.pathname==="/api/naval/build"){
     let body="";
