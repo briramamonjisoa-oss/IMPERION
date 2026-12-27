@@ -369,3 +369,17 @@ test("occupation uprisings can reconquer provinces and transfer local assets bac
   assert.match(server, /UPDATE territory_control SET previous_owner=owner_country,owner_country=\?,updated_at=\? WHERE territory_id=\? AND owner_country=\?/);
   assert.match(occupation, /function resolveOccupationUprising/);
 });
+
+test("occupation autonomy transitions are persisted, announced and visible in Unity", () => {
+  const occupation = fs.readFileSync(path.join(root, "server/city-occupation.js"), "utf8");
+  assert.match(server, /autonomy_status TEXT NOT NULL DEFAULT 'integrating'/);
+  assert.match(server, /ALTER TABLE city_occupations ADD COLUMN autonomy_status TEXT NOT NULL DEFAULT 'integrating'/);
+  assert.match(server, /city\.autonomy_demand/);
+  assert.match(server, /city\.autonomy_granted/);
+  assert.match(server, /city\.autonomy_reintegrated/);
+  assert.match(server, /AS autonomy_status FROM cities/);
+  assert.match(unityTerritoryHud, /public string autonomy_status/);
+  assert.match(unityTerritoryHud, /REVENDICATION D’AUTONOMIE/);
+  assert.match(unityTerritoryHud, /RÉGION AUTONOME/);
+  assert.match(occupation, /function getOccupationAutonomyStatus/);
+});
