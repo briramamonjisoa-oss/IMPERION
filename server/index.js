@@ -199,7 +199,7 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS city_occupations (
     city_id TEXT PRIMARY KEY, occupier_country TEXT NOT NULL, former_country TEXT NOT NULL,
-    unrest INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, last_tick_at INTEGER NOT NULL
+    unrest INTEGER NOT NULL DEFAULT 0, is_capital INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, last_tick_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS roads (
     id TEXT PRIMARY KEY,
@@ -433,6 +433,8 @@ const unitGroupColumns=db.prepare("PRAGMA table_info(unit_groups)").all().map(co
 if(!unitGroupColumns.includes("morale"))db.exec("ALTER TABLE unit_groups ADD COLUMN morale REAL NOT NULL DEFAULT 100");
 const militaryConvoyColumns=db.prepare("PRAGMA table_info(military_convoys)").all().map(column=>column.name);
 if(!militaryConvoyColumns.includes("escort_group_id"))db.exec("ALTER TABLE military_convoys ADD COLUMN escort_group_id TEXT");
+const occupationColumns=db.prepare("PRAGMA table_info(city_occupations)").all().map(column=>column.name);
+if(!occupationColumns.includes("is_capital"))db.exec("ALTER TABLE city_occupations ADD COLUMN is_capital INTEGER NOT NULL DEFAULT 0");
 const shipmentColumns=db.prepare("PRAGMA table_info(shipments)").all().map(column=>column.name);
 if(!shipmentColumns.includes("escort_fleet_id"))db.exec("ALTER TABLE shipments ADD COLUMN escort_fleet_id TEXT");
 if(!shipmentColumns.includes("escort_quantity"))db.exec("ALTER TABLE shipments ADD COLUMN escort_quantity INTEGER NOT NULL DEFAULT 0");
@@ -1782,8 +1784,8 @@ function advanceWorld() {
               const impact=calculateCityCaptureImpact(capturedCity.population,capturedCity.prosperity,isCapital);
               db.prepare("UPDATE cities SET country_code=?,population=?,prosperity=? WHERE id=?")
                 .run(battle.attacker_country,impact.remainingPopulation,impact.remainingProsperity,capturedCity.id);
-              db.prepare("INSERT INTO city_occupations(city_id,occupier_country,former_country,unrest,started_at,last_tick_at) VALUES(?,?,?,25,?,?) ON CONFLICT(city_id) DO UPDATE SET occupier_country=excluded.occupier_country,former_country=excluded.former_country,unrest=MAX(city_occupations.unrest,25),started_at=excluded.started_at,last_tick_at=excluded.last_tick_at")
-                .run(capturedCity.id,battle.attacker_country,battle.defender_country,timestamp,timestamp);
+              db.prepare("INSERT INTO city_occupations(city_id,occupier_country,former_country,unrest,is_capital,started_at,last_tick_at) VALUES(?,?,?,25,?,?,?) ON CONFLICT(city_id) DO UPDATE SET occupier_country=excluded.occupier_country,former_country=excluded.former_country,unrest=MAX(city_occupations.unrest,25),is_capital=excluded.is_capital,started_at=excluded.started_at,last_tick_at=excluded.last_tick_at")
+                .run(capturedCity.id,battle.attacker_country,battle.defender_country,isCapital?1:0,timestamp,timestamp);
               db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.captured',?,?)")
                 .run(JSON.stringify({cityId:capturedCity.id,cityName:capturedCity.name,territoryId:battle.territory_id,from:battle.defender_country,to:battle.attacker_country,battleId:battle.id,isCapital,displacedPopulation:impact.displacedPopulation,remainingPopulation:impact.remainingPopulation,prosperity:impact.remainingProsperity}),timestamp);
               if(isCapital){
@@ -1948,8 +1950,7 @@ function advanceWorld() {
     const city=db.prepare("SELECT * FROM cities WHERE id=? AND country_code=?").get(occupation.city_id,occupation.occupier_country);
     if(!city){db.prepare("DELETE FROM city_occupations WHERE city_id=?").run(occupation.city_id);continue;}
     const garrison=db.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM garrisons WHERE territory_id=? AND owner_country=?").get(city.territory_id,occupation.occupier_country).n;
-    const capital=db.prepare("SELECT id FROM cities WHERE country_code=? ORDER BY founded_at ASC,id ASC LIMIT 1").get(occupation.occupier_country);
-    const unrest=calculateOccupationTick({unrest:occupation.unrest,prosperity:city.prosperity,garrisonCount:garrison,isCapital:capital?.id===city.id});
+    const unrest=calculateOccupationTick({unrest:occupation.unrest,prosperity:city.prosperity,garrisonCount:garrison,isCapital:occupation.is_capital===1});
     db.prepare("UPDATE city_occupations SET unrest=?,last_tick_at=? WHERE city_id=?").run(unrest,occupation.last_tick_at+hours*3_600_000,city.id);
     if(unrest>=75&&occupation.unrest<75)
       db.prepare("INSERT INTO events(type,payload,created_at) VALUES('city.occupation_unrest',?,?)").run(JSON.stringify({cityId:city.id,cityName:city.name,territoryId:city.territory_id,occupierCountry:occupation.occupier_country,formerCountry:occupation.former_country,unrest}),timestamp);
