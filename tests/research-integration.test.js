@@ -1,0 +1,47 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const root = path.resolve(__dirname, "..");
+const server = fs.readFileSync(path.join(root, "server/index.js"), "utf8");
+const reconnaissance = fs.readFileSync(path.join(root, "server/reconnaissance.js"), "utf8");
+const unityApi = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/Networking/ImperionApiClient.cs"), "utf8");
+const unityHud = fs.readFileSync(path.join(root, "client-unity/Assets/Scripts/World/WorldSnapshotOverlay.cs"), "utf8");
+
+test("research is persisted and completed by the authoritative world simulation", () => {
+  assert.match(server, /CREATE TABLE IF NOT EXISTS country_research/);
+  assert.match(server, /UNIQUE\(country_code,tech_id\)/);
+  assert.match(server, /SELECT \* FROM country_research WHERE completed=0 AND completes_at<=\?/);
+  assert.match(server, /UPDATE country_research SET completed=1/);
+  assert.match(server, /research\.completed/);
+});
+
+test("research start endpoint validates ownership, prerequisites, active queue and resources", () => {
+  assert.match(server, /url\.pathname === "\/api\/research"/);
+  assert.match(server, /isTechUnlocked\(tech\.id, completedTechIds\)/);
+  assert.match(server, /SELECT 1 FROM country_research WHERE country_code=\? AND completed=0/);
+  assert.match(server, /Ressources insuffisantes/);
+  assert.match(server, /research\.started/);
+});
+
+test("advanced units and buildings require their researched technology", () => {
+  assert.match(server, /spec\.requiredTech && !getCompletedTechIds\(owner\.country_code\)\.includes\(spec\.requiredTech\)/);
+  assert.match(server, /requiredTech: "iron_working"/);
+  assert.match(server, /requiredTech: "masonry"/);
+  assert.match(server, /requiredTech: "feudal_organization"/);
+  assert.match(server, /requiredTech: "steam_power"/);
+});
+
+test("technology research remains private to its owning country", () => {
+  assert.match(reconnaissance, /research: \(snapshot\.research \|\| \[\]\)\.filter\(row => row\.country_code === countryCode\)/);
+});
+
+test("Unity exposes the research command and progression panel", () => {
+  assert.match(unityApi, /StartResearchAsync\(string techId\)/);
+  assert.match(unityApi, /"\/api\/research"/);
+  assert.match(unityHud, /DrawResearchControls\(\)/);
+  assert.match(unityHud, /availableTechnologies/);
+});
