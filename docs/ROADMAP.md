@@ -144,6 +144,7 @@ Persistent online play is a core requirement, not a late optional multiplayer fe
 - [x] Add automated API integration tests for authenticated urban movement, route validation, battle-command ownership, and unit-specific tactical abilities; add capitulation and protectorate restriction coverage.\n- [x] Add server-authoritative army splitting with troop-count validation, inherited morale and restrictions for armies in battle, movement, worker duty, or convoy escort; expose the command in Unity.
 - [x] Add server-authoritative regrouping for nearby same-type armies, weighted morale and position consolidation, assignment/battle/convoy restrictions, and Unity nearby-army merge controls.
 - [x] Add persistent named military corps with 2–12 nearby groups, infantry/armored/mechanized/mixed classification, ownership and idle-state validation, owner-only snapshot visibility, and Unity creation controls.
+- [x] Allow a player to issue one corps-level movement order; validate every member's ownership, mission state and land route, then persist synchronized individual routes atomically and expose the command through Unity map right-click.
 - [ ] Run a true multi-client Unity Editor session to validate live combat synchronization, reconnection, and end-to-end anti-cheat behavior.
 - [x] Add Unity multiplayer connection diagnostics, last authoritative snapshot timestamps, and automatic HTTP polling fallback when the authenticated WebSocket disconnects or stops delivering fresh snapshots.
 - [ ] Prepare deployment, backups, monitoring, and release packaging.
